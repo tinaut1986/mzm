@@ -21,6 +21,16 @@ uint32_t Trace_ReplayLength(void);
 
 bool Trace_OpenRecord(const char* path);
 void Trace_RecordKeys(uint32_t frame, uint16_t keys);
+/* A 'save FILE' line in the recording: the replay starts from that save. */
+void Trace_RecordSave(const char* file);
+/* A '# text' line in the recording (replays skip it). */
+void Trace_RecordComment(const char* text);
+/* Repeats the held keys on this frame, so a replay of the recording runs
+ * until here and not only to the last key change. */
+void Trace_RecordEnd(uint32_t frame);
+/* Writes out what the recording and the trace hold so far (a crash or a
+ * power cut then loses at most what came after). */
+void Trace_Flush(void);
 
 bool Trace_OpenLog(const char* path);
 bool Trace_LogEnabled(void);

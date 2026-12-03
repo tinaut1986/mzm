@@ -79,6 +79,21 @@ the controls, on screen; its saves go to `replay-run/` and it writes
 `mzm-trace.txt`, which compares with a PC trace of the same replay run with
 `--bottom` (`compare_traces.py --cross-endian`).
 
+The Wii U debug build (`make OS_TARGET=wiiu DEBUG_TOOLS=1`, never published)
+records every run played by hand into `debug/session-NNN/` on the SD card:
+`start.sav` (the `mzm.sav` it started from), `input.txt` (the buttons, a
+replay that starts from that save) and `trace.txt`, written out every 600
+frames (GamePad touches are not recorded). ZL+ZR (or both sticks pressed in)
+saves a snapshot into the session:
+`snap-NN-frame-F/` with `top.ppm`, `bottom.ppm` and the memory dumps of
+`--dump`, a `[Debug] Snapshot` line in the log and a comment in `input.txt`.
+It keeps the previous run's log as `mzm-log-previous.txt` and does not check
+for updates at launch. A tester's session replays on Cemu by copying
+`input.txt` as `mzm-replay.txt` and `start.sav` next to it; its trace then
+matches the session's except the GamePad column on the frames after a
+snapshot (the notice). `REMOTE=0` leaves out remote debugging
+(`tools/wiiu-remote/`), for a tester whose Wii U stays off the Internet.
+
 Cemu runs either file (`Cemu.exe -g mzm-wiiu.rpx`; the SD card is Cemu's
 `sdcard` folder). What differs from the PC builds: no address-range
 reservation (wut puts only the code at 0x02000000, every data address is at

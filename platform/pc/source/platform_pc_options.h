@@ -35,6 +35,9 @@ typedef struct {
         uint32_t frame;
         int x, y;
     } taps[PC_MAX_SHOTS];
+    /* The Wii U debug build's session folder (main_pc.c): the debug snapshot
+     * combo writes there. NULL elsewhere. */
+    const char* debugSessionDir;
 } PcOptions;
 
 extern PcOptions gPcOptions;
