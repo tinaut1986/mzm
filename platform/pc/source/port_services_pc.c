@@ -226,9 +226,18 @@ void Port_RA_SetNotificationSound(bool sound) { sRaSound = sound; }
 bool Port_RA_GetNotifyOnTopScreen(void) { return sRaOnTop; }
 void Port_RA_SetNotifyOnTopScreen(bool onTop) { sRaOnTop = onTop; }
 
-/* ---- Updater: idle (the Wii U has its own, port_updater_wiiu.c) ------------------------ */
+/* ---- Updater: idle (the Wii U has its own, port_updater_wiiu.c, except an OFFLINE=1 build) */
 
-#ifndef __WIIU__
+#if !defined(__WIIU__) || defined(PORT_OFFLINE)
+
+#ifdef PORT_OFFLINE
+/* The UPDATES tab shows the message of an error state: say why there is nothing to check. */
+UpdaterState Port_Updater_GetState(void) { return UPDATER_ERROR; }
+const char* Port_Updater_GetMessage(void) { return "OFFLINE BUILD: NO UPDATES"; }
+#else
+UpdaterState Port_Updater_GetState(void) { return UPDATER_IDLE; }
+const char* Port_Updater_GetMessage(void) { return "NOT AVAILABLE ON PC"; }
+#endif
 
 UpdaterPrompt Port_Updater_GetPrompt(void) { return UPDATER_PROMPT_NONE; }
 bool Port_Updater_KeptCia(void) { return false; }
@@ -236,10 +245,8 @@ void Port_Updater_AnswerPrompt(bool yes) { (void)yes; }
 void Port_Updater_CheckNow(void) {}
 void Port_Updater_Install(void) {}
 void Port_Updater_Restart(void) {}
-UpdaterState Port_Updater_GetState(void) { return UPDATER_IDLE; }
 int Port_Updater_GetProgress(void) { return 0; }
 const char* Port_Updater_GetRemoteTag(void) { return ""; }
-const char* Port_Updater_GetMessage(void) { return "NOT AVAILABLE ON PC"; }
 size_t Port_Updater_CopyNotes(char* out, size_t cap) {
     if (cap) out[0] = '\0';
     return 0;
@@ -248,7 +255,7 @@ bool Port_Updater_GetAuto(void) { return false; }
 void Port_Updater_SetAuto(bool enabled) { (void)enabled; }
 bool Port_Updater_GetBeta(void) { return false; }
 void Port_Updater_SetBeta(bool enabled) { (void)enabled; }
-#endif /* __WIIU__ */
+#endif /* !__WIIU__ || PORT_OFFLINE */
 
 /* ---- FTP install server and DSP firmware prompt: not on PC ----------------------------- */
 

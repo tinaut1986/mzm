@@ -337,6 +337,7 @@ int main(int argc, char** argv) {
     if (!WiiU_Init()) fprintf(stderr, "[Wii U] No SD card folder %s\n", WIIU_DATA_DIR);
     printf("[PC] mzm %s%s, built %s %s\n", MZM_PORT_VERSION_STRING, MZM_PORT_BETA_SUFFIX, __DATE__, __TIME__);
     WiiU_LogSystemInfo();
+    WiiU_StartDiagnostics();
     gPcOptions.layout = SCREENS_TWO_WINDOWS;
     /* A replay in that folder plays instead of the pad, on screen (for
      * testing on Cemu or a console without touching the controls). */
@@ -540,7 +541,9 @@ int main(int argc, char** argv) {
         Port_LoadSram();
     }
 
-#ifdef __WIIU__
+#if defined(__WIIU__) && defined(PORT_OFFLINE)
+    printf("[Wii U] Offline build: no update check, no network\n");
+#elif defined(__WIIU__)
     /* The self-updater's check at boot (port_updater_wiiu.c), as the 3DS does once its
      * config is loaded. Not during a replay: a test run stays offline. */
     if (!replayPath) {

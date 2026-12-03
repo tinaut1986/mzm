@@ -12,11 +12,15 @@
 #include "virtuappu.h"
 #include "cpu/mode1.h"
 #include "structs/game_state.h"
+#include "structs/connection.h"
 #include "frontend_pc.h"
 #include "port_bottom_ui.h"
 #include "port_draw2d.h"
 #include "audio_pc.h"
 #include "port_remote.h"
+#ifdef __WIIU__
+#include "wiiu_support.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -231,8 +235,22 @@ void Platform_PC_AfterVBlank(void) {
     }
 
     if (!gPcOptions.quiet && (sFrame % 600 == 0)) {
+#ifdef __WIIU__
+        /* With the speed of the last 600 frames (the GBA runs 59.7 a second), so a slow
+         * or stuttering console shows in a tester's log. */
+        static uint32_t sLastMs, sLastFrame;
+        const uint32_t now = WiiU_Milliseconds();
+        const uint32_t ms = now - sLastMs;
+        printf("[PC] Frame %6u | MainGameMode: 0x%02X | SubMode1: 0x%02X | area %u room %u | %u.%u fps\n",
+               (unsigned)sFrame, (unsigned)gMainGameMode, (unsigned)(u16)gSubGameMode1, (unsigned)gCurrentArea,
+               (unsigned)gCurrentRoom, ms ? (unsigned)((sFrame - sLastFrame) * 1000u / ms) : 0u,
+               ms ? (unsigned)((sFrame - sLastFrame) * 10000u / ms % 10u) : 0u);
+        sLastMs = now;
+        sLastFrame = sFrame;
+#else
         printf("[PC] Frame %6u | MainGameMode: 0x%02X | SubMode1: 0x%02X\n",
                (unsigned)sFrame, (unsigned)gMainGameMode, (unsigned)(u16)gSubGameMode1);
+#endif
         fflush(stdout);
     }
 
@@ -248,3 +266,9 @@ void Platform_PC_AfterVBlank(void) {
 }
 
 uint32_t Platform_PC_CurrentFrame(void) { return sFrame; }
+
+void Platform_PC_DescribeState(char* out, unsigned cap) {
+    if (!cap) return;
+    snprintf(out, cap, "frame %u, mode %02X/%02X, area %u room %u", (unsigned)sFrame, (unsigned)(uint8_t)gMainGameMode,
+             (unsigned)(uint8_t)gSubGameMode1, (unsigned)gCurrentArea, (unsigned)gCurrentRoom);
+}

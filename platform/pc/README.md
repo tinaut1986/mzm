@@ -79,6 +79,23 @@ the controls, on screen; its saves go to `replay-run/` and it writes
 `mzm-trace.txt`, which compares with a PC trace of the same replay run with
 `--bottom` (`compare_traces.py --cross-endian`).
 
+What the log holds besides the game's own lines: the system version, the files
+in the folder, every 600 frames where the game is (mode, area, room) and the
+speed of those frames, and a `WATCHDOG` entry when no frame finishes for 5
+seconds (a freeze, or the HOME menu), with the main thread's call stack. A crash
+(DSI, ISI, alignment, program exception) writes `mzm-crash.txt` there: the
+exception, the registers, the call stack with symbol names and where in the
+game it happened; the system's error screen then says so. An address without a
+name resolves with `powerpc-eabi-addr2line -f -e mzm-wiiu.elf 0x...` on the
+ELF of the same build.
+
+`make OS_TARGET=wiiu OFFLINE=1` builds `mzm-wiiu-offline.wuhb`: no updater, so
+no network at all (no `ACConnect`, no libcurl, no check at boot); its version
+ends in `-offline` and the UPDATES tab says it is an offline build. The
+workflow **Build Wii U Test** (`.github/workflows/build-wiiu-test.yml`) builds
+it, with its ELF, on a push to a `wiiu/*` branch, as artifacts of the run:
+nothing is published.
+
 Cemu runs either file (`Cemu.exe -g mzm-wiiu.rpx`; the SD card is Cemu's
 `sdcard` folder). What differs from the PC builds: no address-range
 reservation (wut puts only the code at 0x02000000, every data address is at

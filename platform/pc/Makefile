@@ -145,6 +145,28 @@ CHANNEL ?=
 WIIU_DEFS := -DUPDATER_PLATFORM=\"wiiu\" -DUPDATER_ASSET_SUFFIX=\".wuhb\" $(if $(filter beta,$(CHANNEL)),-DMZM_PORT_BETA=1)
 endif
 
+# An offline Wii U build: make OS_TARGET=wiiu OFFLINE=1. No updater, so nothing touches the
+# network (no ACConnect, no libcurl, no check at boot); the UPDATES tab says it is offline.
+# For a tester whose console misbehaves online, or who wants no network at all. The version
+# gets "-offline", which the log, the Options footer and the WUHB's name show.
+OFFLINE ?= 0
+WUHB_NAME := Metroid: Zero Mission
+WUHB_SHORT := MZM
+ifeq ($(OFFLINE),1)
+  ifneq ($(OS_TARGET),wiiu)
+    $(error OFFLINE=1 is for OS_TARGET=wiiu (the other builds have no network to begin with))
+  endif
+  OFFLINE_DEFS := -DPORT_OFFLINE
+  PORT_VERSION := $(PORT_VERSION)-offline
+  OS_SRCS := $(filter-out %/port_updater_wiiu.c,$(OS_SRCS))
+  SDL_LIBS := $(filter-out -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lbrotlidec -lbrotlicommon -lz,$(SDL_LIBS))
+  WUHB := mzm-wiiu-offline.wuhb
+  WUHB_NAME := Metroid: Zero Mission (offline)
+  WUHB_SHORT := MZM offline
+else ifneq ($(OFFLINE),0)
+  $(error Unknown OFFLINE '$(OFFLINE)' -- expected '0' or '1')
+endif
+
 # The debug build, as on the 3DS: make OS_TARGET=wiiu DEBUG_TOOLS=1. For now it means remote
 # debugging (below) and nothing else. Published builds never set it.
 DEBUG_TOOLS ?= 0
@@ -159,6 +181,9 @@ endif
 # Published builds never set it. Only main_pc.c, platform_pc.c and port_updater_wiiu.c look at the macro;
 # they depend on $(BUILD)/remote-flag, which changes when REMOTE does.
 REMOTE ?= 0
+ifeq ($(REMOTE)$(OFFLINE),11)
+  $(error REMOTE=1 (or DEBUG_TOOLS=1) needs the network: not with OFFLINE=1)
+endif
 ifeq ($(REMOTE),1)
   REMOTE_DEFS := -DPORT_REMOTE
   REMOTE_SRCS := $(CURDIR)/source/port_remote.c
@@ -171,6 +196,7 @@ CPPFLAGS := \
 	-DMZM_PORT_VERSION=\"$(PORT_VERSION)\" \
 	$(WIIU_DEFS) \
 	$(REMOTE_DEFS) \
+	$(OFFLINE_DEFS) \
 	-DPORT_NATIVE \
 	-DNON_MATCHING=1 \
 	-DPLATFORM_PC \
@@ -276,7 +302,7 @@ $(TARGET): $(ELF)
 	@echo "Build successful: $(CURDIR)/$@"
 
 $(WUHB): $(TARGET)
-	@$(DEVKITPRO)/tools/bin/wuhbtool $< $@ --name "Metroid: Zero Mission" --short-name "MZM" --author "mzm port"
+	@$(DEVKITPRO)/tools/bin/wuhbtool $< $@ --name "$(WUHB_NAME)" --short-name "$(WUHB_SHORT)" --author "mzm port"
 	@echo "Build successful: $(CURDIR)/$@"
 else
 all: $(TARGET)
@@ -339,11 +365,12 @@ $(VERSION_STAMP):
 	@touch $@
 $(BUILD)/ui/port/ui/port_bottom_ui.o: $(VERSION_STAMP)
 
-# Rewritten only when REMOTE changes, so the two files that look at it rebuild then.
+# Rewritten only when REMOTE or OFFLINE changes, so the files that look at them rebuild then.
 $(BUILD)/remote-flag: FORCE
 	@mkdir -p $(dir $@)
-	@echo "$(REMOTE)" | cmp -s - $@ || echo "$(REMOTE)" > $@
-$(BUILD)/pc/source/main_pc.o $(BUILD)/pc/source/platform_pc.o $(BUILD)/pc/source/port_updater_wiiu.o: $(BUILD)/remote-flag
+	@echo "$(REMOTE) $(OFFLINE)" | cmp -s - $@ || echo "$(REMOTE) $(OFFLINE)" > $@
+$(BUILD)/pc/source/main_pc.o $(BUILD)/pc/source/platform_pc.o $(BUILD)/pc/source/port_updater_wiiu.o \
+$(BUILD)/pc/source/port_services_pc.o $(BUILD)/pc/source/wiiu_support.o: $(BUILD)/remote-flag
 .PHONY: FORCE
 FORCE:
 

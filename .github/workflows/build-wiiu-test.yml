@@ -1,0 +1,46 @@
+# Wii U test builds for testers: an offline WUHB (make OFFLINE=1: no updater, no network)
+# and the ELF that resolves the addresses in a crash report (mzm-crash.txt) with
+#   powerpc-eabi-addr2line -f -e mzm-wiiu.elf 0x02xxxxxx
+# Nothing is published: the files are this run's artifacts (Actions tab -> the run -> Artifacts).
+# Runs on a push to a wiiu/* branch, or by hand on any branch.
+name: Build Wii U Test
+
+on:
+  push:
+    branches:
+      - 'wiiu/**'
+  workflow_dispatch:
+
+jobs:
+  build-wiiu-offline:
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkitppc:20261102
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # No wiiu-curl / wiiu-mbedtls: the offline build does not link them.
+      - name: Install Wii U libraries
+        run: dkp-pacman -S --noconfirm --needed wut wut-tools wiiu-sdl2 wiiu-pkg-config
+
+      - name: Build the offline WUHB
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          export DEVKITPRO=/opt/devkitpro
+          export DEVKITPPC=/opt/devkitpro/devkitPPC
+          make -C platform/pc OS_TARGET=wiiu OFFLINE=1 CHANNEL=beta -j$(nproc)
+          VERSION=$(make -s -C platform/pc OS_TARGET=wiiu OFFLINE=1 print-version)
+          echo "Version: $VERSION"
+          mkdir -p out
+          cp platform/pc/mzm-wiiu-offline.wuhb out/
+          cp platform/pc/mzm-wiiu.elf out/
+          echo "$VERSION" > out/version.txt
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: mzm-wiiu-offline
+          path: out/
