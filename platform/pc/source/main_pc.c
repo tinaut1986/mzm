@@ -324,6 +324,9 @@ int main(int argc, char** argv) {
     bool forceWindow = false;
     bool framesGiven = false;
     bool testMode = false;
+#ifdef PORT_WIIU_DEBUG
+    bool debugStartSave = false;
+#endif
     int i;
 
     ReserveGbaRanges();
@@ -354,6 +357,37 @@ int main(int argc, char** argv) {
             fprintf(stdout, "[Wii U] Playing %s\n", WIIU_REPLAY_FILE);
         }
     }
+#ifdef PORT_WIIU_DEBUG
+    /* The debug build, played by hand: a session folder on the SD card with the
+     * save it started from, the buttons pressed and a trace, so the same run can
+     * be replayed on Cemu and compared frame by frame (compare_traces.py). The
+     * debug snapshot combo (ZL+ZR) adds pictures and memory dumps to it. Nothing
+     * goes over the network: the tester sends the folder. */
+    if (!replayPath) {
+        static char sessionDir[256], sessionInput[300], sessionTrace[300], sessionSave[300];
+        unsigned n;
+        MakeDir(WIIU_DATA_DIR "/debug");
+        for (n = 1; n < 1000; ++n) {
+            snprintf(sessionDir, sizeof(sessionDir), WIIU_DATA_DIR "/debug/session-%03u", n);
+            if (MakeDir(sessionDir)) break;
+        }
+        if (n < 1000) {
+            gPcOptions.debugSessionDir = sessionDir;
+            snprintf(sessionInput, sizeof(sessionInput), "%s/input.txt", sessionDir);
+            snprintf(sessionTrace, sizeof(sessionTrace), "%s/trace.txt", sessionDir);
+            snprintf(sessionSave, sizeof(sessionSave), "%s/start.sav", sessionDir);
+            recordPath = sessionInput;
+            tracePath = sessionTrace;
+            /* The game keeps its own mzm.sav, in the folder it is in. */
+            saveDir = WIIU_DATA_DIR;
+            debugStartSave = CopyFileTo("mzm.sav", sessionSave);
+            printf("[Debug] Session %s (%s)\n", sessionDir,
+                   debugStartSave ? "starts from mzm.sav, copied as start.sav" : "no mzm.sav: a new save");
+        } else {
+            printf("[Debug] Cannot create a session folder in %s/debug\n", WIIU_DATA_DIR);
+        }
+    }
+#endif
 #endif
 
     for (i = 1; i < argc; i++) {
@@ -473,6 +507,13 @@ int main(int argc, char** argv) {
     if (loadSave) loadSave = Absolute(loadSave);
     gPcOptions.pulseA = testMode && !replayPath;
     if (recordPath && !Trace_OpenRecord(recordPath)) return 2;
+#ifdef PORT_WIIU_DEBUG
+    if (gPcOptions.debugSessionDir) {
+        Trace_RecordComment("mzm " MZM_PORT_VERSION_STRING MZM_PORT_BETA_SUFFIX ", Wii U debug session, "
+                            "built " __DATE__ " " __TIME__);
+        if (debugStartSave) Trace_RecordSave("start.sav");
+    }
+#endif
     if (tracePath && !Trace_OpenLog(tracePath)) return 2;
     /* With the trace on stdout, keep everything else off it. */
     if (tracePath && strcmp(tracePath, "-") == 0) gPcOptions.quiet = true;

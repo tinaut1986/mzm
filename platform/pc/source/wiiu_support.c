@@ -131,6 +131,12 @@ const char* WiiU_Init(void) {
     sStartTime = OSGetTime();
     MakePath(WIIU_DATA_DIR);
     if (chdir(WIIU_DATA_DIR) != 0) return NULL;
+#ifdef PORT_WIIU_DEBUG
+    /* A tester often opens the game again after the problem: the debug build
+     * keeps the previous run's log next to the new one. */
+    remove(WIIU_LOG_PREVIOUS_FILE);
+    rename(WIIU_LOG_FILE, WIIU_LOG_PREVIOUS_FILE);
+#endif
     sLogFile = fopen(WIIU_LOG_FILE, "w");
     return WIIU_DATA_DIR;
 }

@@ -242,6 +242,7 @@ uint16_t Trace_ReplayKeys(uint32_t frame) {
 
 static FILE* sRecord;
 static int sLastRecordedKeys = -1;
+static uint32_t sLastRecordedFrame;
 
 bool Trace_OpenRecord(const char* path) {
     sRecord = fopen(path, "wb");
@@ -257,7 +258,24 @@ void Trace_RecordKeys(uint32_t frame, uint16_t keys) {
     char text[96];
     if (!sRecord || (int)keys == sLastRecordedKeys) return;
     sLastRecordedKeys = keys;
+    sLastRecordedFrame = frame;
     FormatKeys(keys, text, sizeof(text));
+    fprintf(sRecord, "%u %s\n", (unsigned)frame, text);
+}
+
+void Trace_RecordSave(const char* file) {
+    if (sRecord) fprintf(sRecord, "save %s\n", file);
+}
+
+void Trace_RecordComment(const char* text) {
+    if (sRecord) fprintf(sRecord, "# %s\n", text);
+}
+
+void Trace_RecordEnd(uint32_t frame) {
+    char text[96];
+    if (!sRecord || sLastRecordedKeys < 0 || frame <= sLastRecordedFrame) return;
+    sLastRecordedFrame = frame;
+    FormatKeys((uint16_t)sLastRecordedKeys, text, sizeof(text));
     fprintf(sRecord, "%u %s\n", (unsigned)frame, text);
 }
 
@@ -357,6 +375,11 @@ bool Trace_WritePpmSized(const char* path, const uint32_t* pixels, int width, in
 
 bool Trace_WritePpm(const char* path, const uint32_t* framebuffer) {
     return Trace_WritePpmSized(path, framebuffer, 240, 160);
+}
+
+void Trace_Flush(void) {
+    if (sRecord) fflush(sRecord);
+    if (sLog) fflush(sLog);
 }
 
 void Trace_Close(void) {
