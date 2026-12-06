@@ -193,7 +193,26 @@ CPPFLAGS := \
 # Extra EWRAM-offset symbols (see ewram_symbols.ld) injected additively via
 # --defsym instead of -T, since a bare -T script (no SECTIONS/INSERT) replaces
 # the default linker script wholesale.
+ifeq ($(OS_TARGET),wiiu)
+# An offset --defsym (gTilemap = gEwram + 0x4000) comes out as an absolute
+# symbol, and an RPX's absolute symbols are not relocated: the console loads
+# the data elsewhere than the link address, so every access through those
+# symbols hit other memory (Cemu loads it at the link address, so it worked
+# there). On the Wii U port_gba_mem.c defines them with .set next to gEwram
+# and gPaletteRam, from this header, so they stay relative to .bss.
+EWRAM_DEFSYMS :=
+EWRAM_SYMBOLS_H := $(BUILD)/ewram_symbols_wiiu.h
+.DEFAULT_GOAL := all
+$(EWRAM_SYMBOLS_H): $(CURDIR)/ewram_symbols.ld
+	@mkdir -p $(dir $@)
+	@sed -n 's/^\([A-Za-z0-9_]*\) = \([A-Za-z0-9_]*\)\(.*\);$$/PORT_LINKER_SYMBOL(\1, \2\3)/p' $< > $@
+$(BUILD)/root/port/port_gba_mem.o: $(EWRAM_SYMBOLS_H)
+$(BUILD)/root/port/port_gba_mem.o: CPPFLAGS += -DPORT_EWRAM_SYMBOLS_H=\"ewram_symbols_wiiu.h\" -I$(BUILD)
+# gEwram and gPaletteRam in .bss, not common symbols, which .set cannot add an offset to.
+$(BUILD)/root/port/port_gba_mem.o: CFLAGS += -fno-common
+else
 EWRAM_DEFSYMS := $(shell sed -n 's/^\([A-Za-z0-9_]*\) = \([A-Za-z0-9_]*\)\(.*\);$$/-Wl,--defsym,$(SYM_PREFIX)\1=$(SYM_PREFIX)\2\3/p' $(CURDIR)/ewram_symbols.ld | tr -d ' ')
+endif
 
 LDFLAGS := $(OS_LDFLAGS) $(EWRAM_DEFSYMS) $(SDL_LIBS) -lm
 
@@ -277,6 +296,8 @@ $(ELF): $(OBJS)
 	@$(CC) $(CFLAGS) -o $@ @$(patsubst $(CURDIR)/%,%,$(BUILD))/objects.rsp $(LDFLAGS)
 
 $(TARGET): $(ELF)
+	@abs=$$($(DEVKITPPC)/bin/powerpc-eabi-readelf -sW $< | awk '$$4=="OBJECT" && $$7=="ABS" {print $$8}'); \
+	  if [ -n "$$abs" ]; then echo "Absolute data symbols, not relocated on the console:" $$abs; exit 1; fi
 	@$(DEVKITPRO)/tools/bin/elf2rpl $< $@
 	@echo "Build successful: $(CURDIR)/$@"
 
