@@ -1,7 +1,6 @@
 /* PC reference build (Linux and Windows): command line, ROM loading, crash
  * reports and the GBA address-range reservation. See ../README.md. */
 #include "platform_pc.h"
-#include "port_remote.h"
 #include "platform_pc_options.h"
 #include "port_trace_pc.h"
 #include "screens_pc.h"
@@ -544,10 +543,6 @@ int main(int argc, char** argv) {
                 (unsigned int)gRomSize, (void*)gRomData, (void*)gEwram);
         if (!CheckHostBuffers()) return 1;
     }
-
-    /* Remote debugging (port_remote.h): only built with REMOTE=1, and only on with
-     * remote.txt next to the game; read before the save directory is entered. */
-    Remote_Init();
 
     /* 2. Where mzm.sav lives (the game opens it relative to the current directory) */
     if (!saveDir && (replayPath || tracePath)) {

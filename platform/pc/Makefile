@@ -145,36 +145,19 @@ CHANNEL ?=
 WIIU_DEFS := -DUPDATER_PLATFORM=\"wiiu\" -DUPDATER_ASSET_SUFFIX=\".wuhb\" $(if $(filter beta,$(CHANNEL)),-DMZM_PORT_BETA=1)
 endif
 
-# The debug build, as on the 3DS: make OS_TARGET=wiiu DEBUG_TOOLS=1. It means remote debugging
-# (below) and the offline debug session (main_pc.c: the player's input and a
-# trace recorded to the SD card, ZL+ZR snapshots; PORT_WIIU_DEBUG). Published builds never set it.
-# make OS_TARGET=wiiu DEBUG_TOOLS=1 REMOTE=0 is the offline debug build, for a tester whose Wii U
-# stays off the Internet (the command line's REMOTE wins over the line below).
+# The debug build, as on the 3DS: make OS_TARGET=wiiu DEBUG_TOOLS=1. It means the offline debug
+# session (main_pc.c: the player's input and a trace recorded to the SD card, ZL+ZR snapshots;
+# PORT_WIIU_DEBUG). It never connects to anything by itself. Published builds never set it.
 DEBUG_TOOLS ?= 0
 ifeq ($(DEBUG_TOOLS),1)
-  REMOTE := 1
   DEBUG_DEFS := -DPORT_WIIU_DEBUG
 else ifneq ($(DEBUG_TOOLS),0)
   $(error Unknown DEBUG_TOOLS '$(DEBUG_TOOLS)' -- expected '0' or '1')
 endif
 
-# Remote debugging for testers' consoles (source/port_remote.c, tools/wiiu-remote/):
-# REMOTE=1 (or DEBUG_TOOLS=1) builds it in, and even then it stays off without remote.txt on the SD card.
-# Published builds never set it. Only main_pc.c, platform_pc.c and port_updater_wiiu.c look at the macro;
-# they depend on $(BUILD)/remote-flag, which changes when REMOTE does.
-REMOTE ?= 0
-ifeq ($(REMOTE),1)
-  REMOTE_DEFS := -DPORT_REMOTE
-  REMOTE_SRCS := $(CURDIR)/source/port_remote.c
-  ifneq ($(filter linux linux-ppc,$(OS_TARGET)),)
-    SDL_LIBS += -lcurl
-  endif
-endif
-
 CPPFLAGS := \
 	-DMZM_PORT_VERSION=\"$(PORT_VERSION)\" \
 	$(WIIU_DEFS) \
-	$(REMOTE_DEFS) \
 	$(DEBUG_DEFS) \
 	-DPORT_NATIVE \
 	-DNON_MATCHING=1 \
@@ -271,7 +254,6 @@ SRCS_PC := \
 	$(FRONTEND_SRCS) \
 	$(CURDIR)/source/audio_pc.c \
 	$(CURDIR)/source/port_trace_pc.c \
-	$(REMOTE_SRCS) \
 	$(OS_SRCS)
 
 OBJS_ROOT := $(patsubst $(ROOT)/%.c, $(BUILD)/root/%.o, $(SRCS_ROOT))
@@ -365,11 +347,11 @@ $(VERSION_STAMP):
 	@touch $@
 $(BUILD)/ui/port/ui/port_bottom_ui.o: $(VERSION_STAMP)
 
-# Rewritten only when REMOTE or DEBUG_TOOLS changes, so the files that look at them rebuild then.
-$(BUILD)/remote-flag: FORCE
+# Rewritten only when DEBUG_TOOLS changes, so the files that look at it rebuild then.
+$(BUILD)/debug-flag: FORCE
 	@mkdir -p $(dir $@)
-	@echo "$(REMOTE) $(DEBUG_TOOLS)" | cmp -s - $@ || echo "$(REMOTE) $(DEBUG_TOOLS)" > $@
-$(BUILD)/pc/source/main_pc.o $(BUILD)/pc/source/platform_pc.o $(BUILD)/pc/source/port_updater_wiiu.o $(BUILD)/pc/source/frontend_sdl.o $(BUILD)/pc/source/wiiu_support.o: $(BUILD)/remote-flag
+	@echo "$(DEBUG_TOOLS)" | cmp -s - $@ || echo "$(DEBUG_TOOLS)" > $@
+$(BUILD)/pc/source/main_pc.o $(BUILD)/pc/source/platform_pc.o $(BUILD)/pc/source/port_updater_wiiu.o $(BUILD)/pc/source/frontend_sdl.o $(BUILD)/pc/source/wiiu_support.o: $(BUILD)/debug-flag
 .PHONY: FORCE
 FORCE:
 
