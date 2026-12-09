@@ -364,13 +364,12 @@ static void StartJob(UpdaterJob job) {
 
 void Port_Updater_Init(void) {
     LoadSettings();
-#if !defined(PORT_REMOTE) && !defined(PORT_WIIU_DEBUG)
+#ifndef PORT_WIIU_DEBUG
     if (sAuto) StartJob(JOB_AUTO_CHECK);
 #else
-    /* A debug build (DEBUG_TOOLS=1, with or without remote debugging) is a test build
-     * sent to one tester: offering them a published release at launch would replace it.
-     * New test builds come through the relay or from the owner; UPDATES > CHECK still
-     * works by hand. */
+    /* A debug build (DEBUG_TOOLS=1) is a test build sent to one tester: offering them a
+     * published release at launch would replace it. New test builds come from the owner;
+     * UPDATES > CHECK still works by hand. */
 #endif
 }
 

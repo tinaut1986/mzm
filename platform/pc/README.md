@@ -91,8 +91,8 @@ It keeps the previous run's log as `mzm-log-previous.txt` and does not check
 for updates at launch. A tester's session replays on Cemu by copying
 `input.txt` as `mzm-replay.txt` and `start.sav` next to it; its trace then
 matches the session's except the GamePad column on the frames after a
-snapshot (the notice). `REMOTE=0` leaves out remote debugging
-(`tools/wiiu-remote/`), for a tester whose Wii U stays off the Internet.
+snapshot (the notice). It never connects to anything by itself, so a tester's
+Wii U can stay off the Internet.
 
 Cemu runs either file (`Cemu.exe -g mzm-wiiu.rpx`; the SD card is Cemu's
 `sdcard` folder). What differs from the PC builds: no address-range
