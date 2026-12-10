@@ -11,6 +11,10 @@ The images the project `README.md` shows. Replace a file to update it; the names
 | `top_gameplay_bezel.png` | Top | 400x240 | `PIXEL PERFECT` with the GBA frame and the LCD filters. |
 | `title_wide.png` | Top | 400x240 | Title screen in `WIDE` (nothing generated, black at the sides). |
 | `title_wide_ai.png` | Top | 400x240 | Title screen in `WIDE + AI`. |
+| `aspect_gameplay_original.png` | Top | 400x240 | The same gameplay spot in `ORIGINAL`. |
+| `aspect_gameplay_wide.png` | Top | 400x240 | The same gameplay spot in `WIDE`. |
+| `aspect_cutscene_wide.png` | Top | 400x240 | Chozo ruins cutscene in `WIDE` (keeps the GBA frame). |
+| `aspect_cutscene_wide_ai.png` | Top | 400x240 | The same cutscene frame in `WIDE + AI`. |
 | `bottom_map.png` | Bottom | 320x240 | **MAP** tab: the area map, zoom and item counts. |
 | `bottom_status.png` | Bottom | 320x240 | **STATUS** tab: equipment, abilities and downloaded maps. |
 | `bottom_states.png` | Bottom | 320x240 | **STATE** tab: the list of save states. |
