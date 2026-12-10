@@ -27,6 +27,20 @@ One build works with the **EUR, USA or JAP** ROM: the region is detected when th
 </p>
 
 <p align="center">
+  <b>Gameplay: ORIGINAL, and WIDE (WIDE + AI looks the same here)</b><br>
+  <img src="screenshots/aspect_gameplay_original.png" alt="Gameplay, ORIGINAL" width="380">
+  &nbsp;&nbsp;
+  <img src="screenshots/aspect_gameplay_wide.png" alt="Gameplay, WIDE" width="380">
+</p>
+
+<p align="center">
+  <b>Cutscene: WIDE, and WIDE + AI (Chozo ruins)</b><br>
+  <img src="screenshots/aspect_cutscene_wide.png" alt="Cutscene, WIDE" width="380">
+  &nbsp;&nbsp;
+  <img src="screenshots/aspect_cutscene_wide_ai.png" alt="Cutscene, WIDE + AI" width="380">
+</p>
+
+<p align="center">
   <b>Bottom screen: touch tabs</b><br>
   <img src="screenshots/bottom_map.png" alt="Bottom screen, MAP tab" width="240">
   &nbsp;
