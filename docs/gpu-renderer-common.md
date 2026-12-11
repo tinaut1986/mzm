@@ -225,6 +225,12 @@ picture identical.
      in WIDE and ORIGINAL for all three; shot pairs (X3 WIDE, 27) identical inside the frame.
      `vsadev screen` grabs the live framebuffer and shears scrolling frames (two Samuses, a
      slanted pillar): not a rendering bug; use the shot pairs to judge.
+   - WIDE + AI on the Vita: ASPECT cycles ORIGINAL -> WIDE -> WIDE + AI as on the 3DS
+     (`Port_Config_Cycle3DSAspectRatio`, `port_services_pc.c`); choosing it is the opt-in, so
+     the 3DS's one-time question stays off there. The generated pictures are compiled in.
+     Checked on the console: the title fills the screen with its generated art, plain WIDE
+     shows black sides. The Wii U cannot have it yet: it still draws with the software PPU,
+     which has no WIDE at all (its ASPECT option changes nothing); it needs step 7.
    - Shaders compile on the console (`ur0:data/libshacccg.suprx`, present on the owner's
      Vita), but the VPK ships them compiled (`platform/pc/vita/shaders/`, loaded from
      `app0:shaders/` first), so a player needs no compiler.

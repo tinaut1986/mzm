@@ -309,7 +309,20 @@ void Port_Config_SetCstickMode(int mode) {
     Port_Config_Save(); /* the Vita keeps it at once, as the 3DS; nothing elsewhere */
 }
 int Port_Config_Get3DSAspectRatio(void) { return sAspectRatio; }
-void Port_Config_Cycle3DSAspectRatio(void) { sAspectRatio = sAspectRatio == 3 ? 1 : 3; }
+/* ORIGINAL -> WIDE -> WIDE + AI (sWideAi) -> ORIGINAL, as the 3DS (port_ppu_mzm.c). The
+ * generated scene art is compiled in (port_scene_pictures_data.c); choosing WIDE + AI here is
+ * the opt-in the 3DS asks for once (Port_Config_WideAiQuestionDue). */
+void Port_Config_Cycle3DSAspectRatio(void) {
+    if (sAspectRatio == 3 && !sWideAi) {
+        sWideAi = true;
+    } else if (sAspectRatio == 3) {
+        sAspectRatio = 1;
+        sWideAi = false;
+    } else {
+        sAspectRatio = 3;
+        sWideAi = false;
+    }
+}
 int Port_Config_Get3DSDisplayStyle(void) { return sDisplayStyle; }
 #ifdef __vita__
 /* PIXEL PERFECT X3 (0), X2 (3), 1:1 (4), SCALED (1), BLUR (2), and round. */
