@@ -3,6 +3,7 @@
 #include "port_scene_pictures.h"
 
 #include <3ds.h>
+#include <citro3d.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -172,7 +173,7 @@ static bool LoadFrame(const PortSceneSpriteDef* def, int f, bool obj1D) {
     return true;
 }
 
-C3D_Tex* PortSceneSprite_Texture(const PortSceneSpriteDef* def, int frame, const uint16_t* objPalette, bool obj1D) {
+const PortGpuTex* PortSceneSprite_Texture(const PortSceneSpriteDef* def, int frame, const uint16_t* objPalette, bool obj1D) {
     if (!def || frame < 0 || frame >= def->frameCount || frame >= MAX_FRAMES) return NULL;
     if (sDef != def) {
         PortSceneSprite_Release();
@@ -204,5 +205,5 @@ C3D_Tex* PortSceneSprite_Texture(const PortSceneSpriteDef* def, int frame, const
     fr->lutValid = true;
     if (changed)
         GSPGPU_FlushDataCache(fr->tex.data, (size_t)def->texWidth * (size_t)def->texHeight * sizeof(uint16_t));
-    return &fr->tex;
+    return (const PortGpuTex*)&fr->tex; /* a PortGpuTex is a C3D_Tex on the 3DS */
 }

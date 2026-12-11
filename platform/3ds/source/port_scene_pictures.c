@@ -1,6 +1,7 @@
 #include "port_scene_pictures.h"
 
 #include <3ds.h>
+#include <citro3d.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -162,7 +163,7 @@ static Slot* Load(const PortScenePictureDef* def, bool withAi) {
     return s;
 }
 
-C3D_Tex* PortScenePic_Texture(const PortScenePictureDef* def, const uint16_t* bgPalette) {
+const PortGpuTex* PortScenePic_Texture(const PortScenePictureDef* def, const uint16_t* bgPalette) {
     if (!def) return NULL;
     const bool withAi = Port_Config_GetWideAi();
     Slot* s = SlotOf(def);
@@ -192,5 +193,5 @@ C3D_Tex* PortScenePic_Texture(const PortScenePictureDef* def, const uint16_t* bg
     memcpy(s->lut, lut, sizeof(lut));
     s->lutValid = true;
     if (lo <= hi) GSPGPU_FlushDataCache(texels + lo, (size_t)(hi - lo + 1) * sizeof(uint16_t));
-    return &s->tex;
+    return (const PortGpuTex*)&s->tex; /* a PortGpuTex is a C3D_Tex on the 3DS */
 }

@@ -57,17 +57,22 @@ The common half must not see citro2d. Today a `DrawItem` holds a `C2D_Image` (a 
 Each step builds the 3DS (debug and production), the PC and the GBA ROM, and keeps the 3DS
 picture identical.
 
-1. **Neutral item types** inside `port_gpu_renderer.c`: texture names and texel rects in
-   `DrawItem`; `BuildDrawParams` converts them.
-2. **Linear staging**: the decode writes plain rows; the swizzle moves into the 3DS upload.
-3. **Frame description**: the statics the draw half reads become `PortGpuFrame`, filled by the
-   collect half.
-4. **Split the file**: `port/gpu/port_gpu_collect.c` (common) and
-   `platform/3ds/source/port_gpu_draw_citro.c` (backend), with `port/gpu/port_gpu_frame.h` and a
-   backend header. The depth modules and `port_wide_view` move to `port/gpu/` with it. The
-   layer workbench (`tools/layer-workbench`) writes the depth lists by path, so its paths follow.
-5. **The PC builds the common half** (no backend yet): proof that it is free of the 3DS.
-6. **SDL backend** (`SDL_RenderGeometry`, GXM on the Vita, GX2 on the Wii U), then the Vita
+1. **Neutral item types** (done): texture handles and `PortGpuSubtex` in `DrawItem`; the 3DS
+   backend converts them to citro2d's.
+2. **Linear staging** (done): the decode writes plain rows; the swizzle is in the 3DS upload.
+3. **Split the file** (done): `port/gpu/port_gpu_collect.c` (common) and
+   `platform/3ds/source/port_gpu_renderer.c` (the citro2d backend), with
+   `port/gpu/port_gpu_internal.h` between them and `port/gpu/port_gpu_platform.h` for the clock
+   and the perf recorder. The state the two halves share is still the old file's statics, made
+   global and declared in the internal header (`sDrawItems`, `sLmOps`, `sHazeTiles`...); folding
+   them into one frame struct is a cleanup for later. Checked on a New 3DS and an Old 3DS: same
+   picture, same frame times.
+4. **The PC builds the common half** (no backend yet): proof that it is free of the 3DS. The
+   depth modules (`port_stereo_depth`, `port_cutscene_depth`, `port_layer_fixes`,
+   `port_sprite_depth_oam`), `port_wide_view`, `port_haze_3ds` and the scene pictures and sprites
+   are still in `platform/3ds/source`; they move to `port/gpu/` here. The layer workbench
+   (`tools/layer-workbench`) writes the depth lists by path, so its paths follow.
+5. **SDL backend** (`SDL_RenderGeometry`, GXM on the Vita, GX2 on the Wii U), then the Vita
    port on top of it, then the Wii U switched over. The software PPU stays as the fallback for
    the frames `CanRenderFrame` refuses, and as the PC's deterministic reference.
 
