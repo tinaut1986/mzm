@@ -106,7 +106,12 @@ bool PlatformGpu3DS_RecordingToRam(void) { return false; }
 /* ---- Settings ------------------------------------------------------------------- */
 
 static int sFpsPosition, sGbaFxGrade, sGbaFxGrid, sGbaFxVignette, sFramePacing, sCstickMode;
+#ifdef __vita__
+/* SCALED: the GBA frame at 3.4x fills the Vita's 544 rows (frontend_vita.c). */
+static int sAspectRatio = 1, sDisplayStyle = 1;
+#else
 static int sAspectRatio = 1, sDisplayStyle;
+#endif
 static bool sAutoHideHud, sHideSpoilers, sHudOutside, sGbaBezel, sWideAi, sWideAiAsked = true;
 #define BUTTON_SLOTS 16
 static int sButtonMap[BUTTON_SLOTS];

@@ -18,6 +18,17 @@ enum {
     GM_TOURIAN_ESCAPE = 9, GM_CUTSCENE = 10, GM_DEMO = 11,
 };
 
+#ifdef __vita__
+/* The PS Vita's 960x544 (platform/pc/source/port_gpu_vita.c): SCALED draws at
+ * 544 / 160 = 3.4x, so the screen holds 960 / 3.4 = 282.4 GBA px, 21.2 more on
+ * each side: 22, the last column cut by the screen's edge. PIXEL PERFECT draws
+ * at 3x: 320x181 GBA px. */
+enum {
+    MARGIN_X_SCALED = 22,
+    MARGIN_Y_SCALED = 0,
+    MARGIN_X_PIXEL_PERFECT = 40,
+    MARGIN_Y_PIXEL_PERFECT = 10,
+#else
 /* SCALED draws at 1.5x, so the 400px screen holds 400 / 1.5 = 266.7 GBA px:
  * 13.3 more on each side, rounded up. PIXEL PERFECT holds 400x240 outright. */
 enum {
@@ -25,6 +36,7 @@ enum {
     MARGIN_Y_SCALED = 0,
     MARGIN_X_PIXEL_PERFECT = 80,
     MARGIN_Y_PIXEL_PERFECT = 40,
+#endif
     SUB_PIXELS_PER_PIXEL = 4, /* SUB_PIXEL_RATIO in include/types.h */
 };
 

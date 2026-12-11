@@ -100,8 +100,8 @@ else ifeq ($(OS_TARGET),wiiu)
   OS_UI_SRCS := $(ROOT)/platform/3ds/source/port_updater_parse.c
 else ifeq ($(OS_TARGET),vita)
   # The PS Vita: 32-bit little-endian ARM (Cortex-A9), as the 3DS. An app's
-  # memory starts at 0x81000000, above every GBA range. VitaSDK's SDL2 draws
-  # through the GPU (GXM); the game still comes from the software PPU.
+  # memory starts at 0x81000000, above every GBA range. The screen is drawn
+  # with SceGxm (frontend_vita.c, port_gpu_vita.c); SDL2 plays the sound.
   VITASDK ?= $(HOME)/vitasdk
   CC := $(VITASDK)/bin/arm-vita-eabi-gcc
   ELF := mzm-vita.elf
@@ -113,7 +113,7 @@ else ifeq ($(OS_TARGET),vita)
   SDL_LIBS := -lSDL2 -lSceGxm_stub -lSceDisplay_stub -lSceCtrl_stub -lSceAppMgr_stub -lSceAppUtil_stub \
 	-lSceAudio_stub -lSceAudioIn_stub -lSceSysmodule_stub -lSceIofilemgr_stub -lSceCommonDialog_stub \
 	-lSceTouch_stub -lSceHid_stub -lSceMotion_stub -lScePower_stub -lSceProcessmgr_stub \
-	-lSceKernelDmacMgr_stub -lpthread
+	-lSceKernelDmacMgr_stub -lSceShaccCg_stub_weak -lpthread
   SYM_PREFIX :=
   # -q keeps the relocations vita-elf-create needs.
   OS_LDFLAGS := -Wl,-q
@@ -124,10 +124,18 @@ else
   $(error OS_TARGET must be linux, windows, linux-ppc, wiiu or vita)
 endif
 
+# The GPU renderer's backend: the Vita has one (port_gpu_vita.c, through SceGxm), the
+# rest link the null one and draw every frame with the software PPU.
+GPU_BACKEND_SRCS := $(CURDIR)/source/port_gpu_null.c
+
 ifeq ($(NO_SDL),1)
   SDL_CFLAGS := -DPC_NO_SDL
   SDL_LIBS :=
   FRONTEND_SRCS := $(CURDIR)/source/frontend_none.c
+else ifeq ($(OS_TARGET),vita)
+  # The screen through SceGxm and the buttons through sceCtrl; SDL only plays the sound.
+  FRONTEND_SRCS := $(CURDIR)/source/frontend_vita.c $(CURDIR)/source/vita_gxm.c
+  GPU_BACKEND_SRCS := $(CURDIR)/source/port_gpu_vita.c
 else
   FRONTEND_SRCS := $(CURDIR)/source/frontend_sdl.c $(CURDIR)/source/screens_pc.c
 endif
@@ -287,7 +295,7 @@ SRCS_PC := \
 	$(FRONTEND_SRCS) \
 	$(CURDIR)/source/audio_pc.c \
 	$(CURDIR)/source/port_trace_pc.c \
-	$(CURDIR)/source/port_gpu_null.c \
+	$(GPU_BACKEND_SRCS) \
 	$(OS_SRCS)
 
 OBJS_ROOT := $(patsubst $(ROOT)/%.c, $(BUILD)/root/%.o, $(SRCS_ROOT))

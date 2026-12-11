@@ -16,6 +16,9 @@
 #include "port_bottom_ui.h"
 #include "port_draw2d.h"
 #include "audio_pc.h"
+#ifdef __vita__
+#include "port_gpu_renderer.h"
+#endif
 #if defined(__WIIU__) && defined(PORT_WIIU_DEBUG)
 #include "structs/connection.h"
 #include "structs/samus.h"
@@ -246,9 +249,18 @@ void Platform_PC_AfterVBlank(void) {
     Audio_PC_EndFrame();
     Audio_PC_BeginFrame();
 
-    if (sRenderEveryFrame) RenderFrame();
+    /* The Vita draws the frames the GPU renderer can take with it (frontend_vita.c,
+     * docs/gpu-renderer-common.md): collected here, drawn when presented. */
+    bool gpuFrame = false;
+#ifdef __vita__
+    if (sWindowOpen && Port_GpuRenderer_IsActive() && Port_GpuRenderer_CanRenderFrame()) {
+        Port_GpuRenderer_CollectFrame();
+        gpuFrame = true;
+    }
+#endif
+    if (sRenderEveryFrame && !gpuFrame) RenderFrame();
     if (BottomActive()) RenderBottom();
-    Trace_LogFrame(sFrame, sFrameKeys, sRenderEveryFrame ? sFramebuffer : NULL,
+    Trace_LogFrame(sFrame, sFrameKeys, (sRenderEveryFrame && !gpuFrame) ? sFramebuffer : NULL,
                    BottomActive() ? sBottomFramebuffer : NULL);
 #ifdef __WIIU__
     LogStateCrcs();
@@ -295,7 +307,7 @@ void Platform_PC_AfterVBlank(void) {
     if (sQuit) ExitRun();
 
     if (sWindowOpen)
-        Frontend_PresentAndPace(sFramebuffer, Frontend_ShowsBottom() ? sBottomFramebuffer : NULL);
+        Frontend_PresentAndPace(gpuFrame ? NULL : sFramebuffer, Frontend_ShowsBottom() ? sBottomFramebuffer : NULL);
 }
 
 uint32_t Platform_PC_CurrentFrame(void) { return sFrame; }

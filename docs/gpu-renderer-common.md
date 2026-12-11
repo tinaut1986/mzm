@@ -121,34 +121,68 @@ picture identical.
    walking at ~38 fps, the software PPU 83% of the game thread (one core). Not there yet: the
    bottom-screen UI (options, WIDE...), an updater, a `vita-vX.Y.Z` tag kind (ask the owner
    first), the LiveArea pictures are placeholders made from the 3DS banner and a screenshot.
-6. **A GPU backend for SDL** (`platform/pc/source/port_gpu_sdl.c` replacing the null one):
-   `SDL_RenderGeometry` (GXM on the Vita, GX2 on the Wii U). What a backend must provide is
-   whatever `port_gpu_null.c` stubs, for real: `Port_GpuRenderer_Init/Shutdown/DrawFrame`,
-   the depth tint pair, `DumpAtlas`, the `PortGpu_*` clock/perf/paint-texture functions, the
-   textures named in `port_gpu_internal.h` (`gPortGpuAtlasTex`, `gPortGpuLayerTex`,
-   `gPortGpuAffineBg2Tex`) and the readiness flags (`sLmReady`, `sHazeRtReady`,
-   `sAffineBg2TexReady`, `sHazeRippleReady`). The 3DS backend
-   (`platform/3ds/source/port_gpu_renderer.c`) is the reference: `AtlasApplyStaged` (upload
-   the staged slots, PICA swizzle there only), the layer-map ops (`sLmOps`), the haze pass,
-   the affine BG2 compose, the WIDE room masks and the BLDCNT/window handling in `DrawFrame`.
-   No stereo on the Vita or the Wii U: one eye, depth ignored. Then the Vita draws through it
-   with the WIDE view, then the Wii U is switched over. The software PPU stays as the fallback
-   for the frames `CanRenderFrame` refuses, and as the PC's deterministic reference.
+6. **A GXM backend for the Vita** (in progress). Decided 2026-12-11: raw SceGxm, not
+   `SDL_RenderGeometry`. The GBA alpha blend is `src*EVA + dst*EVB` with EVA and EVB apart;
+   the 3DS does it with a constant blend colour, which SDL cannot set and GXM does not have.
+   With our own shaders it is free: the fragment program writes `rgb*EVA` and `alpha = EVB`,
+   blended `ONE, SRC_ALPHA`. The alpha test becomes `discard`, the 3DS texenv fades
+   (`rgb*A + B`) two uniforms, so ONE program (`tex * mul + add`, alpha = `mul.a`) with three
+   blend variants (opaque, GBA, alpha) draws everything, the flat rectangles included (they
+   sample a white texel with `mul = 0`). SDL stays for the sound only.
+   - `platform/pc/source/vita_gxm.c/.h`: the device (memory, display queue, render targets,
+     shader patcher, a per-frame arena, Cg compiled on the console by
+     `ur0:data/libshacccg.suprx` and cached by source hash in `ux0:data/mzm/shaders/`), a C
+     port of `Repos/RSDKv5-vita/RSDKv5/RSDK/Graphics/Vita/VitaGxm.cpp`. Shipping the `.gxp`
+     files in the VPK (`app0:shaders/`, as RSDKv5-vita does) is for later.
+   - `platform/pc/source/frontend_vita.c`: `frontend_pc.h` on GXM (display) and sceCtrl
+     (buttons), in place of `frontend_sdl.c` + `screens_pc.c` on the Vita.
+   - `platform/pc/source/port_gpu_vita.c`: the backend, replacing `port_gpu_null.c` there. Linear
+     textures (no swizzle): the atlas RGBA5551, layer maps and haze targets RGBA8.
+   - `platform_pc.c`: on a frame `CanRenderFrame` takes, `CollectFrame` instead of the PPU, and
+     the frontend draws it (`Frontend_PresentAndPace(NULL, ...)`); other frames go through the
+     PPU and are drawn as one texture.
+   - **First results on the console (2026-12-11)**: intro, title, file select and Brinstar
+     drawn by the GPU at 60 fps (300 of 300 frames; the PPU managed ~38 walking), WIDE included.
+     The frame is composed at 1:1 in a 512x256 canvas (the GBA frame at 136,48) and scaled
+     once onto the screen like the PPU's picture; scaling each tile by 3.4 rounded tile edges
+     on their own and differed from the PPU by a pixel along many edges. Against the PPU
+     (L+R+SELECT switches, `vsadev screen` both, diff): no pixel off by more than 7/255, all
+     of it the 5-to-8-bit expansion (the PPU writes `v<<3`, the GPU `v*255/31`).
+   - WIDE margins on the Vita (`port_wide_view.c`, `__vita__`): 22 a side SCALED (3.4x fills
+     960), 40/10 PIXEL PERFECT (3x). Until the Vita has the options screen, L+R+START
+     cycles ORIGINAL/WIDE (`frontend_vita.c`).
+   - Shaders compile on the console (`ur0:data/libshacccg.suprx`, present on the owner's
+     Vita); ship the `.gxp` from `ux0:data/mzm/shaders/` in the VPK before a release.
+   - Not checked yet: haze rooms, the Tourian-escape affine BG2, the window scissor (suit
+     flash, file-select wipe), power bomb flash, scene pictures (WIDE + AI), the close-up.
+   - Logs go to stderr: stdout does not reach `ux0:data/mzm/mzm-log.txt` on the Vita
+     (`freopen` of stdout seems not to take; stderr does).
+   What a backend must provide is whatever `port_gpu_null.c` stubs, for real:
+   `Port_GpuRenderer_Init/Shutdown/DrawFrame`, the depth tint pair, `DumpAtlas`, the
+   `PortGpu_*` clock/perf/paint-texture functions, the textures named in
+   `port_gpu_internal.h` (`gPortGpuAtlasTex`, `gPortGpuLayerTex`, `gPortGpuAffineBg2Tex`) and
+   the readiness flags (`sLmReady`, `sHazeRtReady`, `sAffineBg2TexReady`, `sHazeRippleReady`).
+   The 3DS backend (`platform/3ds/source/port_gpu_renderer.c`) is the reference:
+   `AtlasApplyStaged`, the layer-map ops (`sLmOps`), the haze pass, the affine BG2 compose,
+   the WIDE room masks and the BLDCNT/window handling in `DrawFrame`. No stereo on the Vita
+   or the Wii U: one eye, depth ignored. The software PPU stays as the fallback for the
+   frames `CanRenderFrame` refuses, and as the PC's deterministic reference.
+7. **The Wii U on the GPU**: the same split with GX2 (or the same shaders through whatever
+   the Wii U build settles on).
 
 ## Next
 
-Step 6, on the Vita first: a backend in `platform/pc` that draws the collected frame with the
-GPU, the WIDE view at 960x544 included, and `Platform_PC` calling `CollectFrame` /
-`DrawFrame` in place of the PPU whenever `CanRenderFrame` says yes. Decide first between
-`SDL_RenderGeometry` (shared with the Wii U, but no custom blend for the GBA's EVA/EVB nor
-render-to-texture control) and raw SceGxm as `Repos/RSDKv5-vita` did (its notes in
-`docs/vita.md` there explain why it left vitaGL and SDL's renderer). A stopgap if the Vita
-must play before that: the Wii U's multi-core PPU path (`mode1_render_lines_wiiu`) for the
-Vita, with pthreads.
+Step 6 on the Vita, what is left: check the effects listed under step 6 as not checked
+(haze rooms first: Brinstar's water), the GPU's speed with `vsadev prof`, then commit. Then
+the Vita's options (the bottom-screen UI drawn on the Vita, or a pause menu), shipping the
+shaders, and the Wii U on the same split (step 7).
 
 ## Open questions
 
-- Whether `SDL_Renderer` is enough for the GBA alpha blend (EVA/EVB constant colour blend) and
-  the haze, or the Vita wants vitaGL / GXM directly. Step 6 decides it on the console.
+- A stray column of BG tiles in WIDE at the top right, next to the minimap (GBA x 238-246,
+  y -6..26): four atlas tiles, not screen-fixed, not HUD, `sortKey` 34 (outside the BG
+  priority formula, so a per-tile correction or special path). Seen on the 3DS too; the GBA
+  never shows x >= 240 there. Common half, fix once for both.
+
 - The OBJ mosaic still falls back to the CPU on every console (Kraid's head as it rises); once
   the renderer is common, doing it on the GPU fixes it everywhere at once.
