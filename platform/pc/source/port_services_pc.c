@@ -325,8 +325,9 @@ void Port_Config_ResetButtonMappingDefault(void) {
 
 /* The assists' switches: port/port_auto_bomb.c, port_auto_space_jump.c, port_charge_pull.c. */
 
-/* ---- Save states: not available -------------------------------------------------- */
+/* ---- Save states: the PS Vita has them (platform/3ds/source/port_save_state.c); not elsewhere -- */
 
+#ifndef __vita__
 bool Port_SaveState_Available(void) { return false; }
 void Port_SaveState_RequestScan(void) {}
 void Port_SaveState_RequestSaveNew(void) {}
@@ -348,6 +349,7 @@ void PortStateThumb_Set(const uint16_t* pixels) { (void)pixels; }
 void PortStateThumb_Draw(float x, float y, float w, float h, float depth) {
     (void)x; (void)y; (void)w; (void)h; (void)depth;
 }
+#endif
 
 /* ---- RetroAchievements: disabled ----------------------------------------------------- */
 
@@ -386,9 +388,9 @@ void Port_RA_SetNotificationSound(bool sound) { sRaSound = sound; }
 bool Port_RA_GetNotifyOnTopScreen(void) { return sRaOnTop; }
 void Port_RA_SetNotifyOnTopScreen(bool onTop) { sRaOnTop = onTop; }
 
-/* ---- Updater: idle (the Wii U has its own, port_updater_wiiu.c) ------------------------ */
+/* ---- Updater: idle (the Wii U and the Vita have their own, port_updater_console.c) ------- */
 
-#ifndef __WIIU__
+#if !defined(__WIIU__) && !defined(__vita__)
 
 UpdaterPrompt Port_Updater_GetPrompt(void) { return UPDATER_PROMPT_NONE; }
 bool Port_Updater_KeptCia(void) { return false; }
@@ -408,7 +410,7 @@ bool Port_Updater_GetAuto(void) { return false; }
 void Port_Updater_SetAuto(bool enabled) { (void)enabled; }
 bool Port_Updater_GetBeta(void) { return false; }
 void Port_Updater_SetBeta(bool enabled) { (void)enabled; }
-#endif /* __WIIU__ */
+#endif /* !__WIIU__ && !__vita__ */
 
 /* ---- FTP install server and DSP firmware prompt: not on PC ----------------------------- */
 

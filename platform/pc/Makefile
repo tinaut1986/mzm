@@ -96,7 +96,7 @@ else ifeq ($(OS_TARGET),wiiu)
 	-lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lbrotlidec -lbrotlicommon -lz -L$(WUT_ROOT)/lib -lwut
   SYM_PREFIX :=
   OS_LDFLAGS := -specs=$(WUT_ROOT)/share/wut.specs
-  OS_SRCS := $(CURDIR)/source/wiiu_support.c $(CURDIR)/source/port_updater_wiiu.c
+  OS_SRCS := $(CURDIR)/source/wiiu_support.c $(CURDIR)/source/port_updater_console.c
   OS_UI_SRCS := $(ROOT)/platform/3ds/source/port_updater_parse.c
 else ifeq ($(OS_TARGET),vita)
   # The PS Vita: 32-bit little-endian ARM (Cortex-A9), as the 3DS. An app's
@@ -113,11 +113,16 @@ else ifeq ($(OS_TARGET),vita)
   SDL_LIBS := -lSDL2 -lSceGxm_stub -lSceDisplay_stub -lSceCtrl_stub -lSceAppMgr_stub -lSceAppUtil_stub \
 	-lSceAudio_stub -lSceAudioIn_stub -lSceSysmodule_stub -lSceIofilemgr_stub -lSceCommonDialog_stub \
 	-lSceTouch_stub -lSceHid_stub -lSceMotion_stub -lScePower_stub -lSceProcessmgr_stub \
-	-lSceKernelDmacMgr_stub -lSceShaccCg_stub_weak -lpthread
+	-lSceKernelDmacMgr_stub -lSceShaccCg_stub_weak \
+	-lcurl -lssl -lcrypto -lz -lzstd -lSceNet_stub -lSceNetCtl_stub -lSceRtc_stub -lSceSysmem_stub \
+	-lSceKernelModulemgr_stub -lSceLibKernel_stub -lpthread
   SYM_PREFIX :=
   # -q keeps the relocations vita-elf-create needs.
-  OS_LDFLAGS := -Wl,-q
-  OS_SRCS := $(CURDIR)/source/vita_support.c
+  # mzm-vita.ld: VitaSDK's script with the save states' brackets around the decomp's globals.
+  OS_LDFLAGS := -Wl,-q -Wl,-T,$(CURDIR)/vita/mzm-vita.ld
+  OS_SRCS := $(CURDIR)/source/vita_support.c $(CURDIR)/source/port_state_thumb_soft.c \
+	$(CURDIR)/source/port_updater_console.c
+  OS_UI_SRCS := $(ROOT)/platform/3ds/source/port_updater_parse.c
   VITA_TITLE_ID := MZMV00001
   VITA_TITLE := Metroid: Zero Mission
 else
@@ -158,12 +163,13 @@ CFLAGS := $(ARCH_FLAGS) $(OPT_FLAGS) -g -fcommon -fno-omit-frame-pointer \
 PC_VERSION := $(shell git -C $(ROOT) rev-parse --short HEAD 2>/dev/null || echo unknown)
 PORT_VERSION := PC-$(PC_VERSION)
 
-ifeq ($(OS_TARGET),wiiu)
-# The Wii U updates itself (port_updater_wiiu.c), so it carries a release version as the
-# 3DS does (platform/3ds/Makefile): its release tag, vX.Y.Z (every platform) or wiiu-vX.Y.Z
-# (this one; one version counter for all, docs/release-notes/README.md), else
-# <release branch>-dev+<hash>. CHANNEL=beta marks a beta (the CI).
-WIIU_TAG := $(patsubst wiiu-%,%,$(firstword $(filter v% wiiu-v%,$(shell git -C $(ROOT) tag --points-at HEAD 2>/dev/null))))
+ifneq ($(filter wiiu vita,$(OS_TARGET)),)
+# The Wii U and the Vita update themselves (port_updater_console.c), so they carry a release
+# version as the 3DS does (platform/3ds/Makefile): its release tag, vX.Y.Z (every platform)
+# or <console>-vX.Y.Z (wiiu-vX.Y.Z, vita-vX.Y.Z; one version counter for all,
+# docs/release-notes/README.md), else <release branch>-dev+<hash>. CHANNEL=beta marks a
+# beta (the CI).
+WIIU_TAG := $(patsubst $(OS_TARGET)-%,%,$(firstword $(filter v% $(OS_TARGET)-v%,$(shell git -C $(ROOT) tag --points-at HEAD 2>/dev/null))))
 ifneq ($(strip $(WIIU_TAG)),)
   PORT_VERSION := $(WIIU_TAG)
 else
@@ -174,7 +180,8 @@ else
   endif
 endif
 CHANNEL ?=
-WIIU_DEFS := -DUPDATER_PLATFORM=\"wiiu\" -DUPDATER_ASSET_SUFFIX=\".wuhb\" $(if $(filter beta,$(CHANNEL)),-DMZM_PORT_BETA=1)
+WIIU_DEFS := -DUPDATER_PLATFORM=\"$(OS_TARGET)\" -DUPDATER_ASSET_SUFFIX=\".$(if $(filter vita,$(OS_TARGET)),vpk,wuhb)\" \
+	$(if $(filter beta,$(CHANNEL)),-DMZM_PORT_BETA=1) $(if $(VITA_TITLE_ID),-DVITA_TITLE_ID=\"$(VITA_TITLE_ID)\")
 endif
 
 # The debug build, as on the 3DS: make OS_TARGET=wiiu DEBUG_TOOLS=1. It means the offline debug
@@ -291,6 +298,13 @@ SRCS_UI += $(addprefix $(ROOT)/port/gpu/, port_gpu_collect.c port_stereo_depth.c
 # the PS Vita applies the mapping; the other builds link them for the UI's settings.
 SRCS_UI += $(addprefix $(ROOT)/port/, port_input.c port_auto_bomb.c port_auto_space_jump.c port_charge_pull.c)
 
+# Save states on the Vita: the 3DS's code (docs/3ds-save-states.md); the table of the decomp's
+# globals is filled in after the link (tools/gen_state_vars.py, the $(ELF) rule).
+ifeq ($(OS_TARGET),vita)
+SRCS_UI += $(addprefix $(ROOT)/platform/3ds/source/, port_save_state.c port_state_vars.c \
+	port_state_ptrs.c port_state_blob.c)
+endif
+
 SRCS_PC := \
 	$(CURDIR)/source/main_pc.c \
 	$(CURDIR)/source/platform_pc.c \
@@ -338,15 +352,19 @@ all: $(TARGET)
 # The ELF, then the SELF the console runs (eboot.bin), its param.sfo, and the
 # VPK that VSA (or VitaShell) installs. platform/pc/vita holds the icon and
 # the LiveArea.
-$(ELF): $(OBJS)
+$(ELF): $(OBJS) $(CURDIR)/vita/mzm-vita.ld
 	@echo "Linking $(OS_TARGET): $@"
-	@$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+	@$(CC) $(CFLAGS) -o $@ $(OBJS) $(LDFLAGS)
+	@python3 $(ROOT)/tools/gen_state_vars.py $@ --nm $(VITASDK)/bin/arm-vita-eabi-nm \
+		--readelf $(VITASDK)/bin/arm-vita-eabi-readelf
 
 $(BUILD)/eboot.bin: $(ELF)
 	@abs=$$($(VITASDK)/bin/arm-vita-eabi-readelf -sW $< | awk '$$4=="OBJECT" && $$7=="ABS" {print $$8}'); \
 	  if [ -n "$$abs" ]; then echo "Absolute data symbols, not relocated on the console:" $$abs; exit 1; fi
 	@$(VITASDK)/bin/vita-elf-create $< $(BUILD)/mzm-vita.velf >/dev/null
-	@$(VITASDK)/bin/vita-make-fself -c $(BUILD)/mzm-vita.velf $@ >/dev/null
+	# -s: an unsafe homebrew (HENkaku's "enable unsafe homebrew"), so the updater can write over
+	# ux0:app/$(VITA_TITLE_ID) (port_updater_console.c).
+	@$(VITASDK)/bin/vita-make-fself -s -c $(BUILD)/mzm-vita.velf $@ >/dev/null
 
 $(BUILD)/param.sfo: FORCE
 	@$(VITASDK)/bin/vita-mksfoex -s TITLE_ID=$(VITA_TITLE_ID) -d PARENTAL_LEVEL=1 -d ATTRIBUTE2=12 \
@@ -422,7 +440,7 @@ $(BUILD)/ui/port/ui/port_bottom_ui.o: $(VERSION_STAMP)
 $(BUILD)/debug-flag: FORCE
 	@mkdir -p $(dir $@)
 	@echo "$(DEBUG_TOOLS)" | cmp -s - $@ || echo "$(DEBUG_TOOLS)" > $@
-$(BUILD)/pc/source/main_pc.o $(BUILD)/pc/source/platform_pc.o $(BUILD)/pc/source/port_updater_wiiu.o $(BUILD)/pc/source/frontend_sdl.o $(BUILD)/pc/source/wiiu_support.o: $(BUILD)/debug-flag
+$(BUILD)/pc/source/main_pc.o $(BUILD)/pc/source/platform_pc.o $(BUILD)/pc/source/port_updater_console.o $(BUILD)/pc/source/frontend_sdl.o $(BUILD)/pc/source/wiiu_support.o: $(BUILD)/debug-flag
 .PHONY: FORCE
 FORCE:
 

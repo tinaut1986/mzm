@@ -131,7 +131,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      # wiiu-curl and wiiu-mbedtls: the updater (platform/pc/source/port_updater_wiiu.c).
+      # wiiu-curl and wiiu-mbedtls: the updater (platform/pc/source/port_updater_console.c).
       - name: Install Wii U libraries
         run: dkp-pacman -S --noconfirm --needed wut wut-tools wiiu-sdl2 wiiu-pkg-config wiiu-curl wiiu-mbedtls
 

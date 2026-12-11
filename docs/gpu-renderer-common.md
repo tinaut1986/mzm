@@ -172,8 +172,38 @@ picture identical.
      CONTROLS > CONFIRM chooses which of Circle and Cross accepts (`confirm_cross`; until
      chosen, the system's enter button): that one is slot A, in menus, in play and in the
      overlay, the other one B and back.
-     Left: UPDATES does nothing on the Vita yet; the footer reads "PC-UNKNOWN"; the CONTROLS
-     button still says C-STICK.
+     Save states (2026-12-11): the 3DS's format-4 states, by variable name
+     (`platform/3ds/source/port_save_state.c` and its three companions, built into the Vita).
+     `platform/pc/vita/mzm-vita.ld` is VitaSDK's linker script plus the brackets around the
+     decomp's globals; the link runs `tools/gen_state_vars.py` on the ELF. Thumbnails from the
+     PPU frame (`port_state_thumb_soft.c`, 200x120 RGB565, drawn by `Draw2D_SoftImage565`).
+     `ux0:data/mzm/{states,update,debug}` are made at boot (`Port_Paths_Ensure`, which now
+     accepts an existing folder: the Vita's mkdir does not say EEXIST). The state list is
+     d-pad navigable (`NavStateListMove`), its details open on LOAD. Checked on the console:
+     save in play with a thumbnail, load from the title, the player's mzm.sav untouched.
+     UPDATES (2026-12-11): `platform/pc/source/port_updater_console.c` (was
+     `port_updater_wiiu.c`) serves both consoles: `vita-vX.Y.Z` and `vX.Y.Z` tags, the `.vpk`
+     asset, libcurl + OpenSSL over SceNet. The VPK is unpacked (zlib) over
+     `ux0:app/MZMV00001`, each file beside its old one first, then the app restarts
+     (`sceAppMgrLoadExec`). That write needs HENkaku's "Enable unsafe homebrew": the eboot is
+     built unsafe (`vita-make-fself -s`); with the setting off, `ux0:app` answers 0x8001000D
+     and the message says to install `ux0:data/mzm/update/mzm-vita.vpk` with VitaShell.
+     The overlay opens by itself when the updater asks something. Checked on the console:
+     the check against GitHub (HTTPS; "NO RELEASE FOUND", no Vita release yet), and against
+     `tools/update-mock-server.py --vpk` (use a Python the firewall lets in: the owner's
+     `Python310`, not `C:\Python314`): prompt, download, then the fallback message, because
+     the owner's Vita has unsafe homebrew off. The unpack and the restart have NOT run on a
+     console yet. The version: the tag or `<release>-dev+<hash>`, as the Wii U; WSL's git
+     cannot read this worktree, so a local build says `PC-unknown` unless given
+     `PORT_VERSION=...`. Not done: a Vita job in `build-release.yml` and the `vita-` tag kind
+     in `docs/release-notes/README.md`, so no release carries a VPK yet.
+     Samus's close-up drawn behind the room (fixed 2026-12-11, `port_gpu_vita.c`): with the
+     close-up's forced window, the outside pass used `SCE_GXM_REGION_CLIP_INSIDE`, and the GXM
+     region clip works in 32-pixel tiles while the frame sits at (136, 48): the pass drew
+     BG1/BG2 over the face. Now the outside is four strips, and every pass also cuts its tile
+     quads exactly to its rect (`sQuadClip`); without a scissor there is one pass, not two.
+     Shot pairs at f1170 / f1260: 0 pixels more than one level off.
+     Left: the CONTROLS button still says C-STICK.
    - WIDE margins on the Vita (`port_wide_view.c`, `__vita__`): 22 a side SCALED (3.4x fills
      960), 40/10 PIXEL PERFECT (3x). Until the Vita has the options screen, L+R+START
      cycles ORIGINAL/WIDE (`frontend_vita.c`).
@@ -227,8 +257,10 @@ picture identical.
 Step 6 on the Vita, what is left: replays that reach the Tourian escape, a power bomb and
 a WIDE + AI scene picture (record them on the PC with `--record`, or warp a save with
 `tools/mzm_save.py`), then run them through the shot pairs. Then
-the rest of the Vita's options (UPDATES; the version in the footer; try a remapped button
-in play), ship the shaders, and the Wii U on the same split (step 7).
+the Vita's releases (a `build-vita` job in `build-release.yml` with VitaSDK, the `vita-vX.Y.Z`
+tag kind in `docs/release-notes/README.md`; ask the owner first), the updater's unpack and
+restart on a Vita with unsafe homebrew on, try a remapped button in play, ship the shaders,
+and the Wii U on the same split (step 7).
 
 ## Open questions
 

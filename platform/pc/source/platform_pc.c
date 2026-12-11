@@ -48,6 +48,8 @@ static unsigned VitaShotInterval(void) {
 #include <stdlib.h>
 #include <string.h>
 
+#include "port_save_state.h" /* Port_SaveState_IsBusy */
+
 static bool sHeadless = false;
 static bool sQuit = false;
 static u16 sFrameKeys = 0;     /* keys the game sees this frame */
@@ -64,6 +66,15 @@ static void SetupPpu(void) {
     VirtuaPPUMode1GbaMemory memory = { gIoMem, gVram, gBgPltt, gObjPltt, gOamMem };
     virtuappu_mode1_bind_gba_memory(&memory);
     virtuappu_mode1_set_output_buffer(sFramebuffer, 240);
+}
+
+static void RenderFrame(void);
+
+/* The current picture drawn by the software PPU, 240x160 (R in the low byte, 5 bits a channel
+ * shifted up): the save states' screenshot on the Vita (port_state_thumb_soft.c). */
+void PlatformPc_CaptureFrame(uint32_t* out) {
+    RenderFrame();
+    memcpy(out, sFramebuffer, sizeof(sFramebuffer));
 }
 
 static void RenderFrame(void) {
@@ -340,7 +351,9 @@ void Platform_PC_AfterVBlank(void) {
 
     /* The frontend's overlay stops the game (the Vita's options): the same
      * frame again, under the bottom-screen UI, until it closes. */
-    while (sWindowOpen && Frontend_HoldsGame() && !sQuit) {
+    /* A save state job (save, load) runs at the top of the game's loop (agbmain.c): the game is let
+     * go while one is pending, the overlay still up. */
+    while (sWindowOpen && Frontend_HoldsGame() && !Port_SaveState_IsBusy() && !sQuit) {
         (void)Frontend_Poll(&sQuit);
         if (Frontend_TakeLayoutChanged()) sBottomValid = false;
         Frontend_PumpTouch();

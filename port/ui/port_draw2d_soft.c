@@ -27,6 +27,24 @@ uint32_t Draw2D_SoftPixel(int x, int y) {
     return sPixels[(size_t)y * sPitch + x];
 }
 
+void Draw2D_SoftImage565(const uint16_t* pixels, int srcW, int srcH, float x, float y, float w, float h) {
+    int x0 = (int)ceilf(x - 0.5f), x1 = (int)ceilf(x + w - 0.5f);
+    int y0 = (int)ceilf(y - 0.5f), y1 = (int)ceilf(y + h - 0.5f);
+    int px, py;
+    if (!sPixels || !pixels || w <= 0.0f || h <= 0.0f) return;
+    for (py = y0 < 0 ? 0 : y0; py < y1 && py < sHeight; ++py) {
+        const int sy = (int)(((float)(py - y0) + 0.5f) * (float)srcH / h);
+        if (sy < 0 || sy >= srcH) continue;
+        for (px = x0 < 0 ? 0 : x0; px < x1 && px < sWidth; ++px) {
+            const int sx = (int)(((float)(px - x0) + 0.5f) * (float)srcW / w);
+            if (sx < 0 || sx >= srcW) continue;
+            const uint16_t c = pixels[(size_t)sy * srcW + sx];
+            const uint32_t r = ((c >> 11) & 0x1Fu) * 255u / 31u, g = ((c >> 5) & 0x3Fu) * 255u / 63u, b = (c & 0x1Fu) * 255u / 31u;
+            sPixels[(size_t)py * sPitch + px] = r | (g << 8) | (b << 16) | 0xFF000000u;
+        }
+    }
+}
+
 static inline void Blend(uint32_t* dst, uint32_t src) {
     const uint32_t a = src >> 24;
     uint32_t d, r, g, b;

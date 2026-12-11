@@ -59,7 +59,7 @@ dkp-pacman -S wut wut-tools wiiu-sdl2 wiiu-pkg-config wiiu-curl wiiu-mbedtls   #
 make -j OS_TARGET=wiiu           # -> mzm-wiiu.rpx and mzm-wiiu.wuhb
 ```
 
-The Wii U updates itself (`source/port_updater_wiiu.c`, the UPDATES tab on the
+The Wii U updates itself (`source/port_updater_console.c`, the UPDATES tab on the
 GamePad): it reads this repository's releases like the 3DS updater, takes the
 general `vX.Y.Z` releases and the Wii U only `wiiu-vX.Y.Z` ones
 (`docs/release-notes/README.md`), downloads the `.wuhb` to

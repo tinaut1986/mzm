@@ -14,7 +14,9 @@
  * Port_Paths_Ensure() creates the folders; call it as early as possible,
  * before the first Port_DebugLog(). */
 
-#if defined(PLATFORM_PC) && defined(_WIN32)
+#if defined(__vita__)
+#define PORT_APP_DIR "ux0:data/mzm"
+#elif defined(PLATFORM_PC) && defined(_WIN32)
 #define PORT_APP_DIR "mzm-pc-data"
 #elif defined(PLATFORM_PC)
 #define PORT_APP_DIR "/tmp/mzm"

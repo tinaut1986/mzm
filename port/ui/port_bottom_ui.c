@@ -6057,6 +6057,7 @@ static void CloseStateModal(void) {
     sStateModalId = 0;
     sStateArmAction = 0;
     PortStateThumb_Set(NULL);
+    NavPageClosed();
 }
 
 static void OpenStateModal(const PortSaveStateInfo* info, unsigned number) {
@@ -6065,6 +6066,7 @@ static void OpenStateModal(const PortSaveStateInfo* info, unsigned number) {
     sStateModalId = info->id;
     sStateArmAction = 0;
     PortStateThumb_Set(NULL);
+    NavNewPage();
     if (info->hasThumb) Port_SaveState_RequestThumb(info->id);
 }
 
@@ -6279,6 +6281,10 @@ static void RenderStateView(void) {
         if (y >= STATE_LIST_Y1) break;
         PortSaveStateInfo info;
         if (Port_SaveState_GetInfoAt(i, &info)) RenderStateRow(y, &info, (unsigned)i + 1u, es);
+#ifndef __3DS__
+        if (y >= STATE_LIST_Y0 && y + STATE_ROW_H <= STATE_LIST_Y1)
+            NavAdd(8.0f, y, 296.0f, STATE_ROW_H, Draw2D_Color32(60, 80, 110, 255));
+#endif
     }
     if (maxScroll > 0.0f) {
         const float trackH = STATE_LIST_Y1 - STATE_LIST_Y0;
@@ -6668,6 +6674,22 @@ static bool NavRemapListMove(const NavControl* cur, int dy) {
     return true;
 }
 
+/* The save states' list scrolls the same way: up / down from a row goes to the next state,
+ * scrolling it into view. */
+static bool NavStateListMove(const NavControl* cur, int dy) {
+    if (sCurrentTab != BOTTOM_TAB_STATE || sStateModalId != 0 || cur->x != 8.0f || cur->w != 296.0f) return false;
+    const int row = (int)floorf((cur->y - STATE_LIST_Y0 + sStateScrollY) / STATE_ROW_PITCH + 0.5f) + dy;
+    if (row < 0 || row >= Port_SaveState_Count()) return false;
+    const float top = (float)row * STATE_ROW_PITCH, view = STATE_LIST_Y1 - STATE_LIST_Y0;
+    if (top < sStateScrollY) sStateScrollY = top;
+    if (top + STATE_ROW_H > sStateScrollY + view) sStateScrollY = top + STATE_ROW_H - view;
+    if (sStateScrollY > StateMaxScroll()) sStateScrollY = StateMaxScroll();
+    if (sStateScrollY < 0.0f) sStateScrollY = 0.0f;
+    sNavFocusX = 8.0f + 148.0f;
+    sNavFocusY = STATE_LIST_Y0 - sStateScrollY + top + STATE_ROW_H * 0.5f;
+    return true;
+}
+
 void Port_BottomUI_NavMove(int dx, int dy) {
     Port_BottomUI_MarkDirty();
     if (!sNavShown || NavFocused() < 0) { /* the first press only shows where the focus is */
@@ -6676,6 +6698,7 @@ void Port_BottomUI_NavMove(int dx, int dy) {
     }
     const NavControl* cur = &sNav[NavFocused()];
     if (dy && NavRemapListMove(cur, dy)) return;
+    if (dy && NavStateListMove(cur, dy)) return;
     const float cx = cur->x + cur->w * 0.5f, cy = cur->y + cur->h * 0.5f;
     int best = -1;
     float bestScore = 1e9f;

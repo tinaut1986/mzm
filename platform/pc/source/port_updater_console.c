@@ -1,14 +1,33 @@
-/* The Wii U's self-updater: the same releases endpoint, notes and prompts as the 3DS one
- * (platform/3ds/source/port_updater_3ds.c), with the Wii U's own release tags and asset
- * (port_updater_parse.c: "wiiu-vX.Y.Z" and the general "vX.Y.Z", the .wuhb). The WUHB is
- * downloaded next to the one Aroma runs (WIIU_DATA_DIR, the folder of the ROM and the save)
- * and put in its place once whole; the new version runs from the next launch. */
-#ifdef __WIIU__
+/* The consoles' self-updater (Wii U and PS Vita): the same releases endpoint, notes and
+ * prompts as the 3DS one (platform/3ds/source/port_updater_3ds.c), with each console's own
+ * release tags and asset (port_updater_parse.c: "wiiu-vX.Y.Z" / "vita-vX.Y.Z" and the general
+ * "vX.Y.Z"; the .wuhb / the .vpk).
+ *
+ * Wii U: the WUHB is downloaded next to the one Aroma runs (WIIU_DATA_DIR, the folder of the
+ * ROM and the save) and put in its place once whole; the new version runs from the next launch.
+ *
+ * PS Vita: the VPK (a zip) is downloaded to ux0:data/mzm/update/ and unpacked over the
+ * installed app (ux0:app/<title id>/: eboot.bin, sce_sys/...), each file written beside the
+ * old one first and swapped in only once every file is whole. The app then restarts itself.
+ * Writing to ux0:app needs an unsafe homebrew (vita-make-fself -s, platform/pc/Makefile). If
+ * it cannot write there (HENkaku's "Enable unsafe homebrew" off), the VPK stays in the update
+ * folder and the message says to install it with VitaShell. */
+#if defined(__WIIU__) || defined(__vita__)
 
 #include <SDL.h>
 #include <curl/curl.h>
+#ifdef __WIIU__
 #include <nn/ac.h>
 #include <sysapp/launch.h>
+#else
+#include <psp2/appmgr.h>
+#include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
+#include <psp2/net/net.h>
+#include <psp2/net/netctl.h>
+#include <psp2/sysmodule.h>
+#include <zlib.h>
+#endif
 
 #include <stdint.h>
 #include <stdio.h>
@@ -17,7 +36,11 @@
 
 #include "port_updater_3ds.h"
 #include "port_updater_parse.h"
+#ifdef __WIIU__
 #include "wiiu_support.h"
+#else
+#include "port_paths.h"
+#endif
 
 #ifndef MZM_PORT_VERSION
 #define MZM_PORT_VERSION "v0.0.0"
@@ -25,10 +48,22 @@
 
 #define UPDATER_DEFAULT_URL "https://api.github.com/repos/tinaut1986/mzm/releases?per_page=8"
 #define UPDATER_URL_MAX 200
+#ifdef __WIIU__
+#define UPDATER_AGENT "mzm-wiiu-updater/"
 #define UPDATER_WUHB_PATH WIIU_DATA_DIR "/mzm-wiiu.wuhb"
 #define UPDATER_PART_PATH WIIU_DATA_DIR "/mzm-wiiu.wuhb.part"
 #define UPDATER_OLD_PATH WIIU_DATA_DIR "/mzm-wiiu.wuhb.old"
 #define UPDATER_SETTINGS_PATH WIIU_DATA_DIR "/updater.ini"
+#else
+#ifndef VITA_TITLE_ID
+#define VITA_TITLE_ID "MZMV00001"
+#endif
+#define UPDATER_AGENT "mzm-vita-updater/"
+#define UPDATER_VPK_PATH PORT_UPDATE_DIR "/mzm-vita.vpk"
+#define UPDATER_PART_PATH PORT_UPDATE_DIR "/mzm-vita.vpk.part"
+#define UPDATER_APP_DIR "ux0:app/" VITA_TITLE_ID
+#define UPDATER_SETTINGS_PATH PORT_APP_DIR "/updater.ini"
+#endif
 #define UPDATER_JSON_MAX (192 * 1024)
 #define UPDATER_CHUNK (64 * 1024)
 #define UPDATER_FILE_BUF (256 * 1024)
@@ -67,6 +102,7 @@ static void SetMessage(const char* msg) {
 }
 
 static void Fail(const char* msg) {
+    fprintf(stderr, "[UPDATER] %s\n", msg ? msg : "");
     SetMessage(msg);
     sState = UPDATER_ERROR;
 }
@@ -133,6 +169,7 @@ static size_t CurlWrite(char* ptr, size_t size, size_t nmemb, void* userdata) {
     return n;
 }
 
+#ifdef __WIIU__
 static bool NetUp(void) {
     if (!sNetUp) {
         /* The console's own network connection (the system settings'): without it the
@@ -152,6 +189,42 @@ static void NetDown(void) {
         sNetUp = false;
     }
 }
+#else
+#define VITA_NET_MEM (1024 * 1024)
+static uint8_t* sNetMem;
+
+static bool NetUp(void) {
+    if (!sNetUp) {
+        /* SceNet needs its module and a memory pool before any socket (libcurl's) opens;
+         * SceNetCtl is the system's Wi-Fi connection. */
+        SceNetInitParam param;
+        int rc;
+
+        sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
+        if (!sNetMem) sNetMem = (uint8_t*)malloc(VITA_NET_MEM);
+        if (!sNetMem) return false;
+        param.memory = sNetMem;
+        param.size = VITA_NET_MEM;
+        param.flags = 0;
+        rc = sceNetInit(&param);
+        if (rc < 0 && rc != (int)SCE_NET_ERROR_EBUSY) return false;
+        sceNetCtlInit();
+        curl_global_init(CURL_GLOBAL_DEFAULT);
+        sNetUp = true;
+    }
+    return true;
+}
+
+static void NetDown(void) {
+    if (sNetUp) {
+        curl_global_cleanup();
+        sceNetCtlTerm();
+        sceNetTerm();
+        sceSysmoduleUnloadModule(SCE_SYSMODULE_NET);
+        sNetUp = false;
+    }
+}
+#endif
 
 static int HttpGet(const char* url, const HttpSink* sink) {
     CurlCtx ctx;
@@ -160,7 +233,10 @@ static int HttpGet(const char* url, const HttpSink* sink) {
     long status = 0;
     char buf[UPDATER_MSG_MAX];
 
-    NetUp();
+    if (!NetUp()) {
+        Fail("NO NETWORK");
+        return -1;
+    }
     curl = curl_easy_init();
     if (!curl) {
         Fail("CURL INIT");
@@ -171,7 +247,7 @@ static int HttpGet(const char* url, const HttpSink* sink) {
     ctx.curl = curl;
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "mzm-wiiu-updater/" MZM_PORT_VERSION);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, UPDATER_AGENT MZM_PORT_VERSION);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
     /* No CA bundle on the console, as on the 3DS: the download is a release asset the
@@ -291,6 +367,7 @@ static bool DoCheck(void) {
     Unlock();
     free(notes);
 
+    fprintf(stderr, "[UPDATER] latest %s%s\n", rel.tag, rel.prerelease ? " (beta)" : "");
     if (!Updater_IsNewerBuild(MZM_PORT_VERSION, MZM_PORT_IS_BETA, rel.tag, rel.prerelease)) {
         sState = UPDATER_UP_TO_DATE;
         return false;
@@ -299,6 +376,196 @@ static bool DoCheck(void) {
     sState = UPDATER_AVAILABLE;
     return true;
 }
+
+#ifdef __vita__
+/* ---- VPK install (PS Vita) ---------------------------------------------------------------
+ * A VPK is a plain zip. Each file is inflated (zlib, raw deflate) to "<app dir>/<name>.new";
+ * once every one is whole, each takes its old file's place. A running eboot.bin can be
+ * replaced: the system has it in memory. */
+
+#define VPK_MAX_FILES 64
+#define VPK_NAME_MAX 160
+
+typedef struct {
+    char name[VPK_NAME_MAX];
+    uint32_t offset; /* of the local header */
+    uint32_t packedSize;
+    uint32_t size;
+    uint16_t method; /* 0 stored, 8 deflate */
+} VpkEntry;
+
+static uint32_t Le32(const uint8_t* p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static uint16_t Le16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+
+/* Reads the zip's central directory. Returns the entry count, or -1. */
+static int VpkList(FILE* f, VpkEntry* out, int cap) {
+    uint8_t tail[22 + 256];
+    long size, at;
+    int tailLen, i, n = 0;
+    uint32_t cdOffset, cdCount;
+
+    if (fseek(f, 0, SEEK_END) != 0) return -1;
+    size = ftell(f);
+    tailLen = size < (long)sizeof(tail) ? (int)size : (int)sizeof(tail);
+    if (tailLen < 22 || fseek(f, size - tailLen, SEEK_SET) != 0 || fread(tail, 1, (size_t)tailLen, f) != (size_t)tailLen)
+        return -1;
+    for (i = tailLen - 22; i >= 0 && Le32(tail + i) != 0x06054b50u; --i) {}
+    if (i < 0) return -1;
+    cdCount = Le16(tail + i + 10);
+    cdOffset = Le32(tail + i + 16);
+    at = (long)cdOffset;
+    for (uint32_t k = 0; k < cdCount; ++k) {
+        uint8_t h[46];
+        uint16_t nameLen, extraLen, commentLen;
+        if (fseek(f, at, SEEK_SET) != 0 || fread(h, 1, sizeof(h), f) != sizeof(h) || Le32(h) != 0x02014b50u) return -1;
+        nameLen = Le16(h + 28);
+        extraLen = Le16(h + 30);
+        commentLen = Le16(h + 32);
+        if (n >= cap || nameLen >= VPK_NAME_MAX) return -1;
+        if (fread(out[n].name, 1, nameLen, f) != nameLen) return -1;
+        out[n].name[nameLen] = '\0';
+        out[n].method = Le16(h + 10);
+        out[n].packedSize = Le32(h + 20);
+        out[n].size = Le32(h + 24);
+        out[n].offset = Le32(h + 42);
+        /* No path that climbs out of the app folder. */
+        if (out[n].name[0] == '/' || strstr(out[n].name, "..") || (out[n].method != 0 && out[n].method != 8)) return -1;
+        ++n;
+        at += 46 + nameLen + extraLen + commentLen;
+    }
+    return n;
+}
+
+/* Makes every folder on the way to `path` (a file's path). */
+static void MakeParents(const char* path) {
+    char dir[VPK_NAME_MAX + 64];
+    snprintf(dir, sizeof(dir), "%s", path);
+    for (char* p = dir + strlen(UPDATER_APP_DIR) + 1; *p; ++p) {
+        if (*p != '/') continue;
+        *p = '\0';
+        sceIoMkdir(dir, 0777);
+        *p = '/';
+    }
+}
+
+/* Inflates one entry into `dest`. */
+static bool VpkExtract(FILE* f, const VpkEntry* e, const char* dest, uint8_t* inBuf, uint8_t* outBuf) {
+    uint8_t h[30];
+    z_stream zs;
+    FILE* o;
+    uint32_t left = e->packedSize, written = 0;
+    bool ok = true;
+
+    if (fseek(f, (long)e->offset, SEEK_SET) != 0 || fread(h, 1, sizeof(h), f) != sizeof(h) || Le32(h) != 0x04034b50u)
+        return false;
+    if (fseek(f, (long)(Le16(h + 26) + Le16(h + 28)), SEEK_CUR) != 0) return false;
+    MakeParents(dest);
+    o = fopen(dest, "wb");
+    if (!o) return false;
+    memset(&zs, 0, sizeof(zs));
+    if (e->method == 8 && inflateInit2(&zs, -MAX_WBITS) != Z_OK) {
+        fclose(o);
+        return false;
+    }
+    while (ok && left > 0) {
+        size_t chunk = left < UPDATER_CHUNK ? left : UPDATER_CHUNK;
+        if (fread(inBuf, 1, chunk, f) != chunk) { ok = false; break; }
+        left -= (uint32_t)chunk;
+        if (e->method == 0) {
+            ok = fwrite(inBuf, 1, chunk, o) == chunk;
+            written += (uint32_t)chunk;
+            continue;
+        }
+        zs.next_in = inBuf;
+        zs.avail_in = (uInt)chunk;
+        do {
+            int zr;
+            size_t got;
+            zs.next_out = outBuf;
+            zs.avail_out = UPDATER_CHUNK;
+            zr = inflate(&zs, Z_NO_FLUSH);
+            if (zr != Z_OK && zr != Z_STREAM_END) { ok = false; break; }
+            got = UPDATER_CHUNK - zs.avail_out;
+            if (fwrite(outBuf, 1, got, o) != got) { ok = false; break; }
+            written += (uint32_t)got;
+        } while (zs.avail_out == 0);
+    }
+    if (e->method == 8) inflateEnd(&zs);
+    if (fclose(o) != 0) ok = false;
+    return ok && written == e->size;
+}
+
+static bool InstallVpk(const char* vpkPath) {
+    static VpkEntry entries[VPK_MAX_FILES];
+    char dest[VPK_NAME_MAX + 64], old[VPK_NAME_MAX + 64], fresh[VPK_NAME_MAX + 64];
+    uint8_t *inBuf, *outBuf;
+    FILE* f;
+    int n, i;
+    bool ok = true;
+
+    /* Can this app write over itself? Not without unsafe homebrew access. */
+    snprintf(dest, sizeof(dest), "%s/.mzm-update-probe", UPDATER_APP_DIR);
+    {
+        const SceUID fd = sceIoOpen(dest, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
+        if (fd < 0) {
+            fprintf(stderr, "[UPDATER] cannot write %s: 0x%08X\n", UPDATER_APP_DIR, (unsigned)fd);
+            /* 0x8001000D (EACCES): HENkaku's "Enable unsafe homebrew" is off. */
+            Fail("INSTALL IT WITH VITASHELL: UX0:DATA/MZM/UPDATE");
+            return false;
+        }
+        sceIoClose(fd);
+        sceIoRemove(dest);
+    }
+
+    f = fopen(vpkPath, "rb");
+    if (!f) {
+        Fail("CANNOT READ VPK");
+        return false;
+    }
+    n = VpkList(f, entries, VPK_MAX_FILES);
+    inBuf = (uint8_t*)malloc(UPDATER_CHUNK);
+    outBuf = (uint8_t*)malloc(UPDATER_CHUNK);
+    if (n <= 0 || !inBuf || !outBuf) ok = false;
+    /* Every file beside its old one first, */
+    for (i = 0; ok && i < n; ++i) {
+        size_t len = strlen(entries[i].name);
+        if (len == 0 || entries[i].name[len - 1] == '/') continue; /* a folder */
+        snprintf(fresh, sizeof(fresh), "%s/%s.new", UPDATER_APP_DIR, entries[i].name);
+        ok = VpkExtract(f, &entries[i], fresh, inBuf, outBuf);
+        sProgress = 95 + (4 * (i + 1)) / n;
+    }
+    fclose(f);
+    free(inBuf);
+    free(outBuf);
+    if (!ok) {
+        for (i = 0; i < n && n > 0; ++i) {
+            snprintf(fresh, sizeof(fresh), "%s/%s.new", UPDATER_APP_DIR, entries[i].name);
+            remove(fresh);
+        }
+        Fail(n <= 0 ? "BAD VPK" : "CANNOT UNPACK VPK");
+        return false;
+    }
+    /* then each takes its place. */
+    for (i = 0; i < n; ++i) {
+        size_t len = strlen(entries[i].name);
+        if (len == 0 || entries[i].name[len - 1] == '/') continue;
+        snprintf(dest, sizeof(dest), "%s/%s", UPDATER_APP_DIR, entries[i].name);
+        snprintf(old, sizeof(old), "%s.old", dest);
+        snprintf(fresh, sizeof(fresh), "%s.new", dest);
+        remove(old);
+        rename(dest, old);
+        if (rename(fresh, dest) != 0) {
+            rename(old, dest);
+            Fail("CANNOT REPLACE FILES");
+            return false;
+        }
+        remove(old);
+    }
+    return true;
+}
+#endif
 
 static void DoInstall(void) {
     FileSink fs;
@@ -317,6 +584,15 @@ static void DoInstall(void) {
         if (sState != UPDATER_ERROR) Fail("DOWNLOAD CUT");
         return;
     }
+#ifdef __vita__
+    remove(UPDATER_VPK_PATH);
+    if (rename(UPDATER_PART_PATH, UPDATER_VPK_PATH) != 0) {
+        Fail("CANNOT WRITE SD");
+        return;
+    }
+    if (!InstallVpk(UPDATER_VPK_PATH)) return; /* InstallVpk said why */
+    remove(UPDATER_VPK_PATH);
+#else
     /* The whole file is there: it takes the old one's place (kept as .old until then, so a
      * failed rename leaves something that runs). */
     remove(UPDATER_OLD_PATH);
@@ -327,6 +603,7 @@ static void DoInstall(void) {
         return;
     }
     remove(UPDATER_OLD_PATH);
+#endif
     sProgress = 100;
     sState = UPDATER_INSTALLED;
     sPrompt = UPDATER_PROMPT_ASK_RESTART;
@@ -364,6 +641,8 @@ static void StartJob(UpdaterJob job) {
 
 void Port_Updater_Init(void) {
     LoadSettings();
+    fprintf(stderr, "[UPDATER] %s, auto %d, beta %d%s%s\n", MZM_PORT_VERSION, sAuto ? 1 : 0, sBeta ? 1 : 0,
+            sUrlOverride[0] ? ", from " : "", sUrlOverride);
 #ifndef PORT_WIIU_DEBUG
     if (sAuto) StartJob(JOB_AUTO_CHECK);
 #else
@@ -379,8 +658,15 @@ void Port_Updater_Install(void) {
     if (sState == UPDATER_AVAILABLE) StartJob(JOB_INSTALL);
 }
 
+#ifdef __WIIU__
 /* Back to the Wii U menu: Aroma starts the new WUHB from there. */
 void Port_Updater_Restart(void) { SYSLaunchMenu(); }
+#else
+/* The Vita starts the new eboot.bin in place of this one. */
+void Port_Updater_Restart(void) {
+    sceAppMgrLoadExec("app0:eboot.bin", NULL, NULL);
+}
+#endif
 
 UpdaterState Port_Updater_GetState(void) { return sState; }
 UpdaterPrompt Port_Updater_GetPrompt(void) { return sPrompt; }
@@ -436,4 +722,4 @@ void Port_Updater_SetUrlOverride(const char* url) {
     SaveSettings();
 }
 
-#endif /* __WIIU__ */
+#endif /* __WIIU__ || __vita__ */

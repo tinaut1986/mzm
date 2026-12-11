@@ -52,6 +52,8 @@ void Draw2D_Circle(float cx, float cy, float depth, float radius, uint32_t color
 void Draw2D_SoftBegin(uint32_t* pixels, int width, int height, int pitch, uint32_t clearColor);
 /* The pixel at (x, y) of that target as drawn so far; 0 outside it. */
 uint32_t Draw2D_SoftPixel(int x, int y);
+/* An RGB565 picture (srcW x srcH), scaled to the rectangle (x, y, w, h), nearest pixel. */
+void Draw2D_SoftImage565(const uint16_t* pixels, int srcW, int srcH, float x, float y, float w, float h);
 
 #endif
 

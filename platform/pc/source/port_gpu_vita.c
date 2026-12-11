@@ -279,6 +279,12 @@ static VitaGxmState ItemState(const PortGpuTex* tex, int fx, bool gbaBlend) {
 
 /* An item's quad, with the 3DS's BuildDrawParams geometry: plain tiles snapped
  * to whole screen pixels edge by edge, affine subtiles rotated about their centre. */
+/* A rectangle the tile quads are cut to, in canvas pixels (the window passes, DrawFrame). Exact,
+ * where the GXM region clip works in whole 32-pixel tiles. Affine quads are left to the region
+ * clip. */
+static bool sQuadClipOn;
+static float sQuadClip[4]; /* x0, y0, x1, y1 */
+
 static void ItemQuad(const DrawItem* item, float baseX, float baseY, float scale, float clipRightGba) {
     const PortGpuSubtex* st = item->img.subtex;
     float u0 = st->u0, v0 = st->v0, u1 = st->u1, v1 = st->v1;
@@ -312,10 +318,21 @@ static void ItemQuad(const DrawItem* item, float baseX, float baseY, float scale
         u1 = u0 + (u1 - u0) * (visible / item->w);
         w = visible;
     }
-    const float left = floorf(baseX + item->x * scale + 0.5f);
-    const float top = floorf(baseY + item->y * scale + 0.5f);
-    const float right = floorf(baseX + (item->x + w) * scale + 0.5f);
-    const float bottom = floorf(baseY + (item->y + item->h) * scale + 0.5f);
+    float left = floorf(baseX + item->x * scale + 0.5f);
+    float top = floorf(baseY + item->y * scale + 0.5f);
+    float right = floorf(baseX + (item->x + w) * scale + 0.5f);
+    float bottom = floorf(baseY + (item->y + item->h) * scale + 0.5f);
+    if (sQuadClipOn) {
+        const float cl = left < sQuadClip[0] ? sQuadClip[0] : left, cr = right > sQuadClip[2] ? sQuadClip[2] : right;
+        const float ct = top < sQuadClip[1] ? sQuadClip[1] : top, cb = bottom > sQuadClip[3] ? sQuadClip[3] : bottom;
+        if (cr <= cl || cb <= ct) return;
+        /* The texture coordinates follow the cut (a flip is in their order, so this holds for it too). */
+        const float du = (u1 - u0) / (right - left), dv = (v1 - v0) / (bottom - top);
+        const float nu0 = u0 + (cl - left) * du, nu1 = u0 + (cr - left) * du;
+        const float nv0 = v0 + (ct - top) * dv, nv1 = v0 + (cb - top) * dv;
+        u0 = nu0; u1 = nu1; v0 = nv0; v1 = nv1;
+        left = cl; right = cr; top = ct; bottom = cb;
+    }
     VitaGxm_Rect(left, top, right - left, bottom - top, u0, v0, u1, v1);
 }
 
@@ -522,16 +539,41 @@ void Port_GpuRenderer_DrawFrame(void) {
     }
 
     int drawCount = 0;
-    const int scissorPasses = sWindowActive ? 2 : 1;
+    /* With a window, the layers are drawn once inside it and once outside, and only a scissor
+     * tells the two apart (sForceWinScissor: Samus's close-up, whose BG1 and BG2 show only in
+     * the WIDE margins). Otherwise the window rect clips nothing in this renderer (see
+     * port_gpu_collect.c), and a second unclipped pass would paint the layers shown both inside
+     * and outside over the first pass's; the 3DS's depth test hides such a redraw, the Vita draws
+     * in order, so it takes every layer once.
+     *
+     * The outside is drawn as the four strips around the window, and every pass cuts its quads
+     * to its rectangle (sQuadClip): the GXM region clip works in 32-pixel tiles, and the frame
+     * does not sit on them, so its inverse clip (SCE_GXM_REGION_CLIP_INSIDE) let the outside
+     * pass draw over the window, and the close-up's face went behind the room. The region clip
+     * stays on for the affine quads, which are not cut. */
+    const bool windowPasses = sWindowActive && sForceWinScissor;
+    const int wx0 = (int)worldBaseX + sWinLeft, wy0 = (int)worldBaseY + sWinTop;
+    const int wx1 = (int)worldBaseX + sWinRight, wy1 = (int)worldBaseY + sWinBottom;
+    const int strips[4][4] = {
+        { 0, 0, CANVAS_W, wy0 },        /* above */
+        { 0, wy1, CANVAS_W, CANVAS_H }, /* below */
+        { 0, wy0, wx0, wy1 },           /* left */
+        { wx1, wy0, CANVAS_W, wy1 },    /* right */
+    };
+    const int scissorPasses = windowPasses ? 5 : 1;
     bool blendActive = false;
     for (int sp = 0; sp < scissorPasses; ++sp) {
         const bool insidePass = (sp == 0);
-        if (sForceWinScissor)
-            VitaGxm_Clip((int)worldBaseX + sWinLeft, (int)worldBaseY + sWinTop, (int)worldBaseX + sWinRight,
-                         (int)worldBaseY + sWinBottom, insidePass);
+        if (windowPasses) {
+            const int* r = insidePass ? (const int[4]){ wx0, wy0, wx1, wy1 } : strips[sp - 1];
+            if (r[2] <= r[0] || r[3] <= r[1]) continue; /* nothing on that side */
+            VitaGxm_Clip(r[0], r[1], r[2], r[3], true);
+            sQuadClipOn = true;
+            for (int k = 0; k < 4; ++k) sQuadClip[k] = (float)r[k];
+        }
         for (int oi = 0; oi < sDrawOrderCount; ++oi) {
             const DrawItem* item = &sDrawItems[sDrawOrder[oi]];
-            if (!ItemPassesWindow(sWindowActive, item->winVis, insidePass)) continue;
+            if (!ItemPassesWindow(windowPasses, item->winVis, insidePass)) continue;
             if (hudOverMasks && item->isHud) continue; /* over the masks, below */
             if (item->blendAlpha != blendActive) {
                 ++sLastBlendTransitions;
@@ -545,6 +587,7 @@ void Port_GpuRenderer_DrawFrame(void) {
             ++drawCount;
         }
     }
+    sQuadClipOn = false;
     if (sForceWinScissor) VitaGxm_ClipNone();
 
     if (sPbFlashActive && sPbFlashEvy > 0) DrawPowerBombFlash(worldBaseX, worldBaseY, scale);

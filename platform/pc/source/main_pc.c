@@ -600,8 +600,8 @@ int main(int argc, char** argv) {
         Port_LoadSram();
     }
 
-#ifdef __WIIU__
-    /* The self-updater's check at boot (port_updater_wiiu.c), as the 3DS does once its
+#if defined(__WIIU__) || defined(__vita__)
+    /* The self-updater's check at boot (port_updater_console.c), as the 3DS does once its
      * config is loaded. Not during a replay: a test run stays offline. */
     if (!replayPath) {
         extern void Port_Updater_Init(void);

@@ -36,6 +36,7 @@
 #include <SDL.h>
 
 #include "port_bottom_ui.h"
+#include "port_updater_3ds.h"
 
 #include <psp2/ctrl.h>
 #include <psp2/touch.h>
@@ -198,6 +199,11 @@ bool Frontend_Open(int scale, int layout) {
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
     Port_BottomUI_SetTab(BOTTOM_TAB_OPTIONS); /* the first time; mzm-vita.ini keeps the last one */
     PortServicesPc_LoadConfig();
+    {
+        /* states/, update/, debug/ under ux0:data/mzm (port/port_paths.h). */
+        extern int Port_Paths_Ensure(void);
+        Port_Paths_Ensure();
+    }
     /* The GPU renderer: frames it can draw go through it, the rest through the PPU. */
     if (Port_GpuRenderer_Init()) Port_GpuRenderer_SetActive(true);
     else fprintf(stderr, "[VITA] The GPU renderer did not start; every frame comes from the PPU\n");
@@ -226,6 +232,14 @@ uint16_t Frontend_Poll(bool* quit) {
     if (!sOpen) return 0;
     if (sceCtrlPeekBufferPositive(0, &sPad, 1) < 0) return 0;
     unsigned buttons = sPad.buttons;
+    {
+        /* The updater's questions (a new version, restart now?) are drawn in the overlay:
+         * it opens by itself when one comes up. Once: closing it leaves the question there. */
+        static UpdaterPrompt sPrevPrompt = UPDATER_PROMPT_NONE;
+        const UpdaterPrompt prompt = Port_Updater_GetPrompt();
+        if (prompt != sPrevPrompt && prompt != UPDATER_PROMPT_NONE && !sOverlayOpen) OpenOverlay();
+        sPrevPrompt = prompt;
+    }
     PollTouch(buttons);
     if (sOverlayOpen) NavButtons(buttons);
     else sNavPrev = buttons;

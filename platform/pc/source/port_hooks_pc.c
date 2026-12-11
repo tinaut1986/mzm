@@ -14,8 +14,10 @@
 /* Debug "force effect" toggles live in the 3DS debug menu; none are set. */
 bool PortPpuMzm_DebugGetForceEffect(unsigned smfBit) { (void)smfBit; return false; }
 
-/* No save states on this platform. */
+/* No save states on this platform (the Vita has them: port_save_state.c). */
+#ifndef __vita__
 void Port_SaveState_ServicePending(void) {}
+#endif
 
 /* The bottom-screen messages (Port_SaveFile_ShowFailed, ...) come from the
  * shared UI, port/ui/port_bottom_ui.c. */
