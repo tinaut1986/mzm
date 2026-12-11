@@ -138,7 +138,7 @@ typedef uint16_t AtlasTexel;
  * has neither HBlank DMA nor per-line IO, so BG3 renders flat. Option C:
  * render BG3 once into an offscreen texture at the frame-level scroll, then
  * blit it to the screen as 160 one-scanline horizontal strips, each shifted
- * by rowDelta[y] from port_haze_3ds. BG3 is the backmost layer
+ * by rowDelta[y] from port_haze. BG3 is the backmost layer
  * in every affected room, so the strip blit is laid down first (opaque) and
  * the normal BG0-2 / OBJ pass composites on top -- including BG0's alpha
  * blend, which reads BG3 back from the framebuffer.
@@ -337,11 +337,10 @@ extern uint32_t sLastDrawCalls; /* port_gpu_collect.c */
 extern uint32_t sLastBlendTransitions; /* port_gpu_collect.c */
 extern uint8_t sLastEyesRendered; /* port_gpu_collect.c */
 extern bool sFrameCollected; /* port_gpu_collect.c */
-extern bool sHazeRtReady; /* port_gpu_renderer.c */
-extern bool sAffineBg2TexReady; /* port_gpu_renderer.c */
-extern bool sHazeRippleReady; /* port_gpu_renderer.c */
-extern bool sLmReady[4]; /* port_gpu_renderer.c */
+extern bool sHazeRtReady; /* the backend (platform/3ds/source/port_gpu_renderer.c) */
+extern bool sAffineBg2TexReady; /* the backend (platform/3ds/source/port_gpu_renderer.c) */
+extern bool sHazeRippleReady; /* the backend (platform/3ds/source/port_gpu_renderer.c) */
+extern bool sLmReady[4]; /* the backend (platform/3ds/source/port_gpu_renderer.c) */
 extern uint64_t sDirtyRowMask[(ATLAS_SLOT_ROWS + 63) / 64]; /* port_gpu_collect.c */
-/* @@EXTERNS@@ */
 
 #endif /* PORT_GPU_INTERNAL_H */

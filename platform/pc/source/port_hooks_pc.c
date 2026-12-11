@@ -7,17 +7,9 @@
  * same as a 3DS with default settings. */
 #include <stdbool.h>
 
-/* Wide view off: no margins, no OAM position tags. */
-int Port_WideMarginSubPixelX(void) { return 0; }
-int Port_WideMarginSubPixelY(void) { return 0; }
-void Port_Wide_NoteSlots(int firstSlot, int endSlot, int originY, int originX) {
-    (void)firstSlot; (void)endSlot; (void)originY; (void)originX;
-}
-
-/* Overlay text is drawn by the 3DS renderer only. */
-void Port_OverlayText_NoteEscapeOam(int firstSlot, int endSlot) {
-    (void)firstSlot; (void)endSlot;
-}
+/* The WIDE view's margins and OAM tags (Port_WideMarginSubPixelX, Port_Wide_NoteSlots...) and
+ * the overlay text's (Port_OverlayText_NoteEscapeOam) come from port/gpu, as on the 3DS: with
+ * no GPU renderer drawing the frame the margins stay 0 and the tags change nothing. */
 
 /* Debug "force effect" toggles live in the 3DS debug menu; none are set. */
 bool PortPpuMzm_DebugGetForceEffect(unsigned smfBit) { (void)smfBit; return false; }

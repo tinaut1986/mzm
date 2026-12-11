@@ -16,7 +16,7 @@
 #include "port_affine_subtile.h"   /* shared with tools/affine_probe */
 #include "port_layer_fixes.h"
 #include "port_sprite_depth_oam.h"
-#include "port_haze_3ds.h"
+#include "port_haze.h"
 #include "port_wide_view.h"
 #include "port_scene_pictures.h"
 #include "port_scene_sprites.h"

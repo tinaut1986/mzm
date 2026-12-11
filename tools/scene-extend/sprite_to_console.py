@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The AI's finished sprite frames -> platform/3ds/source/port_scene_sprites_data.c.
+"""The AI's finished sprite frames -> port/gpu/port_scene_sprites_data.c.
 
     sprite_to_console.py PACKAGE_DIR VARIANT [SPRITE ...]
 

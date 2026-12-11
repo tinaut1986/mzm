@@ -10,6 +10,8 @@
 
 #include <stdint.h>
 
+#include "port_gpu_types.h"
+
 /* Per-phase CPU time for the perf recorder (mzm-perf-NN.bin, 'MZP6'): each
  * phase accumulates over one presented frame -- game logic over every logic
  * tick since the last one, so a frame-skipped pair counts both. Ticks come
@@ -50,6 +52,19 @@ typedef enum {
 uint64_t PortGpu_Ticks(void);
 uint32_t PortGpu_TicksToUs(uint64_t ticks);
 double PortGpu_TicksPerMs(void);
+
+/* A texture the CPU paints and the GPU samples: RGBA5551 texels (see
+ * Bgr555ToRgba5551) in "PICA order", the 3DS's own layout: 8x8 blocks, row by
+ * row from the top, the texels of a block in Morton order. That is the order
+ * the generated scene pictures are stored in (tools/scene-extend), so on the
+ * 3DS the texels are the texture itself; another backend reorders what
+ * PortGpu_PaintTexUpdate says changed as it uploads it. Width and height are
+ * powers of two, 8 or more. Nearest sampling, clamped at the edges. Create
+ * gives the texels zeroed, or NULL when out of memory. */
+const PortGpuTex* PortGpu_PaintTexCreate(int width, int height, uint16_t** outTexels);
+/* Texels firstTexel..lastTexel (PICA order, inclusive) changed. */
+void PortGpu_PaintTexUpdate(const PortGpuTex* tex, uint32_t firstTexel, uint32_t lastTexel);
+void PortGpu_PaintTexDelete(const PortGpuTex* tex);
 
 /* Adds to the perf recorder's current frame. */
 void PortGpu_PerfPhaseAdd(PerfPhase phase, uint64_t ticks);

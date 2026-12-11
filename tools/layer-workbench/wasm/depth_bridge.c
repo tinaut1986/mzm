@@ -1,6 +1,6 @@
 /*
  * WebAssembly bridge for the layer workbench: exposes the port's own
- * stereo-depth decision functions (platform/3ds/source/port_stereo_depth.c
+ * stereo-depth decision functions (port/gpu/port_stereo_depth.c
  * and port_layer_fixes.c) to JS, with no reimplementation of the logic.
  *
  * The real headers take a struct (PortStereoDepthState) and pointer

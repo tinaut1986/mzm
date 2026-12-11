@@ -36,7 +36,7 @@ ifeq ($(strip $(TMP)),)
 endif
 
 TARGET     := $(CURDIR)/affine_probe
-PORT_SRC   := $(CURDIR)/../../source
+PORT_SRC   := $(CURDIR)/../../../../port/gpu   # port_affine_subtile.h
 
 APP_TITLE       := Affine subtile probe
 APP_DESCRIPTION := Debug port_affine_subtile.h seams

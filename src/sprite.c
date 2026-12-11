@@ -2395,7 +2395,7 @@ void SpriteDraw(struct SpriteData* pSprite, s32 slot)
         }
 
         /* Per-type stereo depth overrides, authored in
-         * platform/3ds/source/port_sprite_depth.inc (X-macro; keyed by
+         * port/gpu/port_sprite_depth.inc (X-macro; keyed by
          * sprite id + primary/secondary). Absent file -> just the
          * terminator, so the loop never matches. See port_sprite_depth_oam.c
          * for the codes. */

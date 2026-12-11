@@ -171,6 +171,7 @@ CPPFLAGS := \
 	-I$(ROOT)/include \
 	-I$(ROOT)/port/ppu/include \
 	-I$(ROOT)/port/ui \
+	-I$(ROOT)/port/gpu \
 	-I$(CURDIR)/source
 
 # Extra EWRAM-offset symbols (see ewram_symbols.ld) injected additively via
@@ -246,6 +247,14 @@ SRCS_UI := \
 	$(ROOT)/port/ui/port_draw2d_soft.c \
 	$(OS_UI_SRCS)
 
+# The GPU renderer's common half (port/gpu, docs/gpu-renderer-common.md). No
+# backend draws it yet: source/port_gpu_null.c answers for one so it links, and
+# the frames still come from the software PPU.
+SRCS_UI += $(addprefix $(ROOT)/port/gpu/, port_gpu_collect.c port_stereo_depth.c \
+	port_cutscene_depth.c port_layer_fixes.c port_sprite_depth_oam.c port_haze.c port_wide_view.c \
+	port_scene_pictures.c port_scene_pictures_data.c port_scene_game_art.c port_scene_sprites.c \
+	port_scene_sprites_data.c port_gpu_game.c port_hud_oam.c port_overlay_text_oam.c)
+
 SRCS_PC := \
 	$(CURDIR)/source/main_pc.c \
 	$(CURDIR)/source/platform_pc.c \
@@ -254,6 +263,7 @@ SRCS_PC := \
 	$(FRONTEND_SRCS) \
 	$(CURDIR)/source/audio_pc.c \
 	$(CURDIR)/source/port_trace_pc.c \
+	$(CURDIR)/source/port_gpu_null.c \
 	$(OS_SRCS)
 
 OBJS_ROOT := $(patsubst $(ROOT)/%.c, $(BUILD)/root/%.o, $(SRCS_ROOT))

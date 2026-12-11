@@ -24,7 +24,7 @@
 #include "port_affine_subtile.h"   /* shared with tools/affine_probe */
 #include "port_layer_fixes.h"
 #include "port_sprite_depth_oam.h"
-#include "port_haze_3ds.h"
+#include "port_haze.h"
 #include "port_gba_bezel.h"
 #include "port_wide_view.h"
 #include "port_scene_pictures.h"
@@ -1835,3 +1835,30 @@ uint32_t PortGpu_TicksToUs(uint64_t ticks) { return (uint32_t)(ticks * 1000u / (
 double PortGpu_TicksPerMs(void) { return 268111856.0 / 1000.0; }
 void PortGpu_PerfPhaseAdd(PerfPhase phase, uint64_t ticks) { PlatformGpu3DS_PerfPhaseAdd(phase, ticks); }
 void PortGpu_PerfCountAdd(PerfCounter counter, unsigned count) { PlatformGpu3DS_PerfCountAdd(counter, count); }
+
+/* Paint textures (port_gpu_platform.h): a C3D_Tex in linear memory, whose
+ * data already is PICA order, so the CPU paints it directly. */
+const PortGpuTex* PortGpu_PaintTexCreate(int width, int height, uint16_t** outTexels) {
+    C3D_Tex* tex = (C3D_Tex*)malloc(sizeof(C3D_Tex));
+    if (!tex) return NULL;
+    if (!C3D_TexInit(tex, (u16)width, (u16)height, GPU_RGBA5551)) {
+        free(tex);
+        return NULL;
+    }
+    memset(tex->data, 0, (size_t)width * (size_t)height * sizeof(uint16_t));
+    C3D_TexSetFilter(tex, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetWrap(tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    *outTexels = (uint16_t*)tex->data;
+    return GPU_TEX(tex);
+}
+
+void PortGpu_PaintTexUpdate(const PortGpuTex* tex, uint32_t firstTexel, uint32_t lastTexel) {
+    uint16_t* texels = (uint16_t*)GpuTexC3D(tex)->data;
+    GSPGPU_FlushDataCache(texels + firstTexel, (size_t)(lastTexel - firstTexel + 1u) * sizeof(uint16_t));
+}
+
+void PortGpu_PaintTexDelete(const PortGpuTex* tex) {
+    if (!tex) return;
+    C3D_TexDelete(GpuTexC3D(tex));
+    free(GpuTexC3D(tex));
+}

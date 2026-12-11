@@ -11,7 +11,7 @@
  * That is a sensible default, but a specific cutscene sometimes wants a layer
  * somewhere else. This is the curated list that says so, authored in
  * tools/layer-workbench (GRABACION mode, from a real capture of the scene) and
- * written out as platform/3ds/source/port_cutscene_depth.inc, an X-macro list:
+ * written out as port/gpu/port_cutscene_depth.inc, an X-macro list:
  *
  *   PORT_CUTSCENE_DEPTH(scene, layout, stage, target, tier)
  *

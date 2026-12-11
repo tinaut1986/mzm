@@ -15,7 +15,7 @@
  *
  * The list is authored in tools/layer-workbench, which renders every room from
  * the repo's own data and lets a human move one block at a time. It is written
- * out as platform/3ds/source/port_layer_fixes.inc, an X-macro list:
+ * out as port/gpu/port_layer_fixes.inc, an X-macro list:
  *
  *   PORT_LAYER_FIX(area, room, fromBg, blockX, blockY, block, destBg)
  *

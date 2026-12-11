@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The AI's finished pictures -> platform/3ds/source/port_scene_pictures_data.c.
+"""The AI's finished pictures -> port/gpu/port_scene_pictures_data.c.
 
     to_console.py DUMPS_DIR SCENE=PICTURE.png [SCENE=PICTURE.png ...]
 

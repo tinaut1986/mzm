@@ -2,8 +2,8 @@
 
 #include "port_scene_pictures.h"
 
-#include <3ds.h>
-#include <citro3d.h>
+#include "port_gpu_platform.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,7 +15,8 @@ extern uint8_t gVram[];
 /* One frame's texture, and its texels by code (code 0, transparent, left out):
  * texels[first[c] .. first[c + 1]), so a palette change repaints only the colours it moved. */
 typedef struct SpriteFrame {
-    C3D_Tex tex;
+    const PortGpuTex* tex;
+    uint16_t* data; /* its texels, PICA order (port_gpu_platform.h) */
     bool ready;
     uint32_t* texels;
     uint32_t first[257];
@@ -124,7 +125,7 @@ static void DrawGameArt(const PortSceneSpriteDef* def, const uint16_t* data, boo
 void PortSceneSprite_Release(void) {
     for (int f = 0; f < MAX_FRAMES; ++f) {
         SpriteFrame* fr = &sFrames[f];
-        if (fr->ready) C3D_TexDelete(&fr->tex);
+        if (fr->ready) PortGpu_PaintTexDelete(fr->tex);
         free(fr->texels);
         fr->texels = NULL;
         fr->ready = false;
@@ -144,7 +145,7 @@ static bool LoadFrame(const PortSceneSpriteDef* def, int f, bool obj1D) {
         return false;
     }
     if (!PortScenePic_Lz4Decompress(def->packed[f], def->packedSize[f], codes, n) ||
-        !C3D_TexInit(&fr->tex, (u16)def->texWidth, (u16)def->texHeight, GPU_RGBA5551)) {
+        !(fr->tex = PortGpu_PaintTexCreate(def->texWidth, def->texHeight, &fr->data))) {
         free(codes);
         return false;
     }
@@ -156,7 +157,7 @@ static bool LoadFrame(const PortSceneSpriteDef* def, int f, bool obj1D) {
     for (int c = 1; c < 256; ++c) fr->first[c + 1] = fr->first[c] + count[c];
     fr->texels = (uint32_t*)malloc((fr->first[256] ? fr->first[256] : 1) * sizeof(uint32_t));
     if (!fr->texels) {
-        C3D_TexDelete(&fr->tex);
+        PortGpu_PaintTexDelete(fr->tex);
         free(codes);
         return false;
     }
@@ -164,10 +165,7 @@ static bool LoadFrame(const PortSceneSpriteDef* def, int f, bool obj1D) {
     memcpy(fill, fr->first, sizeof(fill));
     for (size_t i = 0; i < n; ++i)
         if (codes[i]) fr->texels[fill[codes[i]]++] = (uint32_t)i;
-    free(codes);
-    memset(fr->tex.data, 0, n * sizeof(uint16_t));
-    C3D_TexSetFilter(&fr->tex, GPU_NEAREST, GPU_NEAREST);
-    C3D_TexSetWrap(&fr->tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    free(codes); /* the texture comes zeroed: transparent texels stay 0 */
     fr->ready = true;
     fr->lutValid = false;
     return true;
@@ -193,7 +191,7 @@ const PortGpuTex* PortSceneSprite_Texture(const PortSceneSpriteDef* def, int fra
         lut[i] = (i & 15) ? (uint16_t)(((c & 31u) << 11) | (((c >> 5) & 31u) << 6) | (((c >> 10) & 31u) << 1) | 1u)
                           : 0;
     }
-    uint16_t* texels = (uint16_t*)fr->tex.data;
+    uint16_t* texels = fr->data;
     bool changed = false;
     for (int c = 1; c < 256; ++c) {
         if (fr->lutValid && lut[c] == fr->lut[c]) continue;
@@ -203,7 +201,6 @@ const PortGpuTex* PortSceneSprite_Texture(const PortSceneSpriteDef* def, int fra
     }
     memcpy(fr->lut, lut, sizeof(lut));
     fr->lutValid = true;
-    if (changed)
-        GSPGPU_FlushDataCache(fr->tex.data, (size_t)def->texWidth * (size_t)def->texHeight * sizeof(uint16_t));
-    return (const PortGpuTex*)&fr->tex; /* a PortGpuTex is a C3D_Tex on the 3DS */
+    if (changed) PortGpu_PaintTexUpdate(fr->tex, 0, (uint32_t)def->texWidth * (uint32_t)def->texHeight - 1u);
+    return fr->tex;
 }

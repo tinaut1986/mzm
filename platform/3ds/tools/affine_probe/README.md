@@ -1,7 +1,7 @@
 # affine_probe
 
 A standalone `.3dsx` for iterating on the affine-OBJ subtile geometry
-(`platform/3ds/source/port_affine_subtile.h`) **without the game and without
+(`port/gpu/port_affine_subtile.h`) **without the game and without
 the scene recorder**.
 
 ## Why

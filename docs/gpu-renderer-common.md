@@ -10,6 +10,30 @@ the Vita draw through their GPUs too and get the WIDE view with it.
 Branch: `feat/common-gpu-renderer`. The 3DS must look and perform exactly as before at every
 step; it is checked on the console (`tools/mzm-link`) before the branch is merged.
 
+**Keep this file current.** After every step, update "Steps" (what is done, what was found)
+and "Next": a compacted or new session starts from here.
+
+## How to resume
+
+- Worktree: `D:\Users\Tinaut1986\Source\Repos\mzm-gpu-common` (branch above, off
+  `release/v0.8.8`). Local commits only; pushing follows the owner's rules (CLAUDE.md).
+- 3DS build: `python tools/build_3ds.py --mode debug --no-clean -j 12` (and `--mode prod` once
+  per step). One object alone, from `platform/3ds` in Git Bash with
+  `DEVKITPRO=/c/devkitPro DEVKITARM=/c/devkitPro/devkitARM`:
+  `make DEBUG_TOOLS=1 $PWD/build/ui/port/gpu/port_gpu_collect.o` (absolute target path).
+- 3DS check: New 3DS `192.168.1.145`, Old 3DS `192.168.1.143`, the game open with
+  DEBUG -> HERRAMIENTAS -> FTP SERVER. `--install <ip>` installs and relaunches;
+  `tools/mzm-link/mzm-link.py --ip <ip> wait|state|press|keys|frames|shot|run`. Save states do
+  not survive a new build. From the title: A (JUGAR), A, A (file B, a new game), then A twice
+  through the intro text, about 1500 frames in all, to reach Brinstar's first room. Compare the
+  top-screen shot and the overlay (fps, `D` = draw ms) with the previous build's.
+- PS Vita: `192.168.1.137`. VSA's web API on `:8080` installs VPKs (`PUT /api/fs/put`, then
+  `POST /api/app/install`, see `Repos/VSA/tools/vsa.py`); the `vsa_dev` plugin on `:1340` takes
+  screenshots, presses buttons, launches and kills apps (`Repos/VSA/tools/vsadev.py`).
+  VitaSDK is in WSL at `~/vitasdk` (SDL2, vitaGL, vita2d); `Repos/RSDKv5-vita` is a working
+  Vita port by the same owner to copy the VPK packaging and deploy scripts from.
+- PC reference build: `platform/pc`, `make` / `make OS_TARGET=windows` from WSL.
+
 ## Where the line goes
 
 The renderer already runs in two halves (`Port_GpuRenderer_CollectFrame`, CPU only, may run
@@ -67,14 +91,49 @@ picture identical.
    global and declared in the internal header (`sDrawItems`, `sLmOps`, `sHazeTiles`...); folding
    them into one frame struct is a cleanup for later. Checked on a New 3DS and an Old 3DS: same
    picture, same frame times.
-4. **The PC builds the common half** (no backend yet): proof that it is free of the 3DS. The
-   depth modules (`port_stereo_depth`, `port_cutscene_depth`, `port_layer_fixes`,
-   `port_sprite_depth_oam`), `port_wide_view`, `port_haze_3ds` and the scene pictures and sprites
-   are still in `platform/3ds/source`; they move to `port/gpu/` here. The layer workbench
-   (`tools/layer-workbench`) writes the depth lists by path, so its paths follow.
-5. **SDL backend** (`SDL_RenderGeometry`, GXM on the Vita, GX2 on the Wii U), then the Vita
-   port on top of it, then the Wii U switched over. The software PPU stays as the fallback for
-   the frames `CanRenderFrame` refuses, and as the PC's deterministic reference.
+4. **The PC builds the common half** (done): everything the renderer draws from moved to
+   `port/gpu/`: the depth modules (`port_stereo_depth`, `port_cutscene_depth`,
+   `port_layer_fixes` and their `.inc` lists, `port_sprite_depth_oam`, `port_sprite_depth.inc`,
+   `port_affine_subtile.h`), `port_wide_view`, `port_haze` (was `port_haze_3ds`), the scene
+   pictures and sprites, the OAM tags (`port_hud_oam`, `port_overlay_text_oam`), the public
+   `port_gpu_renderer.h`, and `port_gpu_game.c`: the game-state queries the renderer makes
+   (screen origin, cutscene stage, tanks, door depth and tunnel, WIDE layer divisors, close-up),
+   cut out of the 3DS's `port_ppu_mzm.c` with their `PortPpuMzm_` names. Tools, docs and the
+   affine probe follow the new paths; the layer workbench's Spanish files only had paths changed.
+   - The scene pictures and sprites paint "paint textures" the backend gives them
+     (`PortGpu_PaintTexCreate/Update/Delete` in `port_gpu_platform.h`), texels in PICA order.
+   - The PC compiles and links all of it, with `platform/pc/source/port_gpu_null.c` as the
+     backend (nothing calls the renderer there yet). The real WIDE and overlay hooks replaced
+     the PC's stubs in `port_hooks_pc.c`; the replay trace (`eu_new_game_walk`, 2551 frames) is
+     identical to the build before the split, so game logic did not move.
+   - `make -C platform/3ds test` passes. Not run here: the workbench's wasm parity check
+     (needs emscripten) and `tools/guard_port.py check` (needs upstream fetched). The only
+     `src/` change is a path inside a guarded comment in `src/sprite.c`.
+   - Checked on both consoles: same picture. Old 3DS draw time read 6.2 ms in a different spot
+     of the first room than the 5.7 ms before; measure both builds in the same spot if in doubt.
+   - Found on the way: the step 3 commit alone does not build the PC (`platform_gpu_3ds.h` began
+     including `port_gpu_platform.h`, not on the PC's include path); this step fixes it.
+5. **The Vita boots** (`OS_TARGET=vita` in `platform/pc`, software PPU first): VPK packaging,
+   the ROM in `ux0:data/`, controls, audio, installed through VSA. Copy the packaging from
+   `Repos/RSDKv5-vita`. Ask the owner before adding a `vita-vX.Y.Z` tag kind or an updater.
+6. **A GPU backend for SDL** (`platform/pc/source/port_gpu_sdl.c` replacing the null one):
+   `SDL_RenderGeometry` (GXM on the Vita, GX2 on the Wii U). What a backend must provide is
+   whatever `port_gpu_null.c` stubs, for real: `Port_GpuRenderer_Init/Shutdown/DrawFrame`,
+   the depth tint pair, `DumpAtlas`, the `PortGpu_*` clock/perf/paint-texture functions, the
+   textures named in `port_gpu_internal.h` (`gPortGpuAtlasTex`, `gPortGpuLayerTex`,
+   `gPortGpuAffineBg2Tex`) and the readiness flags (`sLmReady`, `sHazeRtReady`,
+   `sAffineBg2TexReady`, `sHazeRippleReady`). The 3DS backend
+   (`platform/3ds/source/port_gpu_renderer.c`) is the reference: `AtlasApplyStaged` (upload
+   the staged slots, PICA swizzle there only), the layer-map ops (`sLmOps`), the haze pass,
+   the affine BG2 compose, the WIDE room masks and the BLDCNT/window handling in `DrawFrame`.
+   No stereo on the Vita or the Wii U: one eye, depth ignored. Then the Vita draws through it
+   with the WIDE view, then the Wii U is switched over. The software PPU stays as the fallback
+   for the frames `CanRenderFrame` refuses, and as the PC's deterministic reference.
+
+## Next
+
+Step 5. Before it, consider folding the shared statics into one frame struct (step 3's note)
+only if the SDL backend turns out to need it.
 
 ## Open questions
 
