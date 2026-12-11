@@ -21,11 +21,17 @@ u16 gPaletteRam[512] __attribute__((aligned(4)));
 
 #ifdef PORT_EWRAM_SYMBOLS_H
 /* The ewram_symbols.ld symbols defined here instead of by the linker (the Wii
- * U, see platform/pc/Makefile): in the unit that defines gEwram and
+ * U and the Vita, see platform/pc/Makefile): in the unit that defines gEwram and
  * gPaletteRam, so the assembler makes each one an offset into .bss, which the
  * loader relocates, not an absolute address. */
+/* ARM's assembler reads '@' as a comment: the Vita spells the type '%object'. */
+#ifdef __arm__
+#define PORT_SYMBOL_TYPE_OBJECT "%object"
+#else
+#define PORT_SYMBOL_TYPE_OBJECT "@object"
+#endif
 #define PORT_LINKER_SYMBOL(name, value) \
-    __asm__(".globl " #name "\n\t.type " #name ", @object\n\t.set " #name ", " #value);
+    __asm__(".globl " #name "\n\t.type " #name ", " PORT_SYMBOL_TYPE_OBJECT "\n\t.set " #name ", " #value);
 #include PORT_EWRAM_SYMBOLS_H
 #undef PORT_LINKER_SYMBOL
 #endif

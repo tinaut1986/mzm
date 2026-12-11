@@ -36,6 +36,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "wiiu_support.h"
+#elif defined(__vita__)
+#include <sys/stat.h>
+#include <unistd.h>
+#include "vita_support.h"
 #else
 #include <execinfo.h>
 #include <sys/mman.h>
@@ -64,10 +68,11 @@ static const struct { uintptr_t base, size; } kGbaRanges[] = {
 };
 
 static void ReserveGbaRanges(void) {
-#ifdef __WIIU__
+#if defined(__WIIU__) || defined(__vita__)
     /* Nothing to reserve: wut's layout keeps every data address at
      * 0x10000000 and above (the code, at 0x02000000, is never resolved).
-     * CheckHostBuffers still checks the buffers. */
+     * CheckHostBuffers still checks the buffers. On the Vita an app's memory
+     * starts at 0x81000000. */
 #else
     size_t i;
     for (i = 0; i < sizeof(kGbaRanges) / sizeof(kGbaRanges[0]); ++i) {
@@ -92,7 +97,7 @@ static void ReserveGbaRanges(void) {
                     (unsigned long)kGbaRanges[i].base, (unsigned long)end);
 #endif
     }
-#endif /* __WIIU__ */
+#endif /* __WIIU__ || __vita__ */
 }
 
 /* The ROM buffer (port_rom.c). On Windows the C heap is the process heap,
@@ -167,8 +172,8 @@ static LONG WINAPI HandleCrash(EXCEPTION_POINTERS* info) {
 static void InstallCrashHandler(void) {
     SetUnhandledExceptionFilter(HandleCrash);
 }
-#elif defined(__WIIU__)
-/* The system's own crash screen (and Cemu's log) say where it stopped. */
+#elif defined(__WIIU__) || defined(__vita__)
+/* The system's own crash screen (and Cemu's log; the Vita's crash dump) say where it stopped. */
 static void InstallCrashHandler(void) {}
 #else
 static void HandleCrash(int sig) {
@@ -387,6 +392,25 @@ int main(int argc, char** argv) {
         }
     }
 #endif
+#endif
+#ifdef __vita__
+    /* No command line: the ROM and mzm.sav are in VITA_DATA_DIR, the game alone
+     * on the screen (the bottom-screen UI has no place there yet). */
+    if (!Vita_Init()) fprintf(stderr, "[Vita] No data folder %s\n", VITA_DATA_DIR);
+    printf("[PC] mzm %s%s, built %s %s\n", MZM_PORT_VERSION_STRING, MZM_PORT_BETA_SUFFIX, __DATE__, __TIME__);
+    gPcOptions.layout = SCREENS_GAME_ONLY;
+    {
+        FILE* f = fopen(VITA_REPLAY_FILE, "rb");
+        if (f) {
+            fclose(f);
+            replayPath = VITA_REPLAY_FILE;
+            forceWindow = true;
+            saveDir = VITA_DATA_DIR "/replay-run";
+            MakeDir(saveDir);
+            tracePath = VITA_DATA_DIR "/" VITA_TRACE_FILE;
+            printf("[Vita] Playing %s\n", VITA_REPLAY_FILE);
+        }
+    }
 #endif
 
     for (i = 1; i < argc; i++) {

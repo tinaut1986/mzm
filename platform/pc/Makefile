@@ -7,6 +7,8 @@
 #   make OS_TARGET=linux-ppc     PowerPC build, run with qemu-ppc -> mzm-linux-ppc
 #   make OS_TARGET=wiiu          Wii U build (devkitPPC + wut + SDL2 for Wii U, from
 #                                devkitPro's MSYS2 shell) -> mzm-wiiu.rpx, mzm-wiiu.wuhb
+#   make OS_TARGET=vita          PS Vita build (VitaSDK in ~/vitasdk, from Linux/WSL)
+#                                -> mzm-vita.vpk (docs/gpu-renderer-common.md, step 5)
 #
 # Deliberately 32-bit: several structs (e.g. struct SoundEntry in
 # include/structs/audio.h) are overlaid directly on raw GBA ROM bytes and
@@ -96,8 +98,30 @@ else ifeq ($(OS_TARGET),wiiu)
   OS_LDFLAGS := -specs=$(WUT_ROOT)/share/wut.specs
   OS_SRCS := $(CURDIR)/source/wiiu_support.c $(CURDIR)/source/port_updater_wiiu.c
   OS_UI_SRCS := $(ROOT)/platform/3ds/source/port_updater_parse.c
+else ifeq ($(OS_TARGET),vita)
+  # The PS Vita: 32-bit little-endian ARM (Cortex-A9), as the 3DS. An app's
+  # memory starts at 0x81000000, above every GBA range. VitaSDK's SDL2 draws
+  # through the GPU (GXM); the game still comes from the software PPU.
+  VITASDK ?= $(HOME)/vitasdk
+  CC := $(VITASDK)/bin/arm-vita-eabi-gcc
+  ELF := mzm-vita.elf
+  TARGET := mzm-vita.vpk
+  BUILD := $(CURDIR)/build/vita
+  ARCH_FLAGS := -march=armv7-a -mtune=cortex-a9 -mfpu=neon -mfloat-abi=hard
+  OPT_FLAGS := -O2
+  SDL_CFLAGS := -I$(VITASDK)/arm-vita-eabi/include/SDL2
+  SDL_LIBS := -lSDL2 -lSceGxm_stub -lSceDisplay_stub -lSceCtrl_stub -lSceAppMgr_stub -lSceAppUtil_stub \
+	-lSceAudio_stub -lSceAudioIn_stub -lSceSysmodule_stub -lSceIofilemgr_stub -lSceCommonDialog_stub \
+	-lSceTouch_stub -lSceHid_stub -lSceMotion_stub -lScePower_stub -lSceProcessmgr_stub \
+	-lSceKernelDmacMgr_stub -lpthread
+  SYM_PREFIX :=
+  # -q keeps the relocations vita-elf-create needs.
+  OS_LDFLAGS := -Wl,-q
+  OS_SRCS := $(CURDIR)/source/vita_support.c
+  VITA_TITLE_ID := MZMV00001
+  VITA_TITLE := Metroid: Zero Mission
 else
-  $(error OS_TARGET must be linux, windows, linux-ppc or wiiu)
+  $(error OS_TARGET must be linux, windows, linux-ppc, wiiu or vita)
 endif
 
 ifeq ($(NO_SDL),1)
@@ -177,12 +201,12 @@ CPPFLAGS := \
 # Extra EWRAM-offset symbols (see ewram_symbols.ld) injected additively via
 # --defsym instead of -T, since a bare -T script (no SECTIONS/INSERT) replaces
 # the default linker script wholesale.
-ifeq ($(OS_TARGET),wiiu)
+ifneq ($(filter wiiu vita,$(OS_TARGET)),)
 # An offset --defsym (gTilemap = gEwram + 0x4000) comes out as an absolute
 # symbol, and an RPX's absolute symbols are not relocated: the console loads
 # the data elsewhere than the link address, so every access through those
 # symbols hit other memory (Cemu loads it at the link address, so it worked
-# there). On the Wii U port_gba_mem.c defines them with .set next to gEwram
+# there; the Vita's loader relocates the same way). On the Wii U and the Vita port_gba_mem.c defines them with .set next to gEwram
 # and gPaletteRam, from this header, so they stay relative to .bss.
 EWRAM_DEFSYMS :=
 EWRAM_SYMBOLS_H := $(BUILD)/ewram_symbols_wiiu.h
@@ -296,6 +320,31 @@ $(TARGET): $(ELF)
 $(WUHB): $(TARGET)
 	@$(DEVKITPRO)/tools/bin/wuhbtool $< $@ --name "Metroid: Zero Mission" --short-name "MZM" --author "mzm port"
 	@echo "Build successful: $(CURDIR)/$@"
+else ifeq ($(OS_TARGET),vita)
+all: $(TARGET)
+
+# The ELF, then the SELF the console runs (eboot.bin), its param.sfo, and the
+# VPK that VSA (or VitaShell) installs. platform/pc/vita holds the icon and
+# the LiveArea.
+$(ELF): $(OBJS)
+	@echo "Linking $(OS_TARGET): $@"
+	@$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+
+$(BUILD)/eboot.bin: $(ELF)
+	@abs=$$($(VITASDK)/bin/arm-vita-eabi-readelf -sW $< | awk '$$4=="OBJECT" && $$7=="ABS" {print $$8}'); \
+	  if [ -n "$$abs" ]; then echo "Absolute data symbols, not relocated on the console:" $$abs; exit 1; fi
+	@$(VITASDK)/bin/vita-elf-create $< $(BUILD)/mzm-vita.velf >/dev/null
+	@$(VITASDK)/bin/vita-make-fself -c $(BUILD)/mzm-vita.velf $@ >/dev/null
+
+$(BUILD)/param.sfo: FORCE
+	@$(VITASDK)/bin/vita-mksfoex -s TITLE_ID=$(VITA_TITLE_ID) -d PARENTAL_LEVEL=1 -d ATTRIBUTE2=12 \
+	  "$(VITA_TITLE)" $@
+
+VITA_ASSETS := $(wildcard $(CURDIR)/vita/sce_sys/*.png $(CURDIR)/vita/sce_sys/livearea/contents/*)
+$(TARGET): $(BUILD)/eboot.bin $(BUILD)/param.sfo $(VITA_ASSETS)
+	@$(VITASDK)/bin/vita-pack-vpk -s $(BUILD)/param.sfo -b $(BUILD)/eboot.bin \
+	  $(foreach f,$(VITA_ASSETS),-a $(f)=$(patsubst $(CURDIR)/vita/%,%,$(f))) $@ >/dev/null
+	@echo "Build successful: $(CURDIR)/$@"
 else
 all: $(TARGET)
 
@@ -322,7 +371,7 @@ ifeq ($(OS_TARGET),windows)
 $(BUILD)/root/port/generated/%.o: CFLAGS += -fno-common -Dweak=
 endif
 
-ifeq ($(OS_TARGET),wiiu)
+ifneq ($(filter wiiu vita,$(OS_TARGET)),)
 # port/generated is start-up code that binds ROM pointers, one long function
 # per file. At -O2 devkitPPC's gcc spent over 50 minutes and 5.7 GB on
 # samus_samus_graphics_rom.c alone; -O1 (the last -O wins) is enough for code
@@ -340,7 +389,7 @@ $(BUILD)/ui/%.o: $(ROOT)/%.c
 	@echo "CC $<"
 	@$(CC) $(CFLAGS) $(CPPFLAGS) -I$(ROOT)/platform/3ds/source -c -o $@ $<
 
-ifeq ($(OS_TARGET),wiiu)
+ifneq ($(filter wiiu vita,$(OS_TARGET)),)
 # port/generated/*_rom.c are one function each that points thousands of tables at the ROM,
 # run once at boot. At -O2 devkitPPC's GCC 16 spends about an hour and 7.5 GB on the biggest
 # (samus_samus_graphics_rom.c, a 41 MB object); at -O1 it is 26 seconds and 0.9 MB. The later

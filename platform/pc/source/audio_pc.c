@@ -14,7 +14,14 @@
 
 #ifndef PC_NO_SDL
 static SDL_AudioDeviceID sDevice;
+#ifdef __vita__
+/* The Vita's audio ports take a few fixed rates, and none is the engine's
+ * (the GBA's): the device runs at 48 kHz and this stream resamples to it. */
+#define AUDIO_DEVICE_RATE 48000
+static SDL_AudioStream* sStream;
 #endif
+#endif
+static unsigned int sOutputRate; /* the device's rate: the engine's, or AUDIO_DEVICE_RATE */
 static bool sWantDevice;
 static unsigned int sDeviceRate;
 static unsigned int sPendingRate;
@@ -80,8 +87,19 @@ static void OpenDevice(unsigned int rate) {
         SDL_CloseAudioDevice(sDevice);
         sDevice = 0;
     }
+    sOutputRate = rate;
+#ifdef AUDIO_DEVICE_RATE
+    if (sStream) SDL_FreeAudioStream(sStream);
+    sStream = SDL_NewAudioStream(AUDIO_S16SYS, 2, (int)rate, AUDIO_S16SYS, 2, AUDIO_DEVICE_RATE);
+    if (!sStream) {
+        fprintf(stderr, "[PC] No resampler: %s\n", SDL_GetError());
+        sWantDevice = false;
+        return;
+    }
+    sOutputRate = AUDIO_DEVICE_RATE;
+#endif
     SDL_zero(want);
-    want.freq = (int)rate;
+    want.freq = (int)sOutputRate;
     want.format = AUDIO_S16SYS;
     want.channels = 2;
     want.samples = 512;
@@ -98,8 +116,8 @@ static void OpenDevice(unsigned int rate) {
         char* name = NULL;
         SDL_AudioSpec spec;
         const bool known = SDL_GetDefaultAudioInfo(&name, &spec, 0) == 0 && name;
-        printf("[PC] Sound: %u Hz on '%s' (%s driver)\n", rate, known ? name : "default device",
-               SDL_GetCurrentAudioDriver());
+        printf("[PC] Sound: %u Hz on '%s' (%s driver, %u Hz)\n", rate, known ? name : "default device",
+               SDL_GetCurrentAudioDriver(), sOutputRate);
         fflush(stdout);
         if (name) SDL_free(name);
     }
@@ -164,14 +182,26 @@ void Audio_PC_EndFrame(void) {
          * frame timer, not by the sound card). */
         const Uint32 bytesPerFrame = 4;
         const Uint32 queued = SDL_GetQueuedAudioSize(sDevice) / bytesPerFrame;
-        const bool overfull = queued > sDeviceRate / 6;
+        const bool overfull = queued > sOutputRate / 6;
         while (read != write) {
             const unsigned int index = read % MZM_AUDIO_RING_FRAMES;
             unsigned int run = write - read;
             if (run > MZM_AUDIO_RING_FRAMES - index) run = MZM_AUDIO_RING_FRAMES - index;
+#ifdef AUDIO_DEVICE_RATE
+            if (!overfull) SDL_AudioStreamPut(sStream, &gMzmAudioRing[index * 2], (int)(run * bytesPerFrame));
+#else
             if (!overfull) SDL_QueueAudio(sDevice, &gMzmAudioRing[index * 2], run * bytesPerFrame);
+#endif
             read += run;
         }
+#ifdef AUDIO_DEVICE_RATE
+        {
+            static short sOut[4096];
+            int got;
+            while ((got = SDL_AudioStreamGet(sStream, sOut, (int)sizeof(sOut))) > 0)
+                SDL_QueueAudio(sDevice, sOut, (Uint32)got);
+        }
+#endif
     }
 #endif
     Port_MzmAudio_AdvanceReadIndex(write);

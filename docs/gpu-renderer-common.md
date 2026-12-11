@@ -113,9 +113,14 @@ picture identical.
      of the first room than the 5.7 ms before; measure both builds in the same spot if in doubt.
    - Found on the way: the step 3 commit alone does not build the PC (`platform_gpu_3ds.h` began
      including `port_gpu_platform.h`, not on the PC's include path); this step fixes it.
-5. **The Vita boots** (`OS_TARGET=vita` in `platform/pc`, software PPU first): VPK packaging,
-   the ROM in `ux0:data/`, controls, audio, installed through VSA. Copy the packaging from
-   `Repos/RSDKv5-vita`. Ask the owner before adding a `vita-vX.Y.Z` tag kind or an updater.
+5. **The Vita boots** (done, 2026-12-11): `make OS_TARGET=vita` in `platform/pc` builds
+   `mzm-vita.vpk` (title ID `MZMV00001`) with the software PPU; `platform/pc/vita_install.py`
+   installs it through VSA. On the console: intro, title, file select and Brinstar, the
+   controls (Circle = A, Cross = B), sound at 48 kHz resampled (the thread runs; not heard
+   yet). Details in `platform/pc/README.md`, "PS Vita". Speed: the title at 60 fps, Brinstar
+   walking at ~38 fps, the software PPU 83% of the game thread (one core). Not there yet: the
+   bottom-screen UI (options, WIDE...), an updater, a `vita-vX.Y.Z` tag kind (ask the owner
+   first), the LiveArea pictures are placeholders made from the 3DS banner and a screenshot.
 6. **A GPU backend for SDL** (`platform/pc/source/port_gpu_sdl.c` replacing the null one):
    `SDL_RenderGeometry` (GXM on the Vita, GX2 on the Wii U). What a backend must provide is
    whatever `port_gpu_null.c` stubs, for real: `Port_GpuRenderer_Init/Shutdown/DrawFrame`,
@@ -132,8 +137,14 @@ picture identical.
 
 ## Next
 
-Step 5. Before it, consider folding the shared statics into one frame struct (step 3's note)
-only if the SDL backend turns out to need it.
+Step 6, on the Vita first: a backend in `platform/pc` that draws the collected frame with the
+GPU, the WIDE view at 960x544 included, and `Platform_PC` calling `CollectFrame` /
+`DrawFrame` in place of the PPU whenever `CanRenderFrame` says yes. Decide first between
+`SDL_RenderGeometry` (shared with the Wii U, but no custom blend for the GBA's EVA/EVB nor
+render-to-texture control) and raw SceGxm as `Repos/RSDKv5-vita` did (its notes in
+`docs/vita.md` there explain why it left vitaGL and SDL's renderer). A stopgap if the Vita
+must play before that: the Wii U's multi-core PPU path (`mode1_render_lines_wiiu`) for the
+Vita, with pthreads.
 
 ## Open questions
 
