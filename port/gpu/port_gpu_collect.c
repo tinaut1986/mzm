@@ -2311,6 +2311,7 @@ static void CollectHazeBg3(void) {
     sHazeMarginX = sWideMarginX;
     sHazeMarginY = sWideMarginY;
     sHazeRows = 160 + eT + eB;
+    if (sHazeRows > HAZE_RT_H) sHazeRows = HAZE_RT_H; /* sHazeRowDelta's size */
     if (sWideOn) {
         /* The game's table only has the 160 frame lines; compute every row
          * from the wave itself, so the surface lands on the right row even

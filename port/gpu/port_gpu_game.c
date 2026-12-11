@@ -386,26 +386,24 @@ int PortPpuMzm_WideLayerDivisor(int bg, int vertical) {
     }
 }
 
+/* Whether the room's BG tiles at VRAM 0x9000-0xAFFF are in EWRAM 0x1E000 instead of VRAM: from the
+ * room load that queues the close-up (InGameCutsceneCheckPlayOnTransition saves them there and
+ * decompresses its own graphics over them; InGameCutsceneCheckStartQueued gives it its number in
+ * the same load) until its stage 12 copies them back. BG1 and BG2 use them, and in the GBA frame
+ * the close-up hides them, but the WIDE view's margins show them. Not the room's bg0Prop:
+ * BG_PROP_CLOSE_UP is also what any room with an LZ77 BG0 has (it is LZ77 | 1), demos and the
+ * title included. */
+int PortPpuMzm_CloseUpRoomTilesSaved(void) {
+    extern int16_t gMainGameMode;
+    return gMainGameMode == 4 /* GM_INGAME */ &&
+           (gInGameCutscene.cutsceneNumber & IGC_NO_STARTED_FLAG) == IGC_CLOSE_UP && gInGameCutscene.stage <= 12;
+}
+
 /* Whether Samus's close-up (the in-game cutscene when she lands, issue #35) is on screen: from the
  * stage that loads its picture through stage 12, which puts the room's graphics back
  * (InGameCutsceneSamusCloseUp); until then the room's layers hold junk past the GBA frame. Not
  * the room's bg0Prop: the cutscene leaves it at BG_PROP_CLOSE_UP for as long as Samus stays in
  * that room. */
-/* Whether the room's BG tiles at VRAM 0x9000-0xAFFF are in EWRAM 0x1E000 instead of VRAM: from the
- * moment the close-up is loaded (it saves them there and decompresses its own graphics over them,
- * InGameCutsceneCheckStartQueued) until its stage 12 copies them back. BG1 and BG2 use them, and in
- * the GBA frame the close-up hides them, but the WIDE view's margins show them. */
-int PortPpuMzm_CloseUpRoomTilesSaved(void) {
-    static bool sRestored;
-    if (gCurrentRoomEntry.bg0Prop != BG_PROP_CLOSE_UP) {
-        sRestored = false;
-        return 0;
-    }
-    if ((gInGameCutscene.cutsceneNumber & IGC_NO_STARTED_FLAG) == IGC_CLOSE_UP && gInGameCutscene.stage >= 13)
-        sRestored = true;
-    return !sRestored;
-}
-
 int PortPpuMzm_WideCloseUpActive(void) {
     /* A running cutscene's number carries IGC_STARTED_FLAG. */
     return (gInGameCutscene.cutsceneNumber & IGC_NO_STARTED_FLAG) == IGC_CLOSE_UP && gInGameCutscene.stage >= 1 &&

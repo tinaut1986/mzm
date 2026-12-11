@@ -44,13 +44,24 @@ extern uint8_t gOamMem[];
  * order interleaves layers by priority. */
 enum {
     ATLAS_W = 1024,
+#ifdef __vita__
+    /* The Vita's PIXEL PERFECT 1:1 WIDE view is 960x544 GBA px, ~9x the GBA frame: a room
+     * change there meets thousands of new tiles in one frame, and the 3DS's 4096 slots
+     * (emptied once half full) would leave little headroom. */
+    ATLAS_H = 1024,
+#else
     ATLAS_H = 256,
+#endif
     ATLAS_TILES_PER_ROW = ATLAS_W / 8,
     ATLAS_SLOT_ROWS = ATLAS_H / 8,
     ATLAS_MAX_SLOTS = ATLAS_TILES_PER_ROW * ATLAS_SLOT_ROWS,
     /* Sized for the WIDE view, which collects every layer over a 400x240
-     * area instead of 240x160. */
+     * area instead of 240x160 (the Vita's 1:1, 960x544). */
+#ifdef __vita__
+    MAX_DRAW_ITEMS = 24576,
+#else
     MAX_DRAW_ITEMS = 6144,
+#endif
 };
 
 
@@ -148,12 +159,26 @@ typedef uint16_t AtlasTexel;
  * PortHaze_Bg3RowScroll() returns false for anything else and BG3 then
  * renders normally (flat) as before. */
 /* 512 wide so the WIDE view fits: 400 px plus HAZE_MARGIN on each side.
- * 256 rows hold its 240. A plain frame just uses the top-left 256x160. */
+ * 256 rows hold its 240. A plain frame just uses the top-left 256x160.
+ * The Vita's WIDE PIXEL PERFECT 1:1 is 960x544: 1024 by 576. HAZE_RT_H also
+ * sizes sHazeRowDelta, one entry per row of the view; at 256 the Vita's 544
+ * rows ran past it into the atlas's staging index, and the tiles decoded
+ * after a haze room (the attract demos, the title after them) never reached
+ * the atlas. */
 enum {
-    HAZE_RT_W = 512, HAZE_RT_H = 256, HAZE_MARGIN = 8,
+#ifdef __vita__
+    HAZE_RT_W = 1024, HAZE_RT_H = 576,
+#else
+    HAZE_RT_W = 512, HAZE_RT_H = 256,
+#endif
+    HAZE_MARGIN = 8,
     /* WIDE Pixel Perfect reaches 54 tile columns by 32 rows (see
-     * CollectHazeBg3); the plain frame needs 34 by 21. */
+     * CollectHazeBg3), the Vita's 1:1 124 by 71; the plain frame needs 34 by 21. */
+#ifdef __vita__
+    HAZE_MAX_TILES = 124 * 71,
+#else
     HAZE_MAX_TILES = 56 * 33,
+#endif
 };
 
 /* --- Affine BG2 (GBA mode 1) -- see Port_GpuRenderer_SetAffineBg ---------

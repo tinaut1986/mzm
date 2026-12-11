@@ -244,7 +244,20 @@ picture identical.
      `PortPpuMzm_CloseUpRoomTilesSaved()` holds, `BgTileOffset` in port_gpu_collect.c sends
      BG1/BG2 tiles there (offsets past VRAM, with chunks of their own in the VRAM diff), and
      tiles from 0xB000 (not kept) read as transparent. BG3 in the margins stays black, as
-     designed for the close-up (its tiles are not kept anywhere).
+     designed for the close-up (its tiles are not kept anywhere). The test is the cutscene's
+     own state (GM_INGAME, close-up number, stage <= 12), not the room's bg0Prop:
+     BG_PROP_CLOSE_UP is LZ77 | 1, which any room with an LZ77 BG0 has, so keying on it sent
+     BG1/BG2 to EWRAM in the attract demos and the title too.
+   - Attract demos and the title after them at 1:1 (fixed 2026-12-12): rooms with the BG3 haze
+     (the demos' lava and water rooms) write one `sHazeRowDelta` entry per row of the view,
+     544 at 1:1, but the array (HAZE_RT_H) held 256. The rows past it landed on the atlas's
+     `sStageIndex` (next in memory), so slots looked already staged and their decoded tiles
+     never reached the atlas: other rooms' tiles everywhere, until the next reset. The Vita's
+     haze target is now 1024x576 (HAZE_MAX_TILES 124x71) and `sHazeRows` is clamped to
+     HAZE_RT_H. The Vita's atlas is 1024x1024 (16384 slots) and MAX_DRAW_ITEMS 24576, as
+     headroom for the 1:1 view. Note: the PC Makefile has no header dependencies; after
+     editing a header (`port_gpu_internal.h`), `rm -rf build/vita` or objects disagree on sizes.
+     To check a layer map against VRAM, `sLmTarget[l].mem.cpu` is readable from the CPU.
    - Scene pans when the picture fits (fixed 2026-12-11, seen at 1:1 in the intro and title):
      ComputeSceneWideView used to hold the view's shift once a fitting picture was centred, so
      the whole view followed the game's pans (the intro's 16 px and 96 px pans, the title's
