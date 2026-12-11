@@ -391,6 +391,21 @@ int PortPpuMzm_WideLayerDivisor(int bg, int vertical) {
  * (InGameCutsceneSamusCloseUp); until then the room's layers hold junk past the GBA frame. Not
  * the room's bg0Prop: the cutscene leaves it at BG_PROP_CLOSE_UP for as long as Samus stays in
  * that room. */
+/* Whether the room's BG tiles at VRAM 0x9000-0xAFFF are in EWRAM 0x1E000 instead of VRAM: from the
+ * moment the close-up is loaded (it saves them there and decompresses its own graphics over them,
+ * InGameCutsceneCheckStartQueued) until its stage 12 copies them back. BG1 and BG2 use them, and in
+ * the GBA frame the close-up hides them, but the WIDE view's margins show them. */
+int PortPpuMzm_CloseUpRoomTilesSaved(void) {
+    static bool sRestored;
+    if (gCurrentRoomEntry.bg0Prop != BG_PROP_CLOSE_UP) {
+        sRestored = false;
+        return 0;
+    }
+    if ((gInGameCutscene.cutsceneNumber & IGC_NO_STARTED_FLAG) == IGC_CLOSE_UP && gInGameCutscene.stage >= 13)
+        sRestored = true;
+    return !sRestored;
+}
+
 int PortPpuMzm_WideCloseUpActive(void) {
     /* A running cutscene's number carries IGC_STARTED_FLAG. */
     return (gInGameCutscene.cutsceneNumber & IGC_NO_STARTED_FLAG) == IGC_CLOSE_UP && gInGameCutscene.stage >= 1 &&

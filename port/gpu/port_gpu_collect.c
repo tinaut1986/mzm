@@ -245,9 +245,21 @@ static int32_t sHashChainNext[ATLAS_MAX_SLOTS];
  * a chunk's stamp moves whenever any of its bytes differ from the last frame,
  * and collection never runs while game code is writing VRAM. */
 enum { VRAM_BYTES = 0x18000, VRAM_CHUNK_BYTES = 32, VRAM_CHUNKS = VRAM_BYTES / VRAM_CHUNK_BYTES };
-static uint32_t sVramShadow[VRAM_BYTES / 4];
-static uint32_t sChunkStamp[VRAM_CHUNKS];   /* frame the chunk last changed in */
-static uint8_t sChunkOpaque[VRAM_CHUNKS];   /* any non-zero byte (colour index) */
+/* Samus's close-up (issue #35) decompresses its graphics over the room's BG tiles at VRAM
+ * 0x9000-0xAFFF and keeps the room's in EWRAM 0x1E000 until it puts them back. While it shows,
+ * BG1 and BG2 read those tiles from the copy (BgTileOffset), so the WIDE margins show the room and
+ * not the close-up's pixels. The copy gets chunks of its own past VRAM, diffed like VRAM. */
+enum {
+    CLOSE_UP_VRAM = 0x9000, CLOSE_UP_BYTES = 0x2000, CLOSE_UP_EWRAM = 0x1E000,
+    CLOSE_UP_GFX_END = 0xE000, /* where its graphics end; the room's tiles from 0xB000 are not kept */
+    TILE_CHUNKS = VRAM_CHUNKS + CLOSE_UP_BYTES / VRAM_CHUNK_BYTES,
+    TILE_GONE = 0x7FFFFFE0, /* an offset that reads as a transparent tile */
+};
+static uint32_t sVramShadow[(VRAM_BYTES + CLOSE_UP_BYTES) / 4];
+static uint32_t sChunkStamp[TILE_CHUNKS];   /* frame the chunk last changed in */
+static uint8_t sChunkOpaque[TILE_CHUNKS];   /* any non-zero byte (colour index) */
+/* The BGs (bits) whose close-up tiles come from the copy this frame. */
+static unsigned sCloseUpTileBgs;
 /* sFrameStamp (current frame; 0 = never diffed) is declared with the layer maps. */
 /* BG-region chunks (the first 64KB: tile data and tilemaps) whose stamp is
  * this frame. OBJ tiles are left out: Samus's graphics are copied into OBJ
@@ -275,6 +287,42 @@ static void VramDiffBeginFrame(void) {
         if (c < VRAM_BG_CHUNKS) ++sChunksChangedNow;
         sChunkOpaque[c] = (cur[0] | cur[1] | cur[2] | cur[3] | cur[4] | cur[5] | cur[6] | cur[7]) != 0;
     }
+    /* The close-up's copy of the room's tiles: only while it is read. Its changes are not counted
+     * in sChunksChangedNow, they always come with the VRAM writes of the close-up's load. */
+    extern uint8_t gEwram[];
+    extern int PortPpuMzm_CloseUpRoomTilesSaved(void);
+    const unsigned bgsBefore = sCloseUpTileBgs;
+    sCloseUpTileBgs = PortPpuMzm_CloseUpRoomTilesSaved() ? (1u << 1) | (1u << 2) : 0u;
+    if (sCloseUpTileBgs != bgsBefore) {
+        /* Every cell of those layers may show a tile from the other source now. */
+        for (int bg = 1; bg <= 2; ++bg) sLmStateStamp[bg] = sFrameStamp;
+    }
+    if (!sCloseUpTileBgs) return;
+    cur = (const uint32_t*)(gEwram + CLOSE_UP_EWRAM);
+    for (int c = VRAM_CHUNKS; c < TILE_CHUNKS; ++c, cur += 8, old += 8) {
+        const uint32_t diff = (cur[0] ^ old[0]) | (cur[1] ^ old[1]) | (cur[2] ^ old[2]) | (cur[3] ^ old[3]) |
+                              (cur[4] ^ old[4]) | (cur[5] ^ old[5]) | (cur[6] ^ old[6]) | (cur[7] ^ old[7]);
+        if (diff == 0 && sChunkStamp[c] != 0) continue;
+        memcpy(old, cur, VRAM_CHUNK_BYTES);
+        sChunkStamp[c] = sFrameStamp;
+        sChunkOpaque[c] = (cur[0] | cur[1] | cur[2] | cur[3] | cur[4] | cur[5] | cur[6] | cur[7]) != 0;
+    }
+}
+
+/* Where BG `bg`'s tile at VRAM `byteOffset` is read from: VRAM, or during the close-up the
+ * room's copy of it (an offset past VRAM), or nowhere (TILE_GONE, transparent). */
+static inline uint32_t BgTileOffset(int bg, uint32_t byteOffset) {
+    if (!((sCloseUpTileBgs >> bg) & 1u) || byteOffset < CLOSE_UP_VRAM || byteOffset >= CLOSE_UP_GFX_END)
+        return byteOffset;
+    if (byteOffset < CLOSE_UP_VRAM + CLOSE_UP_BYTES) return byteOffset - CLOSE_UP_VRAM + VRAM_BYTES;
+    return TILE_GONE;
+}
+
+/* The bytes of the tile at `byteOffset` (from BgTileOffset, or a plain VRAM offset). */
+static inline const uint8_t* TileBytes(uint32_t byteOffset) {
+    extern uint8_t gEwram[];
+    if (byteOffset < VRAM_BYTES) return gVram + byteOffset;
+    return gEwram + CLOSE_UP_EWRAM + (byteOffset - VRAM_BYTES);
 }
 
 /* Latest change stamp over the chunks a tile at byteOffset spans (two for an
@@ -282,8 +330,8 @@ static void VramDiffBeginFrame(void) {
  * read as never changed. */
 static inline uint32_t TileChangeStamp(uint32_t byteOffset, bool bpp8) {
     const uint32_t c = byteOffset / VRAM_CHUNK_BYTES;
-    uint32_t stamp = (c < VRAM_CHUNKS) ? sChunkStamp[c] : 0u;
-    if (bpp8 && c + 1 < VRAM_CHUNKS && sChunkStamp[c + 1] > stamp) stamp = sChunkStamp[c + 1];
+    uint32_t stamp = (c < TILE_CHUNKS) ? sChunkStamp[c] : 0u;
+    if (bpp8 && c + 1 < TILE_CHUNKS && sChunkStamp[c + 1] > stamp) stamp = sChunkStamp[c + 1];
     return stamp;
 }
 
@@ -1019,9 +1067,9 @@ static inline WindowVis ComputeLayerWinVis(uint8_t insideMask, uint8_t outsideMa
  * bytes. Past the end of VRAM counts as transparent. */
 static inline bool TileHasOpaquePixel(uint32_t byteOffset, bool bpp8) {
     const uint32_t c = byteOffset / VRAM_CHUNK_BYTES;
-    if (c >= VRAM_CHUNKS) return false;
+    if (c >= TILE_CHUNKS) return false;
     if (sChunkOpaque[c]) return true;
-    return bpp8 && c + 1 < VRAM_CHUNKS && sChunkOpaque[c + 1];
+    return bpp8 && c + 1 < TILE_CHUNKS && sChunkOpaque[c + 1];
 }
 
 /* Rasterizes every live OBJWIN sprite (attr0 objMode==2) into
@@ -1243,7 +1291,7 @@ static int GetOrDecodeTileSlot(uint32_t byteOffset, bool bpp8, const uint16_t* p
         byteOffset,       (uint8_t)bpp8,   (uint8_t)(bpp8 ? 0 : palBank), (uint8_t)hflip,
         (uint8_t)vflip,   (uint8_t)isObj,  (uint8_t)brightAdjust,
     };
-    const uint8_t* src = gVram + byteOffset;
+    const uint8_t* src = TileBytes(byteOffset);
     /* Precomputed once per frame (see sBgPalBankHash/sBgPalFullHash/
      * sObjPalBankHash/sObjPalFullHash) instead of hashing/comparing
      * palette bytes per reference -- see sCachePalHash's comment. */
@@ -1585,7 +1633,7 @@ static inline void LayerMapCheckCell(int bg, LayerMapPass* pass, int cellCol, in
                                      uint32_t charBase, bool bpp8, bool corrected) {
     LayerMapCell* cell = &sLmCells[bg][cellRow][cellCol];
     const uint16_t flags = corrected ? LM_CELL_CORRECTED : 0;
-    const uint32_t byteOffset = charBase + (uint32_t)(entry & 0x3FFu) * (bpp8 ? 64u : 32u);
+    const uint32_t byteOffset = BgTileOffset(bg, charBase + (uint32_t)(entry & 0x3FFu) * (bpp8 ? 64u : 32u));
     const int bank = (entry >> 12) & 0x0F;
     /* Palette: for 4bpp only the colours the cell's tile uses count (a
      * palette animation usually steps a couple of entries of one bank). */
@@ -1623,7 +1671,7 @@ static inline void LayerMapCheckCell(int bg, LayerMapPass* pass, int cellCol, in
                 const bool palStale = bpp8 ? sCachePalHash[slot] != palHash
                                            : BgColorsChangedSince(bank, sCacheUsedMask[slot], sCacheDecodeStamp[slot]);
                 if (sCacheDecodeStamp[slot] < TileChangeStamp(byteOffset, bpp8) || palStale)
-                    DecodeTileIntoSlot(slot, gVram + byteOffset, bpp8, sBgPalEff, bank, (entry & 0x0400u) != 0,
+                    DecodeTileIntoSlot(slot, TileBytes(byteOffset), bpp8, sBgPalEff, bank, (entry & 0x0400u) != 0,
                                        (entry & 0x0800u) != 0, BRIGHT_ADJUST_NONE, palHash);
                 else
                     sCachePalHash[slot] = palHash;
@@ -1968,9 +2016,10 @@ static void CollectBgLayer(int bgIndex) {
                 memset(changedTile, 0, sizeof(changedTile));
                 const uint32_t bytesPer = bpp8 ? 64u : 32u;
                 for (uint32_t t = 0; t < 1024; ++t) {
-                    const uint32_t c = (charBase + t * bytesPer) / VRAM_CHUNK_BYTES;
-                    if (c >= VRAM_CHUNKS) break;
-                    if (sChunkStamp[c] == now || (bpp8 && c + 1 < VRAM_CHUNKS && sChunkStamp[c + 1] == now)) {
+                    if (charBase + t * bytesPer >= VRAM_BYTES) break;
+                    const uint32_t c = BgTileOffset(bgIndex, charBase + t * bytesPer) / VRAM_CHUNK_BYTES;
+                    if (c >= TILE_CHUNKS) continue;
+                    if (sChunkStamp[c] == now || (bpp8 && c + 1 < TILE_CHUNKS && sChunkStamp[c + 1] == now)) {
                         changedTile[t >> 5] |= 1u << (t & 31);
                         anyTile = true;
                     }
@@ -2120,7 +2169,7 @@ static void CollectBgLayer(int bgIndex) {
             if (drawY <= -8.0f - (float)eT || drawY >= 160.0f + (float)eB ||
                 drawX <= -16.0f - (float)eL || drawX >= 248.0f + (float)eR) continue;
 
-            uint32_t byteOffset = charBase + (uint32_t)tileId * bytesPerTile;
+            uint32_t byteOffset = BgTileOffset(bgIndex, charBase + (uint32_t)tileId * bytesPerTile);
             if (!TileHasOpaquePixel(byteOffset, bpp8)) continue;
             if (sObjWindowActive && !ObjWinItemVisible(objWinVis, drawX, drawY)) continue;
 

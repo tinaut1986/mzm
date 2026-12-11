@@ -237,9 +237,14 @@ picture identical.
      merge (port_bios.c); `platform_pc.c` now passes the live tags before each GPU frame.
      Debugging aid: with WIDE the shot pairs also write `fNNNNNN-gpu-wide.ppm` (the whole
      view), and `mzm-shots.txt` takes `N FIRST LAST` for a frame range.
-   - Left at 1:1: Samus's close-up in plain WIDE shows black (BG3) and scrambled tiles in the
-     far margins: the close-up loads its own graphics over the room's, and only 1:1 reaches
-     far enough to show the room's layers that use them.
+   - Samus's close-up at 1:1 (fixed 2026-12-11): the close-up decompresses its graphics over
+     VRAM 0x9000-0xDFFF, and BG1/BG2 (char base 0x4000) take ~360 margin tiles from
+     0x9000-0xAFFF, which only 1:1 reaches: rocks and ceiling came out scrambled. The game
+     keeps those tiles in EWRAM 0x1E000 until stage 12 puts them back, so while
+     `PortPpuMzm_CloseUpRoomTilesSaved()` holds, `BgTileOffset` in port_gpu_collect.c sends
+     BG1/BG2 tiles there (offsets past VRAM, with chunks of their own in the VRAM diff), and
+     tiles from 0xB000 (not kept) read as transparent. BG3 in the margins stays black, as
+     designed for the close-up (its tiles are not kept anywhere).
    - WIDE + AI on the Vita: ASPECT cycles ORIGINAL -> WIDE -> WIDE + AI as on the 3DS
      (`Port_Config_Cycle3DSAspectRatio`, `port_services_pc.c`). The 3DS's one-time question
      (WIDE or WIDE + AI) is asked the first time WIDE is on: `sWideAiAsked` starts false on
