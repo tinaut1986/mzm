@@ -89,6 +89,35 @@ bool PortUi_DisplayOptionUsable(int cell) {
 #endif
 }
 
+/* The Vita's buttons by slot (frontend_vita.c): the 3DS's by position, no ZL / ZR, the right
+ * stick for the C-stick. */
+const char* PortUi_RemapSlotName(int slot) {
+#ifdef __vita__
+    static const char* const kNames[11] = { "CIRCLE", "CROSS", "TRIANGLE", "SQUARE", "L", "R",
+                                            "(NO ZL)", "(NO ZR)", "START", "SELECT", "RIGHT STICK" };
+    return (slot >= 0 && slot < 11) ? kNames[slot] : NULL;
+#else
+    (void)slot;
+    return NULL;
+#endif
+}
+bool PortUi_RemapSlotUsable(int slot) {
+#ifdef __vita__
+    return slot != 6 && slot != 7;
+#else
+    (void)slot;
+    return true;
+#endif
+}
+int PortUi_RemapSlotGlyph(int slot) {
+#ifdef __vita__
+    return (slot >= 0 && slot < 4) ? slot + 1 : 0; /* Circle, Cross, Triangle, Square */
+#else
+    (void)slot;
+    return 0;
+#endif
+}
+
 bool PortUi_LocalTime(time_t t, struct tm* out) {
     if (FrameClock()) {
         /* 12:00:00 when the run starts. */
@@ -128,8 +157,10 @@ static int sAspectRatio = 1, sDisplayStyle = 1;
 static int sAspectRatio = 1, sDisplayStyle;
 #endif
 static bool sAutoHideHud, sHideSpoilers, sHudOutside, sGbaBezel, sWideAi, sWideAiAsked = true;
-#define BUTTON_SLOTS 16
-static int sButtonMap[BUTTON_SLOTS];
+/* The button mapping (port/port_input.c applies it on the Vita): the 3DS's defaults, by slot. */
+#define BUTTON_SLOTS 10
+static const int kDefaultButtonMap[BUTTON_SLOTS] = { 4, 3, 1, 2, 6, 7, 6, 7, 8, 5 };
+static int sButtonMap[BUTTON_SLOTS] = { 4, 3, 1, 2, 6, 7, 6, 7, 8, 5 };
 
 #ifdef __vita__
 #include "vita_support.h"
@@ -138,13 +169,20 @@ static int sButtonMap[BUTTON_SLOTS];
 
 #define VITA_CONFIG_FILE VITA_DATA_DIR "/mzm-vita.ini"
 
-static bool sAutoBomb, sAutoSpaceJump, sChargePull;
+#include "port_auto_bomb.h"
+#include "port_auto_space_jump.h"
+#include "port_charge_pull.h"
+
+static bool sAutoBomb, sAutoSpaceJump, sChargePull; /* copies of the assists' switches, for the file */
 
 /* Every saved setting: its key and where it lives. */
 static int sLanguage = -1, sBottomTab = -1;
 static const struct { const char* key; int* value; } kIntKeys[] = {
     { "language", &sLanguage },          { "aspect_ratio", &sAspectRatio }, { "display_style", &sDisplayStyle },
-    { "fps_position", &sFpsPosition },   { "bottom_tab", &sBottomTab },
+    { "fps_position", &sFpsPosition },   { "bottom_tab", &sBottomTab },     { "cstick_mode", &sCstickMode },
+    { "btn_map_a", &sButtonMap[0] },     { "btn_map_b", &sButtonMap[1] },   { "btn_map_x", &sButtonMap[2] },
+    { "btn_map_y", &sButtonMap[3] },     { "btn_map_l", &sButtonMap[4] },   { "btn_map_r", &sButtonMap[5] },
+    { "btn_map_start", &sButtonMap[8] }, { "btn_map_select", &sButtonMap[9] },
 };
 static const struct { const char* key; bool* value; } kBoolKeys[] = {
     { "auto_hide_hud", &sAutoHideHud }, { "hide_spoilers", &sHideSpoilers },  { "wide_ai", &sWideAi },
@@ -155,6 +193,9 @@ static const struct { const char* key; bool* value; } kBoolKeys[] = {
 void Port_Config_Save(void) {
     sLanguage = (int)Port_Lang_Get();
     sBottomTab = (int)Port_BottomUI_GetTab();
+    sAutoBomb = Port_AutoBomb_Enabled();
+    sAutoSpaceJump = Port_AutoSpaceJump_Enabled();
+    sChargePull = Port_ChargePull_Enabled();
     FILE* f = fopen(VITA_CONFIG_FILE, "w");
     if (!f) {
         fprintf(stderr, "[VITA] cannot write %s\n", VITA_CONFIG_FILE);
@@ -170,6 +211,9 @@ void Port_Config_Save(void) {
 void PortServicesPc_LoadConfig(void) {
     FILE* f = fopen(VITA_CONFIG_FILE, "r");
     char line[96];
+    sAutoBomb = Port_AutoBomb_Enabled();
+    sAutoSpaceJump = Port_AutoSpaceJump_Enabled();
+    sChargePull = Port_ChargePull_Enabled();
     if (!f) return;
     while (fgets(line, sizeof(line), f)) {
         char* eq = strchr(line, '=');
@@ -185,6 +229,12 @@ void PortServicesPc_LoadConfig(void) {
     if (sAspectRatio != 1 && sAspectRatio != 3) sAspectRatio = 1;
     if (sDisplayStyle < 0 || sDisplayStyle > 2) sDisplayStyle = 1;
     if (sFpsPosition < 0 || sFpsPosition > 4) sFpsPosition = 0;
+    if (sCstickMode < 0 || sCstickMode > 3) sCstickMode = 0;
+    for (int i = 0; i < BUTTON_SLOTS; ++i)
+        if (sButtonMap[i] < 0 || sButtonMap[i] > 8) sButtonMap[i] = kDefaultButtonMap[i];
+    Port_AutoBomb_SetEnabled(sAutoBomb);
+    Port_AutoSpaceJump_SetEnabled(sAutoSpaceJump);
+    Port_ChargePull_SetEnabled(sChargePull);
     if (sLanguage >= 0) Port_Lang_Set((PortTextLanguage)sLanguage);
     if (sBottomTab >= 0 && sBottomTab < BOTTOM_TAB_COUNT) Port_BottomUI_SetTab((PortBottomTab)sBottomTab);
 }
@@ -211,7 +261,10 @@ void Port_Config_SetGbaFxVignette(int level) { if (level >= 0 && level < 4) sGba
 int Port_Config_GetFramePacing(void) { return sFramePacing; }
 void Port_Config_SetFramePacing(int mode) { if (mode >= 0 && mode < 2) sFramePacing = mode; }
 int Port_Config_GetCstickMode(void) { return sCstickMode; }
-void Port_Config_SetCstickMode(int mode) { if (mode >= 0 && mode < 4) sCstickMode = mode; }
+void Port_Config_SetCstickMode(int mode) {
+    if (mode >= 0 && mode < 4) sCstickMode = mode;
+    Port_Config_Save(); /* the Vita keeps it at once, as the 3DS; nothing elsewhere */
+}
 int Port_Config_Get3DSAspectRatio(void) { return sAspectRatio; }
 void Port_Config_Cycle3DSAspectRatio(void) { sAspectRatio = sAspectRatio == 3 ? 1 : 3; }
 int Port_Config_Get3DSDisplayStyle(void) { return sDisplayStyle; }
@@ -225,26 +278,18 @@ int Port_Config_GetButtonMapping(int buttonIndex) {
 }
 void Port_Config_SetButtonMapping(int buttonIndex, int action) {
     if (buttonIndex >= 0 && buttonIndex < BUTTON_SLOTS) sButtonMap[buttonIndex] = action;
+    Port_Config_Save();
 }
-void Port_Config_ResetButtonMappingDefault(void) { memset(sButtonMap, 0, sizeof(sButtonMap)); }
-const char* Port_Config_GetActionName(int action, int lang) {
-    static char name[16];
-    (void)lang;
-    snprintf(name, sizeof(name), "ACTION %d", action);
-    return name;
+void Port_Config_ResetButtonMappingDefault(void) {
+    memcpy(sButtonMap, kDefaultButtonMap, sizeof(sButtonMap));
+    sCstickMode = 0;
+    Port_Config_Save();
 }
+/* Port_Config_GetActionName: port/port_input.c. */
 
 /* ---- Gameplay helpers -------------------------------------------------------------- */
 
-#ifndef __vita__
-static bool sAutoBomb, sAutoSpaceJump, sChargePull;
-#endif
-bool Port_AutoBomb_Enabled(void) { return sAutoBomb; }
-void Port_AutoBomb_SetEnabled(bool on) { sAutoBomb = on; }
-bool Port_AutoSpaceJump_Enabled(void) { return sAutoSpaceJump; }
-void Port_AutoSpaceJump_SetEnabled(bool on) { sAutoSpaceJump = on; }
-bool Port_ChargePull_Enabled(void) { return sChargePull; }
-void Port_ChargePull_SetEnabled(bool on) { sChargePull = on; }
+/* The assists' switches: port/port_auto_bomb.c, port_auto_space_jump.c, port_charge_pull.c. */
 
 /* ---- Save states: not available -------------------------------------------------- */
 

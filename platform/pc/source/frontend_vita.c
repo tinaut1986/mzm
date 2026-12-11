@@ -27,6 +27,7 @@
 #include "gba.h"
 
 #include "vita_gxm.h"
+#include "port_input.h"
 #include "port_gpu_vita.h"
 #include "port_gpu_renderer.h"
 
@@ -46,6 +47,7 @@ static SceCtrlData sPad;
 static unsigned sComboHeld; /* the combo buttons already acted on, until released */
 
 extern void Port_Config_Cycle3DSAspectRatio(void);
+extern int Port_Config_GetCstickMode(void);
 extern void Port_Config_Save(void);
 extern void PortServicesPc_LoadConfig(void); /* port_services_pc.c */
 
@@ -207,12 +209,12 @@ void Frontend_Close(void) {
 }
 
 uint16_t Frontend_Poll(bool* quit) {
-    static const struct { unsigned button; uint16_t key; } kMap[] = {
-        { SCE_CTRL_CIRCLE, KEY_A },   { SCE_CTRL_CROSS, KEY_B },     { SCE_CTRL_SELECT, KEY_SELECT },
-        { SCE_CTRL_START, KEY_START }, { SCE_CTRL_RIGHT, KEY_RIGHT }, { SCE_CTRL_LEFT, KEY_LEFT },
-        { SCE_CTRL_UP, KEY_UP },       { SCE_CTRL_DOWN, KEY_DOWN },   { SCE_CTRL_RTRIGGER, KEY_R },
-        { SCE_CTRL_LTRIGGER, KEY_L },
+    /* The remappable buttons by slot (port/port_input.h): the 3DS's, by position. */
+    static const unsigned kSlotButtons[PORT_INPUT_SLOTS] = {
+        SCE_CTRL_CIRCLE, SCE_CTRL_CROSS, SCE_CTRL_TRIANGLE, SCE_CTRL_SQUARE, SCE_CTRL_LTRIGGER,
+        SCE_CTRL_RTRIGGER, 0, 0, SCE_CTRL_START, SCE_CTRL_SELECT,
     };
+    static uint32_t sPrevSlots;
     const int kDeadZone = 48; /* of 128 */
     uint16_t keys = 0;
     (void)quit;
@@ -240,12 +242,35 @@ uint16_t Frontend_Poll(bool* quit) {
         buttons &= ~(unsigned)(SCE_CTRL_SELECT | SCE_CTRL_START);
     }
     sComboHeld &= sPad.buttons;
-    for (size_t i = 0; i < sizeof(kMap) / sizeof(kMap[0]); ++i)
-        if (buttons & kMap[i].button) keys |= kMap[i].key;
+
+    /* The directions: the d-pad and the left stick, always movement. */
+    if (buttons & SCE_CTRL_RIGHT) keys |= KEY_RIGHT;
+    if (buttons & SCE_CTRL_LEFT) keys |= KEY_LEFT;
+    if (buttons & SCE_CTRL_UP) keys |= KEY_UP;
+    if (buttons & SCE_CTRL_DOWN) keys |= KEY_DOWN;
     if ((int)sPad.lx < 128 - kDeadZone) keys |= KEY_LEFT;
     if ((int)sPad.lx > 128 + kDeadZone) keys |= KEY_RIGHT;
     if ((int)sPad.ly < 128 - kDeadZone) keys |= KEY_UP;
     if ((int)sPad.ly > 128 + kDeadZone) keys |= KEY_DOWN;
+    /* The right stick, as the 3DS's C-stick (OPTIONS > CONTROLS): 1 aims (up / down), 2 moves
+     * (left / right), 3 does both. */
+    {
+        const int mode = Port_Config_GetCstickMode();
+        if (mode & 2) {
+            if ((int)sPad.rx < 128 - kDeadZone) keys |= KEY_LEFT;
+            if ((int)sPad.rx > 128 + kDeadZone) keys |= KEY_RIGHT;
+        }
+        if (mode & 1) {
+            if ((int)sPad.ry < 128 - kDeadZone) keys |= KEY_UP;
+            if ((int)sPad.ry > 128 + kDeadZone) keys |= KEY_DOWN;
+        }
+    }
+    /* The rest through the player's mapping and the assists (port/port_input.c). */
+    uint32_t slots = 0;
+    for (int i = 0; i < PORT_INPUT_SLOTS; ++i)
+        if (kSlotButtons[i] && (buttons & kSlotButtons[i])) slots |= 1u << i;
+    keys = PortInput_ApplyMapping(keys, slots, slots & ~sPrevSlots);
+    sPrevSlots = slots;
     return keys;
 }
 

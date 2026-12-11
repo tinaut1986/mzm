@@ -109,9 +109,6 @@ SRCS_3DS := \
 	$(CURDIR)/source/port_ppu_mzm.c \
 	$(CURDIR)/source/port_gpu_renderer.c \
 	$(CURDIR)/source/port_save_state.c \
-	$(CURDIR)/source/port_auto_bomb.c \
-	$(CURDIR)/source/port_auto_space_jump.c \
-	$(CURDIR)/source/port_charge_pull.c \
 	$(CURDIR)/source/port_mzm_audio_3ds.c \
 	$(CURDIR)/source/port_retroachievements_3ds.c \
 	$(CURDIR)/source/port_updater_3ds.c \
@@ -159,6 +156,8 @@ SRCS_UI += $(addprefix $(ROOT)/port/gpu/, port_gpu_collect.c port_stereo_depth.c
 ifeq ($(AUDIO_LOCKSTEP),1)
 SRCS_UI += $(ROOT)/port/audio/port_audio_engine.c $(ROOT)/port/audio/port_audio_lockstep.c
 endif
+# The remappable buttons and the gameplay assists (port/port_input.c), shared with the PS Vita.
+SRCS_UI += $(addprefix $(ROOT)/port/, port_input.c port_auto_bomb.c port_auto_space_jump.c port_charge_pull.c)
 OBJS_UI := $(patsubst $(ROOT)/%.c, $(BUILD)/ui/%.o, $(SRCS_UI))
 
 # PICA200 vertex shaders: picasso assembles each into a .shbin, bin2s turns

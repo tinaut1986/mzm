@@ -23,5 +23,17 @@ bool PortUi_DisplayOptionUsable(int cell) {
     (void)cell;
     return true;
 }
+const char* PortUi_RemapSlotName(int slot) {
+    (void)slot;
+    return NULL;
+}
+bool PortUi_RemapSlotUsable(int slot) {
+    (void)slot;
+    return true;
+}
+int PortUi_RemapSlotGlyph(int slot) {
+    (void)slot;
+    return 0;
+}
 
 bool PortUi_LocalTime(time_t t, struct tm* out) { return localtime_r(&t, out) != NULL; }

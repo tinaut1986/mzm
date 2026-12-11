@@ -27,4 +27,13 @@ bool PortUi_LocalTime(time_t t, struct tm* out);
  * reads N/A and ignores taps. */
 bool PortUi_DisplayOptionUsable(int cell);
 
+/* OPTIONS > CONTROLS: the name of remappable slot `slot` (0..9, port/port_input.h; 10 is the
+ * C-stick row) on this console's pad, or NULL for the 3DS's names, and whether it has one. A slot
+ * without a button reads N/A and ignores taps. */
+const char* PortUi_RemapSlotName(int slot);
+bool PortUi_RemapSlotUsable(int slot);
+/* The symbol drawn for slot `slot` instead of its name: 0 none, 1 circle, 2 cross, 3 triangle,
+ * 4 square (the PlayStation face buttons). */
+int PortUi_RemapSlotGlyph(int slot);
+
 #endif /* PORT_UI_PLATFORM_H */

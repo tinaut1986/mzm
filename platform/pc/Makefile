@@ -287,6 +287,10 @@ SRCS_UI += $(addprefix $(ROOT)/port/gpu/, port_gpu_collect.c port_stereo_depth.c
 	port_scene_pictures.c port_scene_pictures_data.c port_scene_game_art.c port_scene_sprites.c \
 	port_scene_sprites_data.c port_gpu_game.c port_hud_oam.c port_overlay_text_oam.c)
 
+# The remappable buttons and the gameplay assists (port/port_input.c), shared with the 3DS. Only
+# the PS Vita applies the mapping; the other builds link them for the UI's settings.
+SRCS_UI += $(addprefix $(ROOT)/port/, port_input.c port_auto_bomb.c port_auto_space_jump.c port_charge_pull.c)
+
 SRCS_PC := \
 	$(CURDIR)/source/main_pc.c \
 	$(CURDIR)/source/platform_pc.c \

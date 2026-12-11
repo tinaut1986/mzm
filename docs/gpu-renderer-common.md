@@ -161,8 +161,16 @@ picture identical.
      still saves nothing, so replays stay independent of it). OPTIONS > DISPLAY shows N/A for
      what the Vita does not do (`PortUi_DisplayOptionUsable`): SHOW FPS, GBA COLOR / GRID /
      VIGNETTE, HUD POSITION, GBA FRAME, FRAME PACING. Checked on the console, buttons only.
-     Left: CONTROLS (remapping, C-stick) and UPDATES do nothing on the Vita yet; the footer
-     reads "PC-UNKNOWN".
+     OPTIONS > CONTROLS remaps the Vita's buttons: the mapping, the actions and the assists
+     moved from the 3DS to `port/port_input.c` (+ `port_auto_bomb.c`, `port_auto_space_jump.c`,
+     `port_charge_pull.c`), which both consoles feed by slot; the Vita's face buttons take the
+     3DS's slots by position (Circle A, Cross B, Triangle X, Square Y) and are drawn as their
+     symbols, ZL / ZR read N/A, the right stick is the C-stick. Saved at once in
+     `mzm-vita.ini` (btn_map_*, cstick_mode). The list scrolls by d-pad, the picker opens on
+     the current action, a closed page gives the focus back to its button. Checked on the
+     console (remap, save, reset, Circle as A at the title); a remapped button in play was not.
+     Left: UPDATES does nothing on the Vita yet; the footer reads "PC-UNKNOWN"; the CONTROLS
+     button still says C-STICK.
    - WIDE margins on the Vita (`port_wide_view.c`, `__vita__`): 22 a side SCALED (3.4x fills
      960), 40/10 PIXEL PERFECT (3x). Until the Vita has the options screen, L+R+START
      cycles ORIGINAL/WIDE (`frontend_vita.c`).
@@ -216,8 +224,8 @@ picture identical.
 Step 6 on the Vita, what is left: replays that reach the Tourian escape, a power bomb and
 a WIDE + AI scene picture (record them on the PC with `--record`, or warp a save with
 `tools/mzm_save.py`), then run them through the shot pairs. Then
-the rest of the Vita's options (CONTROLS: remapping the Vita's buttons; UPDATES; the
-version in the footer), ship the shaders, and the Wii U on the same split (step 7).
+the rest of the Vita's options (UPDATES; the version in the footer; try a remapped button
+in play), ship the shaders, and the Wii U on the same split (step 7).
 
 ## Open questions
 
