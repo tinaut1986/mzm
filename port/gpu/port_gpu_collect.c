@@ -3273,9 +3273,11 @@ static void ComputeWideView(void) {
  *
  * Inside it the view slides as it does inside a room (WideAxisShift): an axis
  * where the picture is bigger than the view keeps the game's scroll until the
- * view reaches the picture's edge. An axis where it fits is centred once and
- * the shift then held while the picture stays the same, so the game's own
- * small moves (a shake, a slow pan) still show instead of being cancelled out.
+ * view reaches the picture's edge. An axis where it fits stays on the picture
+ * while it is the same picture: the game's pans across it (the intro's, the
+ * title's; at the Vita's 1:1 every one of them fits) are cancelled out, since
+ * the view already shows all of it. Small moves still show, up to
+ * SCENE_SHAKE_PX from where the view was last dragged (a shake).
  * Past the picture DrawWideRoomMasks leaves black, never the BG's repeat.
  *
  * The background BG is the biggest enabled text BG; on a tie the one drawn
@@ -3515,12 +3517,23 @@ static void CollectCutscenePictures(int bg) {
     }
 }
 
+enum { SCENE_SHAKE_PX = 3 };
+
+/* How far the game's scroll `o` (mod the BG's size `size`) is from `*base`, at most
+ * SCENE_SHAKE_PX either way; past that the base follows it. */
+static int SceneShake(int o, int size, int* base) {
+    int d = ((o - *base) % size + size + size / 2) % size - size / 2;
+    if (d > SCENE_SHAKE_PX) { *base = o - SCENE_SHAKE_PX; d = SCENE_SHAKE_PX; }
+    if (d < -SCENE_SHAKE_PX) { *base = o + SCENE_SHAKE_PX; d = -SCENE_SHAKE_PX; }
+    return d;
+}
+
 static void ComputeSceneWideView(uint16_t dispcnt) {
     static const int kSizeW[4] = { 256, 512, 256, 512 };
     static const int kSizeH[4] = { 256, 256, 512, 512 };
     /* What the held shifts belong to (see above): the picture, by where it
      * starts in the BG (mod the BG's size) and how big it is. */
-    static int sKeyBg = -1, sKeyCnt, sKeyX, sKeyW, sKeyY, sKeyH, sHeldX, sHeldY;
+    static int sKeyBg = -1, sKeyCnt, sKeyX, sKeyW, sKeyY, sKeyH, sBaseX, sBaseY;
     WideView* v = &sWideView;
     *v = (WideView){ 0 };
     sScenePic = NULL;
@@ -3603,8 +3616,12 @@ static void ComputeSceneWideView(uint16_t dispcnt) {
     v->shiftX = WideAxisShift(ox, sWideMarginX, 240, loX, hiX);
     v->shiftY = WideAxisShift(oy, sWideMarginY, 160, loY, hiY);
     const bool fitsX = hiX - loX <= 240 + 2 * sWideMarginX, fitsY = hiY - loY <= 160 + 2 * sWideMarginY;
-    if (same && fitsX) v->shiftX = sHeldX;
-    if (same && fitsY) v->shiftY = sHeldY;
+    /* A fitting axis: WideAxisShift centred the picture, wherever the game scrolled; only the
+     * game's scroll within SCENE_SHAKE_PX of its base is added back. The base is dragged along by
+     * a pan, so a pan moves the view by that much at most. */
+    if (!same) { sBaseX = ox; sBaseY = oy; }
+    if (fitsX) v->shiftX += SceneShake(ox, w, &sBaseX);
+    if (fitsY) v->shiftY += SceneShake(oy, h, &sBaseY);
     if (v->shiftX < -sWideMarginX) v->shiftX = -sWideMarginX;
     if (v->shiftX > sWideMarginX) v->shiftX = sWideMarginX;
     if (v->shiftY < -sWideMarginY) v->shiftY = -sWideMarginY;
@@ -3613,8 +3630,6 @@ static void ComputeSceneWideView(uint16_t dispcnt) {
     v->loY = loY; v->hiY = hiY;
     v->maskL = loX - ox; v->maskR = hiX - ox;
     v->maskT = loY - oy; v->maskB = hiY - oy;
-    sHeldX = v->shiftX;
-    sHeldY = v->shiftY;
 }
 
 /* The frame is split in two so the CPU half can run while the GPU is still

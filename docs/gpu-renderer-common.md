@@ -245,6 +245,12 @@ picture identical.
      BG1/BG2 tiles there (offsets past VRAM, with chunks of their own in the VRAM diff), and
      tiles from 0xB000 (not kept) read as transparent. BG3 in the margins stays black, as
      designed for the close-up (its tiles are not kept anywhere).
+   - Scene pans when the picture fits (fixed 2026-12-11, seen at 1:1 in the intro and title):
+     ComputeSceneWideView used to hold the view's shift once a fitting picture was centred, so
+     the whole view followed the game's pans (the intro's 16 px and 96 px pans, the title's
+     ~100 px one), though at 1:1 the picture is all on screen already. A fitting axis now stays
+     on the picture and only adds back up to SCENE_SHAKE_PX (3) of the game's scroll, so shakes
+     still show. Applies to every console (the 3DS's fitting pans stop too).
    - WIDE + AI on the Vita: ASPECT cycles ORIGINAL -> WIDE -> WIDE + AI as on the 3DS
      (`Port_Config_Cycle3DSAspectRatio`, `port_services_pc.c`). The 3DS's one-time question
      (WIDE or WIDE + AI) is asked the first time WIDE is on: `sWideAiAsked` starts false on
