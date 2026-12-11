@@ -370,6 +370,7 @@ INCLUDES := \
 	-I$(ROOT)/port/generated \
 	-I$(ROOT)/port/ppu/include \
 	-I$(ROOT)/port/ui \
+	-I$(ROOT)/port/gpu \
 	-I$(CURDIR)/source \
 	-I$(BUILD)/shaders \
 	-I$(ROOT)/third_party/rcheevos/include \

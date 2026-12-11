@@ -34,6 +34,24 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "port_gpu_types.h"
+
+/* The collect half names textures and sub-rectangles with the neutral types
+ * of port_gpu_types.h (docs/gpu-renderer-common.md); here they are citro2d's.
+ * A PortGpuTex is a C3D_Tex, and a PortGpuSubtex has its v measured from the
+ * top row, where the PICA200's texture origin is the bottom row. */
+#define GPU_TEX(c3dTex) ((const PortGpuTex*)(c3dTex))
+static inline C3D_Tex* GpuTexC3D(const PortGpuTex* tex) { return (C3D_Tex*)tex; }
+static inline Tex3DS_SubTexture GpuSubtexC3D(const PortGpuSubtex* s) {
+    return (Tex3DS_SubTexture){ .width = s->width, .height = s->height,
+                                .left = s->u0, .top = 1.0f - s->v0,
+                                .right = s->u1, .bottom = 1.0f - s->v1 };
+}
+/* The C2D_Image for a neutral image; `scratch` holds its subtexture. */
+static inline C2D_Image GpuImageC2D(PortGpuImage img, Tex3DS_SubTexture* scratch) {
+    *scratch = GpuSubtexC3D(img.subtex);
+    return (C2D_Image){ .tex = GpuTexC3D(img.tex), .subtex = scratch };
+}
 
 #ifdef PORT_DEBUG_TOOLS_ACTIVE
 #include <stdio.h>
@@ -187,7 +205,7 @@ static int sBatchUsed;            /* quads written this frame */
  * second eye re-issuing the first eye's quads, see the eye loop). */
 static bool sBatchReplay;
 static int sBatchDrawn;           /* quads already submitted */
-static const C3D_Tex* sBatchTex;
+static const PortGpuTex* sBatchTex;
 
 static bool BatchInit(void) {
     sBatchVerts = (BatchVertex*)linearAlloc(BATCH_MAX_QUADS * 4 * sizeof(BatchVertex));
@@ -270,11 +288,11 @@ static void BatchFlush(void) {
  * (BATCH_TIER_NONE for none). False when the buffer is full. While
  * replaying, p and st are not read (NULL is fine): the quad is already
  * there. */
-static bool BatchQuad(const C3D_Tex* tex, const Tex3DS_SubTexture* st, const C2D_DrawParams* p, int tier) {
+static bool BatchQuad(const PortGpuTex* tex, const PortGpuSubtex* st, const C2D_DrawParams* p, int tier) {
     if (sBatchUsed >= BATCH_MAX_QUADS) return false;
     if (tex != sBatchTex) {
         BatchFlush();
-        C3D_TexBind(0, (C3D_Tex*)tex);
+        C3D_TexBind(0, GpuTexC3D(tex));
         sBatchTex = tex;
     }
     if (sBatchReplay) {
@@ -296,10 +314,11 @@ static bool BatchQuad(const C3D_Tex* tex, const Tex3DS_SubTexture* st, const C2D
     }
     BatchVertex* v = sBatchVerts + sBatchUsed * 4;
     const float t = (float)tier;
-    v[0] = (BatchVertex){ p->pos.x + px[0], p->pos.y + py[0], st->left, st->top, t };
-    v[1] = (BatchVertex){ p->pos.x + px[1], p->pos.y + py[1], st->left, st->bottom, t };
-    v[2] = (BatchVertex){ p->pos.x + px[2], p->pos.y + py[2], st->right, st->bottom, t };
-    v[3] = (BatchVertex){ p->pos.x + px[3], p->pos.y + py[3], st->right, st->top, t };
+    const float top = 1.0f - st->v0, bottom = 1.0f - st->v1; /* the PICA200's v runs up */
+    v[0] = (BatchVertex){ p->pos.x + px[0], p->pos.y + py[0], st->u0, top, t };
+    v[1] = (BatchVertex){ p->pos.x + px[1], p->pos.y + py[1], st->u0, bottom, t };
+    v[2] = (BatchVertex){ p->pos.x + px[2], p->pos.y + py[2], st->u1, bottom, t };
+    v[3] = (BatchVertex){ p->pos.x + px[3], p->pos.y + py[3], st->u1, top, t };
     ++sBatchUsed;
     return true;
 }
@@ -384,7 +403,7 @@ typedef struct TileCacheKey {
 typedef enum { WIN_VIS_ALWAYS, WIN_VIS_INSIDE_ONLY, WIN_VIS_OUTSIDE_ONLY, WIN_VIS_NEVER } WindowVis;
 
 typedef struct DrawItem {
-    C2D_Image img;
+    PortGpuImage img;
     /* Non-affine item: x,y is the top-left corner in GBA screen space, w/h
      * are always 8 (one atlas tile). Affine OBJ item (affine=true): x,y is
      * instead this subtile's already-transformed CENTER in GBA screen space
@@ -511,7 +530,7 @@ static bool sHazeFromMap;
 static int sHazeMapScrollX, sHazeMapScrollY, sHazeMapEL, sHazeMapET;
 static int16_t sHazeBakeHofs;
 static Tex3DS_SubTexture sHazeStripSubtex; /* mutated per strip by HazeBlitStrips */
-typedef struct { C2D_Image img; float x, y; } HazeTile;
+typedef struct { PortGpuImage img; float x, y; } HazeTile;
 
 /* ---- Haze mode 3: ripple once into a target, blit one quad per eye ------
  *
@@ -621,7 +640,7 @@ typedef struct {
                                 * one, or changes in between went unseen */
 } LayerMapScan;
 static LayerMapScan sLmScan[4];
-static Tex3DS_SubTexture sLmSubtex[4];
+static PortGpuSubtex sLmSubtex[4];
 
 static void LayerMapInit(void) {
     for (int i = 0; i < 4; ++i) {
@@ -1226,7 +1245,7 @@ static inline void FlushAtlasRange(void* addr, size_t size) {
     svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)addr, (u32)size);
 }
 
-static Tex3DS_SubTexture sSlotSubtexTable[ATLAS_MAX_SLOTS];
+static PortGpuSubtex sSlotSubtexTable[ATLAS_MAX_SLOTS];
 
 /* Atlas subtexture UVs.
  *
@@ -1287,13 +1306,13 @@ static void InitSlotSubtexTable(void) {
     for (int slot = 0; slot < ATLAS_MAX_SLOTS; ++slot) {
         int sx = (slot % ATLAS_TILES_PER_ROW) * 8;
         int sy = (slot / ATLAS_TILES_PER_ROW) * 8;
-        sSlotSubtexTable[slot] = (Tex3DS_SubTexture){
+        sSlotSubtexTable[slot] = (PortGpuSubtex){
             .width = 8,
             .height = 8,
-            .left = ((float)sx + sh) * invU,
-            .top = 1.0f - ((float)sy + sh) * invV,
-            .right = ((float)(sx + 8) + sh) * invU,
-            .bottom = 1.0f - ((float)(sy + 8) + sh) * invV,
+            .u0 = ((float)sx + sh) * invU,
+            .v0 = ((float)sy + sh) * invV,
+            .u1 = ((float)(sx + 8) + sh) * invU,
+            .v1 = ((float)(sy + 8) + sh) * invV,
         };
     }
 }
@@ -2030,11 +2049,11 @@ static int GetOrDecodeTileSlot(uint32_t byteOffset, bool bpp8, const uint16_t* p
     return slot;
 }
 
-static inline int AllocDrawItemSubtex(const Tex3DS_SubTexture* subtex, int sortKey) {
+static inline int AllocDrawItemSubtex(const PortGpuSubtex* subtex, int sortKey) {
     if (sDrawItemCount >= MAX_DRAW_ITEMS) return -1;
     int idx = sDrawItemCount++;
     DrawItem* item = &sDrawItems[idx];
-    item->img.tex = &sAtlasTexture;
+    item->img.tex = GPU_TEX(&sAtlasTexture);
     item->img.subtex = subtex;
     item->sortKey = sortKey;
     item->screenFixed = false;
@@ -2053,7 +2072,7 @@ static inline int AllocDrawItem(int slot, int sortKey) {
 
 /* Size-carrying push. BuildDrawParams reads item->w/h for non-affine
  * items. */
-static inline void PushItemSubtex(const Tex3DS_SubTexture* subtex, float x, float y, float w, float h,
+static inline void PushItemSubtex(const PortGpuSubtex* subtex, float x, float y, float w, float h,
                                   int sortKey, int depthTier, bool blendAlpha, WindowVis winVis,
                                   bool isHud) {
     int idx = AllocDrawItemSubtex(subtex, sortKey);
@@ -2170,14 +2189,14 @@ static void CollectAffineBg2(void) {
     /* Composed in the draw half (AtlasApplyStaged): the texture may still be
      * sampled by the previous frame while this one is collected. */
     sAffineBg2ComposePending = true;
-    static Tex3DS_SubTexture full;
-    full = (Tex3DS_SubTexture){ AFF_BG2_DIM, AFF_BG2_DIM, 0.0f, 1.0f, 1.0f, 0.0f };
+    static PortGpuSubtex full;
+    full = (PortGpuSubtex){ AFF_BG2_DIM, AFF_BG2_DIM, 0.0f, 0.0f, 1.0f, 1.0f };
     int priority = sDepthState.priority[2];
     int sortKey = (3 - priority) * 10 + (3 - 2);
     int idx = AllocDrawItemSubtex(&full, sortKey);
     if (idx < 0) return;
     DrawItem* item = &sDrawItems[idx];
-    item->img.tex = &sAffineBg2Tex;
+    item->img.tex = GPU_TEX(&sAffineBg2Tex);
     item->x = -sAffineBg2RefX * sAffineBg2InvScale;
     item->y = -sAffineBg2RefY * sAffineBg2InvScale;
     item->w = (float)AFF_BG2_DIM * sAffineBg2InvScale;
@@ -2834,15 +2853,15 @@ static void CollectBgLayer(int bgIndex) {
         const float sh = ATLAS_UV_TIE_SHIFT;
         const float u0 = ((float)scrollX + x0 + sh) / (float)LM_W;
         const float v0 = ((float)scrollY + y0 + sh) / (float)LM_H;
-        sLmSubtex[bgIndex] = (Tex3DS_SubTexture){
-            .width = (u16)(x1 - x0), .height = (u16)(y1 - y0),
-            .left = u0, .right = u0 + (x1 - x0) / (float)LM_W,
-            .top = 1.0f - v0, .bottom = 1.0f - v0 - (y1 - y0) / (float)LM_H,
+        sLmSubtex[bgIndex] = (PortGpuSubtex){
+            .width = (uint16_t)(x1 - x0), .height = (uint16_t)(y1 - y0),
+            .u0 = u0, .u1 = u0 + (x1 - x0) / (float)LM_W,
+            .v0 = v0, .v1 = v0 + (y1 - y0) / (float)LM_H,
         };
         const int idx = AllocDrawItemSubtex(&sLmSubtex[bgIndex], (3 - priority) * 10 + (3 - bgIndex));
         if (idx >= 0) {
             DrawItem* item = &sDrawItems[idx];
-            item->img.tex = &sLmTex[bgIndex];
+            item->img.tex = GPU_TEX(&sLmTex[bgIndex]);
             item->x = x0 + sCollectOffX;
             item->y = y0 + sCollectOffY;
             item->w = x1 - x0;
@@ -3200,7 +3219,7 @@ static void CollectHazeBg3(void) {
             int slot = GetOrDecodeTileSlot(byteOffset, bpp8, pal, palBank, hflip, vflip, false,
                                            BRIGHT_ADJUST_NONE);
             if (slot < 0 || sHazeTileCount >= HAZE_MAX_TILES) continue;
-            sHazeTiles[sHazeTileCount].img.tex = &sAtlasTexture;
+            sHazeTiles[sHazeTileCount].img.tex = GPU_TEX(&sAtlasTexture);
             sHazeTiles[sHazeTileCount].img.subtex = &sSlotSubtexTable[slot];
             sHazeTiles[sHazeTileCount].x = drawX + (float)eL;
             sHazeTiles[sHazeTileCount].y = drawY + (float)eT;
@@ -3711,7 +3730,7 @@ static void CollectSprite(int oamIndex, bool obj1D) {
  * sits behind every sprite of the same priority, as the trail's pieces do
  * behind the ship's (they follow it in OAM). */
 static void CollectSceneSprite(bool obj1D, bool hide[128]) {
-    static Tex3DS_SubTexture sSub;
+    static PortGpuSubtex sSub;
     extern s16 gMainGameMode;
     const PortSceneSpriteDef* def = sWideScene && sWideOn ? PortSceneSprite_Find(gMainGameMode) : NULL;
     const uint16_t* oam = (const uint16_t*)gOamMem;
@@ -3742,16 +3761,16 @@ static void CollectSceneSprite(bool obj1D, bool hide[128]) {
     const uint16_t attr0 = oam[slot * 4], attr2 = oam[slot * 4 + 2];
     const int priority = (attr2 >> 10) & 3;
     const bool blendAlpha = ((attr0 >> 10) & 3u) == 1u || (sBldEffect == 1 && BldIsFirstTarget(sIoBldcnt, 4));
-    sSub = (Tex3DS_SubTexture){
-        .width = (u16)def->width, .height = (u16)def->height,
-        .left = 0.0f, .top = 1.0f,
-        .right = (float)def->width / (float)def->texWidth,
-        .bottom = 1.0f - (float)def->height / (float)def->texHeight,
+    sSub = (PortGpuSubtex){
+        .width = (uint16_t)def->width, .height = (uint16_t)def->height,
+        .u0 = 0.0f, .v0 = 0.0f,
+        .u1 = (float)def->width / (float)def->texWidth,
+        .v1 = (float)def->height / (float)def->texHeight,
     };
     const int idx = AllocDrawItemSubtex(&sSub, (3 - priority) * 10 + 4);
     if (idx < 0) return;
     DrawItem* item = &sDrawItems[idx];
-    item->img.tex = tex;
+    item->img.tex = GPU_TEX(tex);
     item->x = (float)(ax + def->canvasDX);
     item->y = (float)(ay + def->canvasDY);
     item->w = (float)def->width;
@@ -4376,7 +4395,7 @@ enum { MAX_CUT_PICS = 4 };
 static const PortScenePictureDef* sCutPics[MAX_CUT_PICS];
 static C3D_Tex* sCutPicTex[MAX_CUT_PICS];
 static int sCutPicX[MAX_CUT_PICS], sCutPicY[MAX_CUT_PICS]; /* canvas top-left, GBA frame px */
-static Tex3DS_SubTexture sCutPicSubtex[MAX_CUT_PICS];
+static PortGpuSubtex sCutPicSubtex[MAX_CUT_PICS];
 static int sCutPicCount;
 
 /* Where (in BG px) the copy of a BG-px span nearest the frame's centre starts. */
@@ -4473,18 +4492,18 @@ static void CollectCutscenePictures(int bg) {
         if (pic->bg != bg || !sCutPicTex[i]) continue;
         const uint16_t bgcnt = (uint16_t)(gIoMem[0x08 + bg * 2] | (gIoMem[0x09 + bg * 2] << 8));
         const bool firstTarget = sBldEffect != 0 && BldIsFirstTarget(sIoBldcnt, bg);
-        sCutPicSubtex[i] = (Tex3DS_SubTexture){
-            .width = (u16)pic->width,
-            .height = (u16)pic->height,
-            .left = 0.0f,
-            .top = 1.0f,
-            .right = (float)pic->width / (float)pic->texWidth,
-            .bottom = 1.0f - (float)pic->height / (float)pic->texHeight,
+        sCutPicSubtex[i] = (PortGpuSubtex){
+            .width = (uint16_t)pic->width,
+            .height = (uint16_t)pic->height,
+            .u0 = 0.0f,
+            .v0 = 0.0f,
+            .u1 = (float)pic->width / (float)pic->texWidth,
+            .v1 = (float)pic->height / (float)pic->texHeight,
         };
         const int idx = AllocDrawItemSubtex(&sCutPicSubtex[i], (3 - (bgcnt & 3)) * 10 + (3 - bg));
         if (idx < 0) continue;
         DrawItem* item = &sDrawItems[idx];
-        item->img.tex = sCutPicTex[i];
+        item->img.tex = GPU_TEX(sCutPicTex[i]);
         item->x = (float)sCutPicX[i];
         item->y = (float)sCutPicY[i];
         item->w = (float)pic->width;
@@ -5317,10 +5336,11 @@ void Port_GpuRenderer_DrawFrame(void) {
             const int cellIndex = sLmOps[li][i];
             C2D_DrawParams p = { { (float)((cellIndex % LM_COLS) * 8), (float)((cellIndex / LM_COLS) * 8),
                                    8.0f, 8.0f }, { 0.0f, 0.0f }, 0.5f, 0.0f };
-            const Tex3DS_SubTexture* sub = &sSlotSubtexTable[sLmOpSlot[li][i]];
-            if (!sBatchReady || !BatchQuad(&sAtlasTexture, sub, &p, BATCH_TIER_NONE)) {
+            const PortGpuSubtex* sub = &sSlotSubtexTable[sLmOpSlot[li][i]];
+            if (!sBatchReady || !BatchQuad(GPU_TEX(&sAtlasTexture), sub, &p, BATCH_TIER_NONE)) {
                 if (sBatchReady) { BatchFlush(); C2D_Prepare(); C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_ALL); }
-                C2D_Image img = { &sAtlasTexture, sub };
+                Tex3DS_SubTexture subC3D;
+                C2D_Image img = GpuImageC2D((PortGpuImage){ GPU_TEX(&sAtlasTexture), sub }, &subC3D);
                 C2D_DrawImage(img, &p, NULL);
                 C2D_Flush();
                 ConfigureAtlasTextureEnv();
@@ -5353,7 +5373,8 @@ void Port_GpuRenderer_DrawFrame(void) {
         C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
         ConfigureAtlasTextureEnv();
         for (int i = 0; i < sHazeTileCount; ++i) {
-            C2D_DrawImageAt(sHazeTiles[i].img, (float)HAZE_MARGIN + sHazeTiles[i].x,
+            Tex3DS_SubTexture subC3D;
+            C2D_DrawImageAt(GpuImageC2D(sHazeTiles[i].img, &subC3D), (float)HAZE_MARGIN + sHazeTiles[i].x,
                             sHazeTiles[i].y, 0.0f, NULL, 1.0f, 1.0f);
             /* citro2d re-inits the texenv on the first draw of a scene --
              * without undoing that stomp, tiles 1..N land with citro2d's
@@ -5630,7 +5651,8 @@ void Port_GpuRenderer_DrawFrame(void) {
                     /* Batch full (or unavailable): citro2d for this one. */
                     params = BuildDrawParams(item, baseX, baseY, tierOffset[tier], scaleX, scaleY, false);
                     if (batched) { BatchFlush(); C2D_Prepare(); C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_ALL); }
-                    C2D_DrawImage(item->img, &params, NULL);
+                    Tex3DS_SubTexture subC3D;
+                    C2D_DrawImage(GpuImageC2D(item->img, &subC3D), &params, NULL);
                     C2D_Flush();
                     APPLY_ITEM_ENV(envActive);
                     if (batched) BatchBegin();
@@ -5719,7 +5741,8 @@ void Port_GpuRenderer_DrawFrame(void) {
                     item->screenFixed ? screenBaseX : worldBaseX,
                     item->screenFixed ? (item->isHud ? hudBaseY : screenBaseY) : worldBaseY,
                     eo, scaleX, scaleY, false);
-                C2D_DrawImage(item->img, &p, NULL);
+                Tex3DS_SubTexture subC3D;
+                C2D_DrawImage(GpuImageC2D(item->img, &subC3D), &p, NULL);
                 if (!tReasserted) {
                     if (item->plainEnv) ConfigureDepthTintPlainTexEnv();
                     else                ConfigureDepthTintAtlasTexEnv();
@@ -5826,8 +5849,8 @@ void Port_GpuRenderer_DrawFrame(void) {
                 if (!item->isHud) continue;
                 float eyeOffset = floorf(eyeSign * slider3d * PortStereoDepth_TierPx(item->depthTier) + 0.5f);
                 C2D_DrawParams params = BuildDrawParams(item, screenBaseX, hudBaseY, eyeOffset, scaleX, scaleY, false);
-                C2D_Image img = item->img;
                 Tex3DS_SubTexture clippedSub;
+                C2D_Image img = GpuImageC2D(item->img, &clippedSub);
                 if (item->x + item->w > 240.0f) {
                     /* The minimap sprite overhangs the GBA frame by a few
                      * pixels, which the GBA cuts off; drawn whole it shows a
@@ -5836,7 +5859,6 @@ void Port_GpuRenderer_DrawFrame(void) {
                     if (item->x >= 240.0f) continue;
                     const float visibleW = 240.0f - item->x;
                     params.pos.w = visibleW * scaleX;
-                    clippedSub = *item->img.subtex;
                     clippedSub.right = clippedSub.left + (clippedSub.right - clippedSub.left) * (visibleW / item->w);
                     img.subtex = &clippedSub;
                 }
@@ -5871,13 +5893,12 @@ void Port_GpuRenderer_DrawFrame(void) {
                 if (item->x >= 240.0f || item->x + item->w <= 0.0f) continue;
                 float eyeOffset = floorf(eyeSign * slider3d * PortStereoDepth_TierPx(item->depthTier) + 0.5f);
                 C2D_DrawParams params = BuildDrawParams(item, screenBaseX, screenBaseY, eyeOffset, scaleX, scaleY, true);
-                C2D_Image img = item->img;
                 Tex3DS_SubTexture clippedSub;
+                C2D_Image img = GpuImageC2D(item->img, &clippedSub);
                 if (item->x + item->w > 240.0f) {
                     /* Clip subtile that spills beyond the 240px GBA screen width (e.g. minimap right edge) */
                     float visibleW = 240.0f - item->x;
                     params.pos.w = visibleW;
-                    clippedSub = *item->img.subtex;
                     clippedSub.right = clippedSub.left + (clippedSub.right - clippedSub.left) * (visibleW / item->w);
                     img.subtex = &clippedSub;
                 }
