@@ -337,6 +337,16 @@ void Platform_PC_AfterVBlank(void) {
 
     if (sWindowOpen)
         Frontend_PresentAndPace(gpuFrame ? NULL : sFramebuffer, Frontend_ShowsBottom() ? sBottomFramebuffer : NULL);
+
+    /* The frontend's overlay stops the game (the Vita's options): the same
+     * frame again, under the bottom-screen UI, until it closes. */
+    while (sWindowOpen && Frontend_HoldsGame() && !sQuit) {
+        (void)Frontend_Poll(&sQuit);
+        if (Frontend_TakeLayoutChanged()) sBottomValid = false;
+        Frontend_PumpTouch();
+        if (Frontend_ShowsBottom()) RenderBottom();
+        Frontend_PresentAndPace(gpuFrame ? NULL : sFramebuffer, Frontend_ShowsBottom() ? sBottomFramebuffer : NULL);
+    }
 }
 
 uint32_t Platform_PC_CurrentFrame(void) { return sFrame; }

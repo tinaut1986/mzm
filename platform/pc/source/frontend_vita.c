@@ -8,10 +8,14 @@
  * rectangle (PortGpuVita_FrameRect), so switching between them moves nothing.
  *
  * Buttons by position, as on the GBA: Circle (right) is A, Cross (below) is B,
- * L and R the shoulders, the left stick the d-pad. Until the Vita has the
- * options screen, two combos (not passed to the game): L+R+SELECT switches
- * between the GPU renderer and the software PPU, L+R+START between ORIGINAL
- * and WIDE. The pace is the display's:
+ * L and R the shoulders, the left stick the d-pad. Two combos (not passed to
+ * the game): L+R+SELECT switches between the GPU renderer and the software PPU,
+ * L+R+START between ORIGINAL and WIDE.
+ *
+ * The options: a tap in the bottom-right corner of the touch screen opens the
+ * 3DS's bottom-screen UI (port/ui, 320x240) over the game, twice the size, on
+ * its OPTIONS tab the first time; the game waits meanwhile (Frontend_HoldsGame).
+ * A tap outside it, or Cross, closes it. The pace is the display's:
  * the display queue waits for the vertical blank (60 Hz; the GBA runs 59.73). */
 #include "frontend_pc.h"
 
@@ -25,7 +29,10 @@
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 
+#include "port_bottom_ui.h"
+
 #include <psp2/ctrl.h>
+#include <psp2/touch.h>
 #include <psp2/kernel/processmgr.h>
 
 #include <stdio.h>
@@ -36,6 +43,64 @@ static unsigned sComboHeld; /* the combo buttons already acted on, until release
 
 extern void Port_Config_Cycle3DSAspectRatio(void);
 
+/* The options overlay: the 320x240 UI at twice its size, centred. */
+enum {
+    OVERLAY_SCALE = 2,
+    OVERLAY_W = 320 * OVERLAY_SCALE,
+    OVERLAY_H = 240 * OVERLAY_SCALE,
+    OVERLAY_X = (VITA_GXM_DISPLAY_W - OVERLAY_W) / 2,
+    OVERLAY_Y = (VITA_GXM_DISPLAY_H - OVERLAY_H) / 2,
+    CORNER = 96, /* the corner that opens it, in screen pixels */
+};
+static bool sOverlayOpen, sOverlayOpened, sLayoutChanged;
+static bool sTouchDown;          /* a finger on the front panel */
+static bool sTouchIgnored;       /* that press opens or closes the overlay: not the UI's */
+static bool sTouchNew, sTouchReleased;
+static int sTouchX, sTouchY;     /* in the UI's 320x240 */
+static unsigned sSwallowed;      /* buttons held when the overlay closed, kept from the game until released */
+
+static void OpenOverlay(void) {
+    if (!sOverlayOpened) Port_BottomUI_SetTab(BOTTOM_TAB_OPTIONS);
+    sOverlayOpened = true;
+    sOverlayOpen = true;
+    sLayoutChanged = true;
+}
+
+static void CloseOverlay(unsigned heldButtons) {
+    sOverlayOpen = false;
+    sSwallowed = heldButtons;
+}
+
+/* The front panel: 1920x1088 for the 960x544 screen. */
+static void PollTouch(unsigned buttons) {
+    SceTouchData t;
+    const bool down = sceTouchPeek(SCE_TOUCH_PORT_FRONT, &t, 1) >= 0 && t.reportNum > 0;
+    const int x = down ? t.report[0].x / 2 : 0, y = down ? t.report[0].y / 2 : 0;
+    const bool inOverlay = x >= OVERLAY_X && x < OVERLAY_X + OVERLAY_W && y >= OVERLAY_Y && y < OVERLAY_Y + OVERLAY_H;
+    if (down && !sTouchDown) { /* a new press */
+        sTouchIgnored = false;
+        if (!sOverlayOpen) {
+            sTouchIgnored = true;
+            if (x >= VITA_GXM_DISPLAY_W - CORNER && y >= VITA_GXM_DISPLAY_H - CORNER) OpenOverlay();
+        } else if (!inOverlay) {
+            sTouchIgnored = true;
+            CloseOverlay(buttons);
+        } else {
+            sTouchNew = true;
+        }
+    }
+    if (down && !sTouchIgnored && sOverlayOpen) {
+        sTouchX = (x - OVERLAY_X) / OVERLAY_SCALE;
+        sTouchY = (y - OVERLAY_Y) / OVERLAY_SCALE;
+        if (sTouchX < 0) sTouchX = 0;
+        if (sTouchX > 319) sTouchX = 319;
+        if (sTouchY < 0) sTouchY = 0;
+        if (sTouchY > 239) sTouchY = 239;
+    }
+    if (!down && sTouchDown && !sTouchIgnored) sTouchReleased = true;
+    sTouchDown = down;
+}
+
 bool Frontend_Open(int scale, int layout) {
     (void)scale;
     (void)layout;
@@ -45,6 +110,7 @@ bool Frontend_Open(int scale, int layout) {
         return false;
     }
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
+    sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
     /* The GPU renderer: frames it can draw go through it, the rest through the PPU. */
     if (Port_GpuRenderer_Init()) Port_GpuRenderer_SetActive(true);
     else fprintf(stderr, "[VITA] The GPU renderer did not start; every frame comes from the PPU\n");
@@ -72,6 +138,11 @@ uint16_t Frontend_Poll(bool* quit) {
     if (!sOpen) return 0;
     if (sceCtrlPeekBufferPositive(0, &sPad, 1) < 0) return 0;
     unsigned buttons = sPad.buttons;
+    PollTouch(buttons);
+    if (sOverlayOpen && (buttons & SCE_CTRL_CROSS)) CloseOverlay(buttons);
+    sSwallowed &= buttons;
+    if (sOverlayOpen) return 0;
+    buttons &= ~sSwallowed;
     if ((buttons & SCE_CTRL_LTRIGGER) && (buttons & SCE_CTRL_RTRIGGER)) {
         const unsigned fresh = buttons & ~sComboHeld;
         if (fresh & SCE_CTRL_SELECT) {
@@ -96,9 +167,28 @@ uint16_t Frontend_Poll(bool* quit) {
 }
 
 bool Frontend_DebugComboHeld(void) { return false; }
-bool Frontend_TakeLayoutChanged(void) { return false; }
-bool Frontend_ShowsBottom(void) { return false; }
-void Frontend_PumpTouch(void) {}
+bool Frontend_TakeLayoutChanged(void) {
+    const bool changed = sLayoutChanged;
+    sLayoutChanged = false;
+    return changed;
+}
+
+bool Frontend_ShowsBottom(void) { return sOverlayOpen; }
+bool Frontend_HoldsGame(void) { return sOverlayOpen; }
+
+void Frontend_PumpTouch(void) {
+    if (!sOverlayOpen) {
+        sTouchNew = sTouchReleased = false;
+        return;
+    }
+    if (sTouchDown && !sTouchIgnored) {
+        Port_BottomUI_HandleTouchDrag(sTouchX, sTouchY, sTouchNew);
+        sTouchNew = false;
+    } else if (sTouchReleased) {
+        Port_BottomUI_TouchReleased();
+    }
+    sTouchReleased = false;
+}
 
 /* Every 300 frames, to the log: how long they took and how many the GPU drew. */
 static void LogPace(bool gpu) {
@@ -117,7 +207,6 @@ static void LogPace(bool gpu) {
 }
 
 void Frontend_PresentAndPace(const uint32_t* top, const uint32_t* bottom) {
-    (void)bottom;
     if (!sOpen) return;
     LogPace(top == NULL);
     if (top) {
@@ -125,6 +214,12 @@ void Frontend_PresentAndPace(const uint32_t* top, const uint32_t* bottom) {
     } else {
         Port_GpuRenderer_DrawFrame(); /* opens the display scene itself */
         if (!VitaGxm_InDisplayScene()) PortGpuVita_DrawSoftFrame(NULL);
+    }
+    if (bottom) {
+        static const float kDim[4] = { 0.0f, 0.0f, 0.0f, 0.6f };
+        VitaGxm_ClipNone();
+        VitaGxm_FillRect(0.0f, 0.0f, (float)VITA_GXM_DISPLAY_W, (float)VITA_GXM_DISPLAY_H, kDim);
+        VitaGxm_DrawSoftFrame(bottom, 320, 240, (float)OVERLAY_X, (float)OVERLAY_Y, (float)OVERLAY_W, (float)OVERLAY_H);
     }
     VitaGxm_EndDisplay();
     PortGpuVita_TakeShot();

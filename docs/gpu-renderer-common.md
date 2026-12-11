@@ -148,6 +148,14 @@ picture identical.
      on their own and differed from the PPU by a pixel along many edges. Against the PPU
      (L+R+SELECT switches, `vsadev screen` both, diff): no pixel off by more than 7/255, all
      of it the 5-to-8-bit expansion (the PPU writes `v<<3`, the GPU `v*255/31`).
+   - **Options on the Vita** (`frontend_vita.c`): a tap in the bottom-right corner (96 px) of
+     the touch screen opens the 3DS's bottom-screen UI (`port/ui`) over the game at twice its
+     size, on the OPTIONS tab the first time; a tap outside it or Cross closes it. The game
+     waits meanwhile (`Frontend_HoldsGame`: `platform_pc.c` presents the same frame again).
+     Checked on the console: DISPLAY -> ASPECT -> WIDE applies. Left: the settings live in
+     memory only (`port_services_pc.c`'s `Port_Config_Save` is empty), so they are lost on
+     exit; several entries do nothing on the Vita (GBA COLOR / GRID / VIGNETTE, HUD
+     POSITION, FRAME PACING, C-STICK, UPDATES) and the footer reads "PC-UNKNOWN".
    - WIDE margins on the Vita (`port_wide_view.c`, `__vita__`): 22 a side SCALED (3.4x fills
      960), 40/10 PIXEL PERFECT (3x). Until the Vita has the options screen, L+R+START
      cycles ORIGINAL/WIDE (`frontend_vita.c`).
@@ -201,8 +209,8 @@ picture identical.
 Step 6 on the Vita, what is left: replays that reach the Tourian escape, a power bomb and
 a WIDE + AI scene picture (record them on the PC with `--record`, or warp a save with
 `tools/mzm_save.py`), then run them through the shot pairs. Then
-the Vita's options (the bottom-screen UI drawn on the Vita, or a pause menu), shipping the
-shaders, and the Wii U on the same split (step 7).
+keep the Vita's options (save them to `ux0:data/mzm/`, hide the ones that do nothing there),
+ship the shaders, and the Wii U on the same split (step 7).
 
 ## Open questions
 

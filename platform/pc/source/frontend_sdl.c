@@ -148,6 +148,8 @@ bool Frontend_TakeLayoutChanged(void) {
     return changed;
 }
 
+bool Frontend_HoldsGame(void) { return false; }
+
 bool Frontend_ShowsBottom(void) { return sOpen && Screens_ShowsBottom(); }
 
 void Frontend_PumpTouch(void) {
