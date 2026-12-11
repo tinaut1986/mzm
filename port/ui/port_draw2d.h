@@ -50,6 +50,8 @@ void Draw2D_Circle(float cx, float cy, float depth, float radius, uint32_t color
  * layout, `pitch` pixels per row) until the next call. Clears it to
  * `clearColor` first. */
 void Draw2D_SoftBegin(uint32_t* pixels, int width, int height, int pitch, uint32_t clearColor);
+/* The pixel at (x, y) of that target as drawn so far; 0 outside it. */
+uint32_t Draw2D_SoftPixel(int x, int y);
 
 #endif
 

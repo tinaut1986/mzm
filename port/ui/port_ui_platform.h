@@ -22,4 +22,9 @@ int PortUi_WifiStrength(void);
 /* Local time of `t`, like localtime_r. */
 bool PortUi_LocalTime(time_t t, struct tm* out);
 
+/* Whether cell `cell` of OPTIONS > DISPLAY (0 language ... 11 frame pacing, as
+ * RenderDisplayModal lays them out) does anything here. One that does not
+ * reads N/A and ignores taps. */
+bool PortUi_DisplayOptionUsable(int cell);
+
 #endif /* PORT_UI_PLATFORM_H */

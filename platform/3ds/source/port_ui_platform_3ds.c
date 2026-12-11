@@ -19,5 +19,9 @@ bool PortUi_PollBattery(uint8_t* level, bool* charging) {
 }
 
 int PortUi_WifiStrength(void) { return (int)osGetWifiStrength(); }
+bool PortUi_DisplayOptionUsable(int cell) {
+    (void)cell;
+    return true;
+}
 
 bool PortUi_LocalTime(time_t t, struct tm* out) { return localtime_r(&t, out) != NULL; }

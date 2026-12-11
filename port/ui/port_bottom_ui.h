@@ -56,6 +56,19 @@ void Port_NesMetroid_ShowUnavailable(void);
  * it takes a GBA link-cable session the 3DS cannot hold. */
 void Port_FusionLink_ShowUnavailable(void);
 
+/* Button control, for a console whose only screen shows this UI over the game
+ * (the PS Vita: platform/pc/source/frontend_vita.c). Not on the 3DS. The
+ * controls are the boxes the screen last drew and that nothing covers.
+ * NavMove moves the focus to the nearest one that way (and shows the focus
+ * frame); NavFocus gives its centre, for a tap there; NavTab taps the
+ * previous / next tab; NavBack taps the screen's CLOSE / BACK, false when it
+ * has none; NavHide hides the focus frame (a finger is used instead). */
+void Port_BottomUI_NavMove(int dx, int dy);
+bool Port_BottomUI_NavFocus(int* x, int* y);
+void Port_BottomUI_NavTab(int delta);
+bool Port_BottomUI_NavBack(void);
+void Port_BottomUI_NavHide(void);
+
 /* Returns true if the Debug tab should be visible (debug builds only).
  * In production builds PORT_DEBUG_TOOLS_ACTIVE is not defined, so this
  * returns false and the tab is hidden from the tab bar. */

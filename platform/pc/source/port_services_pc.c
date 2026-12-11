@@ -2,7 +2,10 @@
  * calls. The declarations are the 3DS headers in platform/3ds/source.
  *
  * - Settings (Port_Config_*) are kept in memory so the Options tab responds;
- *   they are not saved, and the 3DS display ones change nothing here.
+ *   the 3DS display ones change nothing here. The PS Vita keeps them in
+ *   VITA_DATA_DIR/mzm-vita.ini (PortServicesPc_LoadConfig at start,
+ *   Port_Config_Save after each change); the PC does not save them, so a
+ *   replay never depends on a settings file.
  * - Save states, RetroAchievements, the updater, FTP and the DSP firmware
  *   prompt do not exist on PC: they report "not available" / idle, so the UI
  *   shows them disabled or empty instead of acting.
@@ -14,6 +17,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -73,6 +77,17 @@ bool PortUi_PollBattery(uint8_t* level, bool* charging) {
 #endif
 
 int PortUi_WifiStrength(void) { return 3; }
+/* The PS Vita draws the game itself (port_gpu_vita.c): no FPS counter, GBA colour,
+ * grid, vignette, top-border HUD, GBA frame or frame pacing there yet. The PC
+ * keeps them all, so its bottom screen stays what the 3DS shows. */
+bool PortUi_DisplayOptionUsable(int cell) {
+#ifdef __vita__
+    return cell <= 5 && cell != 3;
+#else
+    (void)cell;
+    return true;
+#endif
+}
 
 bool PortUi_LocalTime(time_t t, struct tm* out) {
     if (FrameClock()) {
@@ -116,7 +131,66 @@ static bool sAutoHideHud, sHideSpoilers, sHudOutside, sGbaBezel, sWideAi, sWideA
 #define BUTTON_SLOTS 16
 static int sButtonMap[BUTTON_SLOTS];
 
+#ifdef __vita__
+#include "vita_support.h"
+#include "port_lang.h"
+#include "port_bottom_ui.h"
+
+#define VITA_CONFIG_FILE VITA_DATA_DIR "/mzm-vita.ini"
+
+static bool sAutoBomb, sAutoSpaceJump, sChargePull;
+
+/* Every saved setting: its key and where it lives. */
+static int sLanguage = -1, sBottomTab = -1;
+static const struct { const char* key; int* value; } kIntKeys[] = {
+    { "language", &sLanguage },          { "aspect_ratio", &sAspectRatio }, { "display_style", &sDisplayStyle },
+    { "fps_position", &sFpsPosition },   { "bottom_tab", &sBottomTab },
+};
+static const struct { const char* key; bool* value; } kBoolKeys[] = {
+    { "auto_hide_hud", &sAutoHideHud }, { "hide_spoilers", &sHideSpoilers },  { "wide_ai", &sWideAi },
+    { "wide_ai_asked", &sWideAiAsked }, { "auto_bomb_jump", &sAutoBomb },     { "auto_space_jump", &sAutoSpaceJump },
+    { "charge_pull", &sChargePull },
+};
+
+void Port_Config_Save(void) {
+    sLanguage = (int)Port_Lang_Get();
+    sBottomTab = (int)Port_BottomUI_GetTab();
+    FILE* f = fopen(VITA_CONFIG_FILE, "w");
+    if (!f) {
+        fprintf(stderr, "[VITA] cannot write %s\n", VITA_CONFIG_FILE);
+        return;
+    }
+    fprintf(f, "# Metroid Zero Mission (PS Vita) settings, written by the game\n");
+    for (size_t i = 0; i < sizeof(kIntKeys) / sizeof(kIntKeys[0]); ++i) fprintf(f, "%s=%d\n", kIntKeys[i].key, *kIntKeys[i].value);
+    for (size_t i = 0; i < sizeof(kBoolKeys) / sizeof(kBoolKeys[0]); ++i)
+        fprintf(f, "%s=%d\n", kBoolKeys[i].key, *kBoolKeys[i].value ? 1 : 0);
+    fclose(f);
+}
+
+void PortServicesPc_LoadConfig(void) {
+    FILE* f = fopen(VITA_CONFIG_FILE, "r");
+    char line[96];
+    if (!f) return;
+    while (fgets(line, sizeof(line), f)) {
+        char* eq = strchr(line, '=');
+        if (line[0] == '#' || !eq) continue;
+        *eq = '\0';
+        const int v = atoi(eq + 1);
+        for (size_t i = 0; i < sizeof(kIntKeys) / sizeof(kIntKeys[0]); ++i)
+            if (!strcmp(line, kIntKeys[i].key)) *kIntKeys[i].value = v;
+        for (size_t i = 0; i < sizeof(kBoolKeys) / sizeof(kBoolKeys[0]); ++i)
+            if (!strcmp(line, kBoolKeys[i].key)) *kBoolKeys[i].value = v != 0;
+    }
+    fclose(f);
+    if (sAspectRatio != 1 && sAspectRatio != 3) sAspectRatio = 1;
+    if (sDisplayStyle < 0 || sDisplayStyle > 2) sDisplayStyle = 1;
+    if (sFpsPosition < 0 || sFpsPosition > 4) sFpsPosition = 0;
+    if (sLanguage >= 0) Port_Lang_Set((PortTextLanguage)sLanguage);
+    if (sBottomTab >= 0 && sBottomTab < BOTTOM_TAB_COUNT) Port_BottomUI_SetTab((PortBottomTab)sBottomTab);
+}
+#else
 void Port_Config_Save(void) {}
+#endif
 bool Port_Config_GetShowFps(void) { return sFpsPosition != 0; }
 int Port_Config_GetFpsPosition(void) { return sFpsPosition; }
 void Port_Config_CycleFpsPosition(void) { sFpsPosition = (sFpsPosition + 1) % 5; }
@@ -162,7 +236,9 @@ const char* Port_Config_GetActionName(int action, int lang) {
 
 /* ---- Gameplay helpers -------------------------------------------------------------- */
 
+#ifndef __vita__
 static bool sAutoBomb, sAutoSpaceJump, sChargePull;
+#endif
 bool Port_AutoBomb_Enabled(void) { return sAutoBomb; }
 void Port_AutoBomb_SetEnabled(bool on) { sAutoBomb = on; }
 bool Port_AutoSpaceJump_Enabled(void) { return sAutoSpaceJump; }

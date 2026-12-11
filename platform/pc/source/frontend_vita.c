@@ -15,7 +15,11 @@
  * The options: a tap in the bottom-right corner of the touch screen opens the
  * 3DS's bottom-screen UI (port/ui, 320x240) over the game, twice the size, on
  * its OPTIONS tab the first time; the game waits meanwhile (Frontend_HoldsGame).
- * A tap outside it, or Cross, closes it. The pace is the display's:
+ * It works by touch or by buttons (Port_BottomUI_Nav*): the d-pad or the stick
+ * moves the focus, Circle presses, L and R change tab, Cross goes back (the
+ * screen's CLOSE / BACK, or closes the overlay), START closes it; on the map,
+ * which has no controls, the d-pad scrolls. A tap outside it closes it too.
+ * The pace is the display's:
  * the display queue waits for the vertical blank (60 Hz; the GBA runs 59.73). */
 #include "frontend_pc.h"
 
@@ -42,6 +46,8 @@ static SceCtrlData sPad;
 static unsigned sComboHeld; /* the combo buttons already acted on, until released */
 
 extern void Port_Config_Cycle3DSAspectRatio(void);
+extern void Port_Config_Save(void);
+extern void PortServicesPc_LoadConfig(void); /* port_services_pc.c */
 
 /* The options overlay: the 320x240 UI at twice its size, centred. */
 enum {
@@ -52,23 +58,94 @@ enum {
     OVERLAY_Y = (VITA_GXM_DISPLAY_H - OVERLAY_H) / 2,
     CORNER = 96, /* the corner that opens it, in screen pixels */
 };
-static bool sOverlayOpen, sOverlayOpened, sLayoutChanged;
+static bool sOverlayOpen, sLayoutChanged;
 static bool sTouchDown;          /* a finger on the front panel */
 static bool sTouchIgnored;       /* that press opens or closes the overlay: not the UI's */
 static bool sTouchNew, sTouchReleased;
 static int sTouchX, sTouchY;     /* in the UI's 320x240 */
 static unsigned sSwallowed;      /* buttons held when the overlay closed, kept from the game until released */
+static unsigned sNavPrev;        /* the buttons of the last poll, while the overlay is open */
+static int sNavRepeat;           /* frames until a held direction moves the focus again */
+static bool sVirtDown, sVirtNew, sVirtReleased; /* the touch Circle or the map scroll makes */
+static float sVirtX, sVirtY;
 
 static void OpenOverlay(void) {
-    if (!sOverlayOpened) Port_BottomUI_SetTab(BOTTOM_TAB_OPTIONS);
-    sOverlayOpened = true;
     sOverlayOpen = true;
     sLayoutChanged = true;
 }
 
 static void CloseOverlay(unsigned heldButtons) {
     sOverlayOpen = false;
+    Port_Config_Save(); /* the tab it was on, and anything the UI did not save itself */
     sSwallowed = heldButtons;
+    if (sVirtDown) Port_BottomUI_TouchReleased();
+    sVirtDown = sVirtNew = sVirtReleased = false;
+}
+
+/* The overlay's buttons (see the top of the file). */
+static void NavButtons(unsigned buttons) {
+    unsigned dir = buttons & (SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_RIGHT);
+    if (sPad.lx < 128 - 64) dir |= SCE_CTRL_LEFT;
+    if (sPad.lx > 128 + 64) dir |= SCE_CTRL_RIGHT;
+    if (sPad.ly < 128 - 64) dir |= SCE_CTRL_UP;
+    if (sPad.ly > 128 + 64) dir |= SCE_CTRL_DOWN;
+    const unsigned fresh = buttons & ~sNavPrev;
+    sNavPrev = buttons;
+    int fx, fy;
+    const bool haveControls = Port_BottomUI_NavFocus(&fx, &fy);
+
+    if (fresh & SCE_CTRL_START) {
+        CloseOverlay(buttons);
+        return;
+    }
+    if (fresh & SCE_CTRL_CROSS) {
+        if (!Port_BottomUI_NavBack()) CloseOverlay(buttons);
+        return;
+    }
+    if (fresh & SCE_CTRL_LTRIGGER) Port_BottomUI_NavTab(-1);
+    if (fresh & SCE_CTRL_RTRIGGER) Port_BottomUI_NavTab(+1);
+
+    if (!haveControls && Port_BottomUI_GetTab() == BOTTOM_TAB_MAP) {
+        /* The map: a held direction drags it, as a finger would the other way. */
+        if (dir) {
+            if (!sVirtDown) {
+                sVirtDown = sVirtNew = true;
+                sVirtX = 160.0f;
+                sVirtY = 130.0f;
+            }
+            sVirtX -= (dir & SCE_CTRL_RIGHT) ? 3.0f : (dir & SCE_CTRL_LEFT) ? -3.0f : 0.0f;
+            sVirtY -= (dir & SCE_CTRL_DOWN) ? 3.0f : (dir & SCE_CTRL_UP) ? -3.0f : 0.0f;
+        } else if (sVirtDown) {
+            sVirtDown = false;
+            sVirtReleased = true;
+        }
+        return;
+    }
+
+    if (dir) {
+        if (sNavRepeat <= 0) {
+            Port_BottomUI_NavMove((dir & SCE_CTRL_RIGHT) ? 1 : (dir & SCE_CTRL_LEFT) ? -1 : 0,
+                                  (dir & SCE_CTRL_DOWN) ? 1 : (dir & SCE_CTRL_UP) ? -1 : 0);
+            sNavRepeat = (sNavRepeat < 0) ? 6 : 18; /* a first step, then a pause, then steady */
+        } else {
+            --sNavRepeat;
+            if (sNavRepeat == 0) sNavRepeat = -1;
+        }
+    } else {
+        sNavRepeat = 0;
+    }
+
+    /* Circle: a finger on the focused control while it is held. */
+    if ((buttons & SCE_CTRL_CIRCLE) && haveControls) {
+        if (!sVirtDown) {
+            sVirtDown = sVirtNew = true;
+            sVirtX = (float)fx;
+            sVirtY = (float)fy;
+        }
+    } else if (sVirtDown) {
+        sVirtDown = false;
+        sVirtReleased = true;
+    }
 }
 
 /* The front panel: 1920x1088 for the 960x544 screen. */
@@ -83,10 +160,12 @@ static void PollTouch(unsigned buttons) {
             sTouchIgnored = true;
             if (x >= VITA_GXM_DISPLAY_W - CORNER && y >= VITA_GXM_DISPLAY_H - CORNER) OpenOverlay();
         } else if (!inOverlay) {
+        Port_BottomUI_NavHide();
             sTouchIgnored = true;
             CloseOverlay(buttons);
         } else {
             sTouchNew = true;
+            Port_BottomUI_NavHide();
         }
     }
     if (down && !sTouchIgnored && sOverlayOpen) {
@@ -111,6 +190,8 @@ bool Frontend_Open(int scale, int layout) {
     }
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
+    Port_BottomUI_SetTab(BOTTOM_TAB_OPTIONS); /* the first time; mzm-vita.ini keeps the last one */
+    PortServicesPc_LoadConfig();
     /* The GPU renderer: frames it can draw go through it, the rest through the PPU. */
     if (Port_GpuRenderer_Init()) Port_GpuRenderer_SetActive(true);
     else fprintf(stderr, "[VITA] The GPU renderer did not start; every frame comes from the PPU\n");
@@ -139,7 +220,8 @@ uint16_t Frontend_Poll(bool* quit) {
     if (sceCtrlPeekBufferPositive(0, &sPad, 1) < 0) return 0;
     unsigned buttons = sPad.buttons;
     PollTouch(buttons);
-    if (sOverlayOpen && (buttons & SCE_CTRL_CROSS)) CloseOverlay(buttons);
+    if (sOverlayOpen) NavButtons(buttons);
+    else sNavPrev = buttons;
     sSwallowed &= buttons;
     if (sOverlayOpen) return 0;
     buttons &= ~sSwallowed;
@@ -151,6 +233,7 @@ uint16_t Frontend_Poll(bool* quit) {
         }
         if (fresh & SCE_CTRL_START) {
             Port_Config_Cycle3DSAspectRatio();
+            Port_Config_Save();
             fprintf(stderr, "[VITA] aspect cycled\n");
         }
         sComboHeld |= buttons & (SCE_CTRL_SELECT | SCE_CTRL_START);
@@ -186,8 +269,13 @@ void Frontend_PumpTouch(void) {
         sTouchNew = false;
     } else if (sTouchReleased) {
         Port_BottomUI_TouchReleased();
+    } else if (sVirtDown) {
+        Port_BottomUI_HandleTouchDrag((int)sVirtX, (int)sVirtY, sVirtNew);
+        sVirtNew = false;
+    } else if (sVirtReleased) {
+        Port_BottomUI_TouchReleased();
     }
-    sTouchReleased = false;
+    sTouchReleased = sVirtReleased = false;
 }
 
 /* Every 300 frames, to the log: how long they took and how many the GPU drew. */

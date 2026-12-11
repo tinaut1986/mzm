@@ -150,12 +150,19 @@ picture identical.
      of it the 5-to-8-bit expansion (the PPU writes `v<<3`, the GPU `v*255/31`).
    - **Options on the Vita** (`frontend_vita.c`): a tap in the bottom-right corner (96 px) of
      the touch screen opens the 3DS's bottom-screen UI (`port/ui`) over the game at twice its
-     size, on the OPTIONS tab the first time; a tap outside it or Cross closes it. The game
-     waits meanwhile (`Frontend_HoldsGame`: `platform_pc.c` presents the same frame again).
-     Checked on the console: DISPLAY -> ASPECT -> WIDE applies. Left: the settings live in
-     memory only (`port_services_pc.c`'s `Port_Config_Save` is empty), so they are lost on
-     exit; several entries do nothing on the Vita (GBA COLOR / GRID / VIGNETTE, HUD
-     POSITION, FRAME PACING, C-STICK, UPDATES) and the footer reads "PC-UNKNOWN".
+     size; the game waits meanwhile (`Frontend_HoldsGame`: `platform_pc.c` presents the same
+     frame again). By touch, or by buttons (`Port_BottomUI_Nav*` in `port_bottom_ui.c`, not
+     built on the 3DS): every box `DrawButtonBox` draws is a control, minus the ones a modal
+     covers (their border pixel changed); the d-pad / stick moves a yellow focus frame to the
+     nearest control that way, Circle presses it, L / R change tab, Cross taps the screen's
+     CLOSE / BACK / CANCEL (or closes the overlay), START closes it; on the map the d-pad
+     drags. A new page starts on its top-left control, a confirmation on CANCEL. Settings and
+     the last tab go to `ux0:data/mzm/mzm-vita.ini` (`port_services_pc.c`, Vita only; the PC
+     still saves nothing, so replays stay independent of it). OPTIONS > DISPLAY shows N/A for
+     what the Vita does not do (`PortUi_DisplayOptionUsable`): SHOW FPS, GBA COLOR / GRID /
+     VIGNETTE, HUD POSITION, GBA FRAME, FRAME PACING. Checked on the console, buttons only.
+     Left: CONTROLS (remapping, C-stick) and UPDATES do nothing on the Vita yet; the footer
+     reads "PC-UNKNOWN".
    - WIDE margins on the Vita (`port_wide_view.c`, `__vita__`): 22 a side SCALED (3.4x fills
      960), 40/10 PIXEL PERFECT (3x). Until the Vita has the options screen, L+R+START
      cycles ORIGINAL/WIDE (`frontend_vita.c`).
@@ -209,8 +216,8 @@ picture identical.
 Step 6 on the Vita, what is left: replays that reach the Tourian escape, a power bomb and
 a WIDE + AI scene picture (record them on the PC with `--record`, or warp a save with
 `tools/mzm_save.py`), then run them through the shot pairs. Then
-keep the Vita's options (save them to `ux0:data/mzm/`, hide the ones that do nothing there),
-ship the shaders, and the Wii U on the same split (step 7).
+the rest of the Vita's options (CONTROLS: remapping the Vita's buttons; UPDATES; the
+version in the footer), ship the shaders, and the Wii U on the same split (step 7).
 
 ## Open questions
 

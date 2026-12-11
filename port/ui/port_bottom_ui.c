@@ -1,6 +1,7 @@
 #include "port_bottom_ui.h"
 
 #include <stdio.h>
+#include <math.h>
 #include <string.h>
 #include <time.h>
 
@@ -1209,6 +1210,91 @@ static void Port_BottomUI_NoteTap(int x, int y) {
 }
 
 /* True for a few frames after a tap that landed inside this rect. */
+/* Button control (Port_BottomUI_Nav*, not on the 3DS): every box DrawButtonBox
+ * draws is a control, kept from the last render with its border colour, so the
+ * ones a modal covers can be told apart afterwards (NavPrune). */
+#ifndef __3DS__
+#define NAV_MAX 96
+typedef struct { float x, y, w, h; uint32_t border; bool back; } NavControl;
+static NavControl sNav[NAV_MAX];
+static int sNavCount;
+static bool sNavShown;          /* the focus frame is up */
+static float sNavFocusX = -1.0f, sNavFocusY = -1.0f; /* the focused control's centre */
+static const char* sNavPendingLabel; /* DrawButton's label, for the box it is drawing */
+
+static void NavAdd(float x, float y, float w, float h, uint32_t border) {
+    if (sNavCount >= NAV_MAX || w < 4.0f || h < 4.0f) return;
+    bool back = false;
+    if (sNavPendingLabel) {
+        static const char* const kBack[] = { "CLOSE", "BACK", "SCHLIESSEN", "FERMER", "CHIUDI", "CERRAR",
+                                             "FECHAR", "ZURUECK", "RETOUR", "INDIETRO", "VOLVER", "VOLTAR",
+                                             "CANCEL", "NEIN", "ANNULER", "ANNULLA", "CANCELAR" };
+        for (size_t i = 0; i < sizeof(kBack) / sizeof(kBack[0]); ++i)
+            if (!strcmp(sNavPendingLabel, kBack[i])) back = true;
+    }
+    sNav[sNavCount++] = (NavControl){ x, y, w, h, border, back };
+}
+
+/* Drops the controls something was drawn over: their top-left border pixel
+ * is no longer the colour it was drawn in. */
+static void NavPrune(void) {
+    int n = 0;
+    for (int i = 0; i < sNavCount; ++i) {
+        const NavControl* c = &sNav[i];
+        const uint32_t px = Draw2D_SoftPixel((int)ceilf(c->x - 0.5f), (int)ceilf(c->y - 0.5f));
+        if ((px & 0x00FFFFFFu) == (c->border & 0x00FFFFFFu)) sNav[n++] = *c;
+    }
+    sNavCount = n;
+}
+
+/* The focused control: the one under the focus point. With none there, a new
+ * page (no focus point) starts on its top-left control, a confirmation that
+ * has just appeared (three controls at most) on its CANCEL / CLOSE / BACK, so
+ * Circle pressed twice does not accept it, anything else on the control
+ * nearest to where the focus was. */
+static int NavFocused(void) {
+    int best = -1;
+    float bestD = 1e9f;
+    for (int i = 0; i < sNavCount; ++i)
+        if (sNavFocusX >= sNav[i].x && sNavFocusX < sNav[i].x + sNav[i].w && sNavFocusY >= sNav[i].y &&
+            sNavFocusY < sNav[i].y + sNav[i].h)
+            return i;
+    if (sNavFocusX < 0.0f) {
+        for (int i = 0; i < sNavCount; ++i)
+            if (best < 0 || sNav[i].y < sNav[best].y - 1.0f ||
+                (sNav[i].y < sNav[best].y + 1.0f && sNav[i].x < sNav[best].x))
+                best = i;
+        return best;
+    }
+    if (sNavCount <= 3)
+        for (int i = sNavCount - 1; i >= 0; --i)
+            if (sNav[i].back) return i;
+    for (int i = 0; i < sNavCount; ++i) {
+        const float dx = sNav[i].x + sNav[i].w * 0.5f - sNavFocusX, dy = sNav[i].y + sNav[i].h * 0.5f - sNavFocusY;
+        const float d = dx * dx + dy * dy;
+        if (d < bestD) {
+            bestD = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+static void NavDrawFocus(void) {
+    if (!sNavShown) return;
+    const int i = NavFocused();
+    if (i < 0) return;
+    const NavControl* c = &sNav[i];
+    sNavFocusX = c->x + c->w * 0.5f;
+    sNavFocusY = c->y + c->h * 0.5f;
+    const uint32_t col = Draw2D_Color32(255, 220, 60, 255);
+    Draw2D_Rect(c->x - 2.0f, c->y - 2.0f, 0.99f, c->w + 4.0f, 2.0f, col);
+    Draw2D_Rect(c->x - 2.0f, c->y + c->h, 0.99f, c->w + 4.0f, 2.0f, col);
+    Draw2D_Rect(c->x - 2.0f, c->y, 0.99f, 2.0f, c->h, col);
+    Draw2D_Rect(c->x + c->w, c->y, 0.99f, 2.0f, c->h, col);
+}
+#endif
+
 static bool BtnTapFlash(float x, float y, float w, float h) {
     return (uint32_t)(sFrameCounter - sTapFxFrame) < BTN_FX_FRAMES &&
            (float)sTapFxX >= x && (float)sTapFxX < x + w &&
@@ -1219,6 +1305,10 @@ static bool DrawButtonBox(float x, float y, float w, float h,
                           uint32_t bodyCol, uint32_t borderCol) {
     bool pressed = BtnTapFlash(x, y, w, h);
     uint32_t body = bodyCol, border = borderCol, bevel;
+#ifndef __3DS__
+    NavAdd(x, y, w, h, pressed ? Draw2D_Color32(210, 235, 255, 255) : borderCol);
+    sNavPendingLabel = NULL;
+#endif
     if (pressed) {
         body   = Draw2D_Color32(90, 150, 220, 255);
         border = Draw2D_Color32(210, 235, 255, 255);
@@ -1234,6 +1324,9 @@ static bool DrawButtonBox(float x, float y, float w, float h,
 
 static void DrawButton(float x, float y, float w, float h, const char* label,
                        uint32_t textCol, uint32_t bodyCol, uint32_t borderCol) {
+#ifndef __3DS__
+    sNavPendingLabel = label;
+#endif
     bool pressed = DrawButtonBox(x, y, w, h, bodyCol, borderCol);
     if (!label || !*label) return;
     float scale = 1.0f;
@@ -2102,7 +2195,9 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
                 }
                 /* Two-column grid: 0..2 cycle a display setting, 3..5 toggle,
                  * 6..8 cycle a GBA effect through OFF/LOW/MED/HIGH. */
-                switch (DispCellHit(x, y)) {
+                int cell = DispCellHit(x, y);
+                if (cell >= 0 && !PortUi_DisplayOptionUsable(cell)) cell = -1;
+                switch (cell) {
                     case 0: Port_Config_CycleLanguage(); break;
                     case 1: Port_Config_Cycle3DSAspectRatio(); break;
                     case 2: Port_Config_Cycle3DSDisplayStyle(); break;
@@ -3458,6 +3553,10 @@ static void RenderConfirmModal(int lang) {
 
 /* One label line plus a value/state line under it, tinted by `valueCol`. */
 static void DispCell(int index, const char* label, const char* value, uint32_t valueCol) {
+    if (!PortUi_DisplayOptionUsable(index)) {
+        value = "N/A";
+        valueCol = Draw2D_Color32(110, 110, 110, 255);
+    }
     float x = (index & 1) ? (float)DISP_COL_R_X : (float)DISP_COL_L_X;
     float y = (float)(DISP_GRID_Y0 + (index >> 1) * DISP_GRID_PITCH);
     DrawButtonBox(x, y, (float)DISP_COL_W, (float)DISP_CELL_H,
@@ -6291,6 +6390,9 @@ static void RenderBusyOverlay(void) {
 }
 
 void Port_BottomUI_Render(void) {
+#ifndef __3DS__
+    sNavCount = 0;
+#endif
     /* sFrameCounter is advanced by Port_BottomUI_FrameTick every frame, not
      * here -- this function is throttled (see Port_BottomUI_WantsRedraw). */
 
@@ -6384,4 +6486,76 @@ void Port_BottomUI_Render(void) {
         Draw2D_Rect(8.0f, 20.0f, 0.95f, 10.0f, 10.0f, Draw2D_Color32(30, 120, 230, 255));
         DrawText(24.0f, 21.0f, 0.95f, "PERF", Draw2D_Color32(30, 120, 230, 255));
     }
+#ifndef __3DS__
+    NavPrune();
+    NavDrawFocus();
+#endif
 }
+
+#ifndef __3DS__
+static void NavTap(float x, float y) {
+    Port_BottomUI_HandleTouchDrag((int)x, (int)y, true);
+    Port_BottomUI_TouchReleased();
+    Port_BottomUI_MarkDirty();
+}
+
+void Port_BottomUI_NavMove(int dx, int dy) {
+    Port_BottomUI_MarkDirty();
+    if (!sNavShown || NavFocused() < 0) { /* the first press only shows where the focus is */
+        sNavShown = true;
+        return;
+    }
+    const NavControl* cur = &sNav[NavFocused()];
+    const float cx = cur->x + cur->w * 0.5f, cy = cur->y + cur->h * 0.5f;
+    int best = -1;
+    float bestScore = 1e9f;
+    for (int i = 0; i < sNavCount; ++i) {
+        const float ox = sNav[i].x + sNav[i].w * 0.5f - cx, oy = sNav[i].y + sNav[i].h * 0.5f - cy;
+        const float along = ox * (float)dx + oy * (float)dy;  /* how far that way */
+        const float across = dx ? oy : ox;                   /* how far off the line */
+        if (along < 2.0f) continue;
+        const float score = along + 2.0f * (across < 0.0f ? -across : across);
+        if (score < bestScore) {
+            bestScore = score;
+            best = i;
+        }
+    }
+    if (best < 0) return;
+    sNavFocusX = sNav[best].x + sNav[best].w * 0.5f;
+    sNavFocusY = sNav[best].y + sNav[best].h * 0.5f;
+}
+
+bool Port_BottomUI_NavFocus(int* x, int* y) {
+    const int i = NavFocused();
+    if (i < 0) return false;
+    *x = (int)(sNav[i].x + sNav[i].w * 0.5f);
+    *y = (int)(sNav[i].y + sNav[i].h * 0.5f);
+    return true;
+}
+
+void Port_BottomUI_NavTab(int delta) {
+    BottomTabSlot slots[BOTTOM_TAB_SLOT_MAX];
+    const int n = BottomTabLayout(slots);
+    int cur = 0;
+    for (int i = 0; i < n; ++i)
+        if (slots[i].tab == sCurrentTab) cur = i;
+    const int next = ((cur + delta) % n + n) % n;
+    NavTap(slots[next].x + slots[next].w * 0.5f, 13.0f);
+    sNavFocusX = sNavFocusY = -1.0f; /* the new page's first control */
+}
+
+bool Port_BottomUI_NavBack(void) {
+    for (int i = sNavCount - 1; i >= 0; --i) {
+        if (!sNav[i].back) continue;
+        NavTap(sNav[i].x + sNav[i].w * 0.5f, sNav[i].y + sNav[i].h * 0.5f);
+        return true;
+    }
+    return false;
+}
+
+void Port_BottomUI_NavHide(void) {
+    if (!sNavShown) return;
+    sNavShown = false;
+    Port_BottomUI_MarkDirty();
+}
+#endif

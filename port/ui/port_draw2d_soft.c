@@ -22,6 +22,11 @@ void Draw2D_SoftBegin(uint32_t* pixels, int width, int height, int pitch, uint32
         for (x = 0; x < width; ++x) pixels[(size_t)y * pitch + x] = clearColor;
 }
 
+uint32_t Draw2D_SoftPixel(int x, int y) {
+    if (!sPixels || x < 0 || y < 0 || x >= sWidth || y >= sHeight) return 0;
+    return sPixels[(size_t)y * sPitch + x];
+}
+
 static inline void Blend(uint32_t* dst, uint32_t src) {
     const uint32_t a = src >> 24;
     uint32_t d, r, g, b;
