@@ -189,8 +189,14 @@ typedef struct { PortGpuImage img; float x, y; } HazeTile;
  * and half the VRAM. Tiles that carry a per-tile correction (layer fix,
  * visible tank, door depth) are left transparent here and drawn as their own
  * items, as before. */
+/* The PS Vita's WIDE PIXEL PERFECT 1:1 shows the whole 960x544 screen in GBA pixels
+ * (port_wide_view.c): its layers need 1024x1024. */
 enum {
+#ifdef __vita__
+    LM_W = 1024, LM_H = 1024,
+#else
     LM_W = 512, LM_H = 256,
+#endif
     LM_COLS = LM_W / 8, LM_ROWS = LM_H / 8,
     LM_MAX_OPS = LM_COLS * LM_ROWS,
     LM_TRANSPARENT_SLOT = ATLAS_MAX_SLOTS - 1, /* never allocated: stays all zero */

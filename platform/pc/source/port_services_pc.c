@@ -82,7 +82,9 @@ int PortUi_WifiStrength(void) { return 3; }
  * keeps them all, so its bottom screen stays what the 3DS shows. */
 bool PortUi_DisplayOptionUsable(int cell) {
 #ifdef __vita__
-    return cell <= 5 && cell != 3;
+    /* Not SHOW FPS (3) nor AUTO-HIDE HUD (4): the latter hides the top screen's HUD while the
+     * bottom screen shows the same, and the Vita has one screen. */
+    return cell <= 5 && cell != 3 && cell != 4;
 #else
     (void)cell;
     return true;
@@ -109,6 +111,7 @@ bool PortServicesPc_ConfirmCross(void) {
     return sConfirmCross != 0;
 }
 int PortUi_ConfirmGlyph(void) { return PortServicesPc_ConfirmCross() ? 2 : 1; }
+void Port_Config_Save(void); /* below */
 void PortUi_ToggleConfirm(void) {
     sConfirmCross = PortServicesPc_ConfirmCross() ? 0 : 1;
     Port_Config_Save();
@@ -260,7 +263,11 @@ void PortServicesPc_LoadConfig(void) {
     }
     fclose(f);
     if (sAspectRatio != 1 && sAspectRatio != 3) sAspectRatio = 1;
+#ifdef __vita__
+    if (sDisplayStyle < 0 || sDisplayStyle > 4) sDisplayStyle = 1; /* 3, 4: PIXEL PERFECT X2, 1:1 */
+#else
     if (sDisplayStyle < 0 || sDisplayStyle > 2) sDisplayStyle = 1;
+#endif
     if (sFpsPosition < 0 || sFpsPosition > 4) sFpsPosition = 0;
     if (sCstickMode < 0 || sCstickMode > 3) sCstickMode = 0;
     if (sConfirmCross > 1) sConfirmCross = -1;
@@ -302,7 +309,27 @@ void Port_Config_SetCstickMode(int mode) {
 int Port_Config_Get3DSAspectRatio(void) { return sAspectRatio; }
 void Port_Config_Cycle3DSAspectRatio(void) { sAspectRatio = sAspectRatio == 3 ? 1 : 3; }
 int Port_Config_Get3DSDisplayStyle(void) { return sDisplayStyle; }
+#ifdef __vita__
+/* PIXEL PERFECT X3 (0), X2 (3), 1:1 (4), SCALED (1), BLUR (2), and round. */
+void Port_Config_Cycle3DSDisplayStyle(void) {
+    static const int kNext[5] = { 3, 2, 0, 4, 1 };
+    sDisplayStyle = kNext[sDisplayStyle];
+}
+const char* PortUi_DisplayStyleName(int style) {
+    switch (style) {
+        case 0: return "PIXEL PERFECT X3";
+        case 3: return "PIXEL PERFECT X2";
+        case 4: return "PIXEL PERFECT 1:1";
+        default: return NULL;
+    }
+}
+#else
 void Port_Config_Cycle3DSDisplayStyle(void) { sDisplayStyle = (sDisplayStyle + 1) % 3; }
+const char* PortUi_DisplayStyleName(int style) {
+    (void)style;
+    return NULL;
+}
+#endif
 bool Port_Config_GetWideAi(void) { return sAspectRatio == 3 && sWideAi; }
 bool Port_Config_WideAiQuestionDue(void) { return sAspectRatio == 3 && !sWideAiAsked; }
 void Port_Config_AnswerWideAi(bool yes) { sWideAi = yes; sWideAiAsked = true; }

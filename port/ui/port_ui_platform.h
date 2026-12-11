@@ -32,6 +32,10 @@ bool PortUi_DisplayOptionUsable(int cell);
  * without a button reads N/A and ignores taps. */
 const char* PortUi_RemapSlotName(int slot);
 bool PortUi_RemapSlotUsable(int slot);
+/* OPTIONS > DISPLAY > DISPLAY STYLE: this console's name for style `style`
+ * (Port_Config_Get3DSDisplayStyle), or NULL for the 3DS's. The Vita has three pixel-perfect
+ * scales (0 X3, 3 X2, 4 1:1) next to SCALED and BLUR. */
+const char* PortUi_DisplayStyleName(int style);
 /* The symbol drawn for slot `slot` instead of its name: 0 none, 1 circle, 2 cross, 3 triangle,
  * 4 square (the PlayStation face buttons). */
 int PortUi_RemapSlotGlyph(int slot);

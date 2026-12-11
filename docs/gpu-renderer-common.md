@@ -160,7 +160,8 @@ picture identical.
      the last tab go to `ux0:data/mzm/mzm-vita.ini` (`port_services_pc.c`, Vita only; the PC
      still saves nothing, so replays stay independent of it). OPTIONS > DISPLAY shows N/A for
      what the Vita does not do (`PortUi_DisplayOptionUsable`): SHOW FPS, GBA COLOR / GRID /
-     VIGNETTE, HUD POSITION, GBA FRAME, FRAME PACING. Checked on the console, buttons only.
+     VIGNETTE, HUD POSITION, AUTO-HIDE HUD (one screen), GBA FRAME, FRAME PACING. Checked on
+     the console, buttons only.
      OPTIONS > CONTROLS remaps the Vita's buttons: the mapping, the actions and the assists
      moved from the 3DS to `port/port_input.c` (+ `port_auto_bomb.c`, `port_auto_space_jump.c`,
      `port_charge_pull.c`), which both consoles feed by slot; the Vita's face buttons take the
@@ -204,9 +205,26 @@ picture identical.
      quads exactly to its rect (`sQuadClip`); without a scissor there is one pass, not two.
      Shot pairs at f1170 / f1260: 0 pixels more than one level off.
      Left: the CONTROLS button still says C-STICK.
-   - WIDE margins on the Vita (`port_wide_view.c`, `__vita__`): 22 a side SCALED (3.4x fills
-     960), 40/10 PIXEL PERFECT (3x). Until the Vita has the options screen, L+R+START
-     cycles ORIGINAL/WIDE (`frontend_vita.c`).
+   - Display styles on the Vita: PIXEL PERFECT X3 (style 0), X2 (3) and 1:1 (4), then SCALED
+     (1) and BLUR (2). Styles 3 and 4 exist only on the Vita: the clamp and the cycle are in
+     `port_services_pc.c`, the names come from `PortUi_DisplayStyleName` (NULL elsewhere:
+     the 3DS stub in `port_ui_platform_3ds.c`), the scale from `StyleScale()` in
+     `port_gpu_vita.c`. WIDE margins (`port_wide_view.c`, `__vita__`): 22/0 SCALED (3.4x
+     fills 960), 40/10 X3, 120/56 X2, 360/192 1:1 (the whole 960x544 in GBA pixels). Sprites
+     stay alive out to twice the margin (`Port_WideMarginSubPixelX/Y`), so enemies show
+     across the room at 1:1 (checked). Bigger margins needed, Vita only:
+     - layer maps of 1024x1024 (`LM_W/LM_H`, `port_gpu_internal.h`) and a 2-word coverage
+       mask (`COV_WORDS`) in `CollectBgLayer`; 512x256 repeated the room in a 2x2 mosaic;
+     - a full layer-map pass when the 9-bit scroll register wraps (`regWrapped`): with more
+       than 64 columns/rows every cell moves then, which the incremental steps miss;
+     - HUD sprites keep the GBA's own OAM wrap (the minimap sits at y -6, which a 192-px
+       bottom margin read as y 250).
+     The Vita draws the HUD in the view's corners: energy/ammo (GBA x < 176) shifted left by
+     the margin, the minimap right (`port_gpu_vita.c`, `hudOverMasks`); `src/hud.c` now
+     publishes the HUD's OAM count on every port, not only the 3DS. Checked on the console
+     in WIDE and ORIGINAL for all three; shot pairs (X3 WIDE, 27) identical inside the frame.
+     `vsadev screen` grabs the live framebuffer and shears scrolling frames (two Samuses, a
+     slanted pillar): not a rendering bug; use the shot pairs to judge.
    - Shaders compile on the console (`ur0:data/libshacccg.suprx`, present on the owner's
      Vita); ship the `.gxp` from `ux0:data/mzm/shaders/` in the VPK before a release.
    - **How the backend is checked**: the PC's replays (`platform/pc/replays/`, each with its

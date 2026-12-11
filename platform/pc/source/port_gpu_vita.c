@@ -179,14 +179,20 @@ void PortGpu_PaintTexDelete(const PortGpuTex* tex) {
 
 /* ---- the draw half ---- */
 
-static bool sStyleScaled(void) {
+/* The GBA pixel's size on screen: PIXEL PERFECT X3 (style 0), X2 (3), 1:1 (4); SCALED and BLUR
+ * (1, 2) fill the 544 rows, 3.4x. */
+static float StyleScale(void) {
     extern int Port_Config_Get3DSDisplayStyle(void);
-    return Port_Config_Get3DSDisplayStyle() != 0;
+    switch (Port_Config_Get3DSDisplayStyle()) {
+        case 0: return 3.0f;
+        case 3: return 2.0f;
+        case 4: return 1.0f;
+        default: return (float)VITA_GXM_DISPLAY_H / 160.0f;
+    }
 }
 
 void PortGpuVita_FrameRect(float* baseX, float* baseY, float* scale) {
-    /* SCALED: the 160 rows fill the 544 (x3.4, 816 wide); PIXEL PERFECT: x3. */
-    const float s = sStyleScaled() ? (float)VITA_GXM_DISPLAY_H / 160.0f : 3.0f;
+    const float s = StyleScale();
     *scale = s;
     *baseX = floorf(((float)VITA_GXM_DISPLAY_W - 240.0f * s) * 0.5f);
     *baseY = floorf(((float)VITA_GXM_DISPLAY_H - 160.0f * s) * 0.5f);
@@ -196,9 +202,9 @@ void PortGpuVita_FrameRect(float* baseX, float* baseY, float* scale) {
  * (CANVAS_FX, CANVAS_FY), and scaled onto the screen as one quad, exactly as the
  * software frame is (VitaGxm_DrawSoftFrame): drawing each 8x8 tile scaled by 3.4
  * rounds every tile's edges on its own, a pixel off here and there against the
- * PPU's picture. 512x256 holds the widest view (WIDE PIXEL PERFECT: 80 a side,
- * 40 above and below). */
-enum { CANVAS_W = 512, CANVAS_H = 256, CANVAS_FX = 136, CANVAS_FY = 48 };
+ * PPU's picture. 1024x576 holds the widest view (WIDE PIXEL PERFECT 1:1, the whole
+ * 960x544 screen: 360 a side, 192 above and below). */
+enum { CANVAS_W = 1024, CANVAS_H = 576, CANVAS_FX = 392, CANVAS_FY = 208 };
 static const float kBlack[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 
 void PortGpuVita_DrawSoftFrame(const uint32_t* pixels) {
@@ -595,12 +601,17 @@ void Port_GpuRenderer_DrawFrame(void) {
     if (sWideOn) DrawWideRoomMasks(screenBaseX, screenBaseY, scale);
 
     if (hudOverMasks) {
+        /* The HUD goes to the view's corners: energy and ammo (GBA x < 176) to the left edge, the
+         * minimap to the right one. At X3 that is the GBA frame's place give or take the 40-px
+         * margin; at X2 and 1:1 the frame sits far from the screen's edges. */
+        const float hudShiftX = sWideOn ? (float)PortWide_MarginX() : 0.0f;
         for (int oi = 0; oi < sDrawOrderCount; ++oi) {
             const DrawItem* item = &sDrawItems[sDrawOrder[oi]];
             if (!item->isHud) continue;
             const VitaGxmState s = ItemState(item->img.tex, 0, false);
             VitaGxm_SetState(&s);
-            ItemQuad(item, screenBaseX, hudBaseY, scale, 240.0f);
+            const float side = item->x < 176.0f ? -hudShiftX : hudShiftX;
+            ItemQuad(item, screenBaseX + side, hudBaseY, scale, 240.0f);
             ++drawCount;
         }
     }

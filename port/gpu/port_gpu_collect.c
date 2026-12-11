@@ -1480,7 +1480,15 @@ WideView sWideView;
 /* The margin the setting asks for, before the view slides (see WideView). */
 static int sWideMarginX, sWideMarginY;
 
-enum { COV_ROWS = 40 };
+/* The coverage mask of CollectBgLayer: rows of COV_WORDS 64-bit words, enough tile positions
+ * for the widest view (the 3DS: ~54 by ~32; the Vita's 1:1 WIDE: ~123 by ~70). */
+#ifdef __vita__
+enum { COV_ROWS = 80, COV_WORDS = 2 };
+#else
+enum { COV_ROWS = 40, COV_WORDS = 1 };
+#endif
+#define COV_BIT(X) (1ull << ((X) & 63))
+#define COV_WORD(ROW, X) covered[(ROW)][(X) >> 6]
 
 typedef struct WideBgSource {
     bool on;
@@ -1828,7 +1836,7 @@ static void CollectBgLayer(int bgIndex) {
 
     /* Positions already drawn (by the layer map): the per-tile pass below
      * skips them. */
-    uint64_t covered[COV_ROWS]; /* bit tx + covX of row ty + covY */
+    uint64_t covered[COV_ROWS][COV_WORDS]; /* bit tx + covX of row ty + covY */
     memset(covered, 0, sizeof(covered));
     /* ---- Layer map (see LayerMapInit) ---------------------------------
      * Takes every visible position that has no per-tile correction: redraws
@@ -1900,8 +1908,14 @@ static void CollectBgLayer(int bgIndex) {
         LayerMapScan* sc = &sLmScan[bgIndex];
         int dX = ((startTileX - sc->startTileX) + 32) & 63; dX -= 32;
         int dY = ((startTileY - sc->startTileY) + 32) & 63; dY -= 32;
+        /* The scroll registers are 9 bits, so the tile under the frame's corner wraps every 64
+         * tiles. A map of 64 columns / rows or fewer wraps with it and does not notice; a larger
+         * one (the Vita's, LM_W) moves every cell when it happens, which the incremental steps
+         * below do not cover. */
+        const bool regWrapped = (LM_COLS > 64 && startTileX - sc->startTileX != dX) ||
+                                (LM_ROWS > 64 && startTileY - sc->startTileY != dY);
         const bool full = !sc->valid || sc->key != key || sLmStateStamp[bgIndex] == now ||
-                          sc->frame + 1 != now ||
+                          sc->frame + 1 != now || regWrapped ||
                           dX > 16 || dX < -16 || dY > 16 || dY < -16;
         if (full) {
             for (int ty = vTyLo; ty <= vTyHi; ++ty)
@@ -2003,7 +2017,8 @@ static void CollectBgLayer(int bgIndex) {
 
         /* Everything is the map's except the corrected positions, which the
          * per-tile pass below draws as their own items. */
-        for (int ty = tyMin; ty <= tyMax; ++ty) covered[ty + covY] = ~0ull;
+        for (int ty = tyMin; ty <= tyMax; ++ty)
+            for (int w = 0; w < COV_WORDS; ++w) covered[ty + covY][w] = ~0ull;
         if (roomHasBlockCorrections && corrGridOk) {
             /* From the grid's marked blocks: each is 2x2 tiles. */
             for (int gy = 0; gy < corrH; ++gy) {
@@ -2014,14 +2029,14 @@ static void CollectBgLayer(int bgIndex) {
                     for (int ty = bty; ty <= bty + 1; ++ty) {
                         if (ty < vTyLo || ty > vTyHi) continue;
                         for (int tx = btx; tx <= btx + 1; ++tx)
-                            if (tx >= vTxLo && tx <= vTxHi) covered[ty + covY] &= ~(1ull << (tx + covX));
+                            if (tx >= vTxLo && tx <= vTxHi) COV_WORD(ty + covY, tx + covX) &= ~COV_BIT(tx + covX);
                     }
                 }
             }
         } else if (roomHasBlockCorrections) {
             for (int ty = vTyLo; ty <= vTyHi; ++ty)
                 for (int tx = vTxLo; tx <= vTxHi; ++tx)
-                    if (TILE_CORR_MASK(tx, ty) != 0u) covered[ty + covY] &= ~(1ull << (tx + covX));
+                    if (TILE_CORR_MASK(tx, ty) != 0u) COV_WORD(ty + covY, tx + covX) &= ~COV_BIT(tx + covX);
         }
         if (fadeExcl) {
             /* The cells left out for a bank the palette fade does not cover
@@ -2031,7 +2046,7 @@ static void CollectBgLayer(int bgIndex) {
                 const LayerMapCell* row = sLmCells[bgIndex][(startTileY + ty) & (LM_ROWS - 1)];
                 for (int tx = vTxLo; tx <= vTxHi; ++tx)
                     if (row[(startTileX + tx) & (LM_COLS - 1)].flags & LM_CELL_CORRECTED)
-                        covered[ty + covY] &= ~(1ull << (tx + covX));
+                        COV_WORD(ty + covY, tx + covX) &= ~COV_BIT(tx + covX);
             }
         }
         const int ops = pass.ops;
@@ -2086,7 +2101,7 @@ static void CollectBgLayer(int bgIndex) {
         int screenBlockY = tileRow / 32;
         int localRow = tileRow % 32;
         for (int tx = txMin; tx <= txMax; ++tx) {
-            if (covered[ty + covY] & (1ull << (tx + covX))) continue;
+            if (COV_WORD(ty + covY, tx + covX) & COV_BIT(tx + covX)) continue;
             ++sPerfCount[PERF_COUNT_TILE_POSITIONS];
             int tileCol = (startTileX + tx) & (mapWidthTiles - 1);
             int screenBlockX = tileCol / 32;
@@ -2487,6 +2502,11 @@ static void CollectSprite(int oamIndex, bool obj1D) {
          * vertically / 256 horizontally of the origin, i.e. all of them. */
         y = originY + ((y - originY + 128) & 255) - 128;
         x = originX + ((x - originX + 256) & 511) - 256;
+    } else if ((gMainGameMode == 4 || gMainGameMode == 11) && oamIndex < Port_Hud_GetOamCount()) {
+        /* The HUD is placed for the GBA screen (the minimap pokes out above it, at y -6): its
+         * wrap is the GBA's own, however far a large margin moves the cut-over. */
+        if (y >= 160) y -= 256;
+        if (x >= 240) x -= 512;
     } else {
         if (y >= 160 + sExtB) y -= 256;
         if (x >= 240 + sExtR) x -= 512;

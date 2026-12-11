@@ -2787,11 +2787,14 @@ static const char* GetAspectRatioDisplayName(int lang) {
     if (lang < 0 || lang > 7) lang = 0;
     int ar = Port_Config_Get3DSAspectRatio();
     if (ar == 3) return Port_Config_GetWideAi() ? wideAiL[lang] : wideL[lang];
-    return Port_Config_Get3DSDisplayStyle() == 0 ? originalPixelL[lang] : originalL[lang];
+    const int ds = Port_Config_Get3DSDisplayStyle();
+    return (ds == 0 || ds == 3 || ds == 4) ? originalPixelL[lang] : originalL[lang]; /* 3, 4: the Vita's X2, 1:1 */
 }
 
 static const char* GetDisplayStyleDisplayName(int lang) {
     int ds = Port_Config_Get3DSDisplayStyle();
+    const char* own = PortUi_DisplayStyleName(ds);
+    if (own) return own;
     switch (lang) {
         case 0:
         case 1:

@@ -21,13 +21,20 @@ enum {
 #ifdef __vita__
 /* The PS Vita's 960x544 (platform/pc/source/port_gpu_vita.c): SCALED draws at
  * 544 / 160 = 3.4x, so the screen holds 960 / 3.4 = 282.4 GBA px, 21.2 more on
- * each side: 22, the last column cut by the screen's edge. PIXEL PERFECT draws
- * at 3x: 320x181 GBA px. */
+ * each side: 22, the last column cut by the screen's edge. The PIXEL PERFECT
+ * styles draw at 3x (style 0: 320x181 GBA px), 2x (style 3: 480x272) and 1x
+ * (style 4: the whole 960x544). */
 enum {
     MARGIN_X_SCALED = 22,
     MARGIN_Y_SCALED = 0,
     MARGIN_X_PIXEL_PERFECT = 40,
     MARGIN_Y_PIXEL_PERFECT = 10,
+    STYLE_PIXEL_PERFECT_X2 = 3,
+    MARGIN_X_PIXEL_PERFECT_X2 = 120,
+    MARGIN_Y_PIXEL_PERFECT_X2 = 56,
+    STYLE_PIXEL_PERFECT_X1 = 4,
+    MARGIN_X_PIXEL_PERFECT_X1 = 360,
+    MARGIN_Y_PIXEL_PERFECT_X1 = 192,
 #else
 /* SCALED draws at 1.5x, so the 400px screen holds 400 / 1.5 = 266.7 GBA px:
  * 13.3 more on each side, rounded up. PIXEL PERFECT holds 400x240 outright. */
@@ -85,12 +92,20 @@ static bool ViewActive(void) { return PortWide_GameActive() || PortWide_SceneAct
 
 int PortWide_MarginX(void) {
     if (!ViewActive()) return 0;
+#ifdef __vita__
+    if (Port_Config_Get3DSDisplayStyle() == STYLE_PIXEL_PERFECT_X2) return MARGIN_X_PIXEL_PERFECT_X2;
+    if (Port_Config_Get3DSDisplayStyle() == STYLE_PIXEL_PERFECT_X1) return MARGIN_X_PIXEL_PERFECT_X1;
+#endif
     return Port_Config_Get3DSDisplayStyle() == STYLE_PIXEL_PERFECT ? MARGIN_X_PIXEL_PERFECT
                                                                    : MARGIN_X_SCALED;
 }
 
 int PortWide_MarginY(void) {
     if (!ViewActive()) return 0;
+#ifdef __vita__
+    if (Port_Config_Get3DSDisplayStyle() == STYLE_PIXEL_PERFECT_X2) return MARGIN_Y_PIXEL_PERFECT_X2;
+    if (Port_Config_Get3DSDisplayStyle() == STYLE_PIXEL_PERFECT_X1) return MARGIN_Y_PIXEL_PERFECT_X1;
+#endif
     return Port_Config_Get3DSDisplayStyle() == STYLE_PIXEL_PERFECT ? MARGIN_Y_PIXEL_PERFECT
                                                                    : MARGIN_Y_SCALED;
 }
