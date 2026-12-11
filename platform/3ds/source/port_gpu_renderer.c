@@ -1898,8 +1898,9 @@ static const uint8_t kSwizzleLUT[64] = {
     42, 43, 46, 47, 58, 59, 62, 63,
 };
 
-/* Decodes one 8x8 tile (4bpp or 8bpp, GBA-packed) from `src` directly into
- * this slot's swizzled position in sAtlasTexture.data (see kSwizzleLUT),
+/* Decodes one 8x8 tile (4bpp or 8bpp, GBA-packed) from `src` into this
+ * slot's staging entry (see sStageTexels: plain row order, 8 texels a row;
+ * AtlasApplyStaged swizzles it into sAtlasTexture.data, see kSwizzleLUT),
  * applying `pal`/`palBank`, flips, and (when this tile's layer is a
  * BLDCNT first-target and the active effect is brighten/darken) the
  * brightness adjustment. Records the frame it was decoded in, so a future
@@ -1939,11 +1940,11 @@ static uint16_t DecodeTileTexels(int slot, const uint8_t* src, bool bpp8, const 
             const uint32_t bits = (uint32_t)rowSrc[0] | ((uint32_t)rowSrc[1] << 8) |
                                   ((uint32_t)rowSrc[2] << 16) | ((uint32_t)rowSrc[3] << 24);
             for (int col = 0; col < 8; ++col) used |= (uint16_t)(1u << ((bits >> (col * 4)) & 0x0Fu));
-            const uint8_t* swz = &kSwizzleLUT[row * 8];
+            AtlasTexel* dst = &blockBase[row * 8];
             if (!hflip) {
-                for (int col = 0; col < 8; ++col) blockBase[swz[col]] = lut[(bits >> (col * 4)) & 0x0Fu];
+                for (int col = 0; col < 8; ++col) dst[col] = lut[(bits >> (col * 4)) & 0x0Fu];
             } else {
-                for (int col = 0; col < 8; ++col) blockBase[swz[col]] = lut[(bits >> ((7 - col) * 4)) & 0x0Fu];
+                for (int col = 0; col < 8; ++col) dst[col] = lut[(bits >> ((7 - col) * 4)) & 0x0Fu];
             }
         }
         return used;
@@ -1973,7 +1974,7 @@ static uint16_t DecodeTileTexels(int slot, const uint8_t* src, bool bpp8, const 
         } else if (brightAdjust == BRIGHT_ADJUST_DARKEN) {
             for (int col = 0; col < 8; ++col) pixels[col] = ApplyDarken(pixels[col], sBldEvy);
         }
-        for (int col = 0; col < 8; ++col) blockBase[kSwizzleLUT[row * 8 + col]] = pixels[col];
+        for (int col = 0; col < 8; ++col) blockBase[row * 8 + col] = pixels[col];
     }
     return 0xFFFFu; /* 8bpp: colour use not tracked */
 }
@@ -5165,7 +5166,11 @@ void Port_GpuRenderer_CollectFrame(void) {
 static void AtlasApplyStaged(void) {
     for (int i = 0; i < sStageCount; ++i) {
         const int slot = sStageSlot[i];
-        memcpy((AtlasTexel*)sAtlasTexture.data + (size_t)slot * 64, sStageTexels[i], sizeof(sStageTexels[i]));
+        /* Staged in plain row order (the common decode, docs/gpu-renderer-common.md);
+         * the PICA200 reads an 8x8 block in its own order. */
+        AtlasTexel* dst = (AtlasTexel*)sAtlasTexture.data + (size_t)slot * 64;
+        const AtlasTexel* src = sStageTexels[i];
+        for (int t = 0; t < 64; ++t) dst[kSwizzleLUT[t]] = src[t];
         sStageIndex[slot] = -1;
     }
     sStageCount = 0;
