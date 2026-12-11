@@ -7,8 +7,9 @@
  * was collected, port_gpu_vita.c draws it). Both put the GBA frame on the same
  * rectangle (PortGpuVita_FrameRect), so switching between them moves nothing.
  *
- * Buttons by position, as on the GBA: Circle (right) is A, Cross (below) is B,
- * L and R the shoulders, the left stick the d-pad. Two combos (not passed to
+ * Buttons: the accept button (Circle or Cross, the system's choice until OPTIONS >
+ * CONTROLS > CONFIRM changes it) is A, the other B, the rest through the player's
+ * mapping (port/port_input.c); the left stick is the d-pad. Two combos (not passed to
  * the game): L+R+SELECT switches between the GPU renderer and the software PPU,
  * L+R+START between ORIGINAL and WIDE.
  *
@@ -16,7 +17,7 @@
  * 3DS's bottom-screen UI (port/ui, 320x240) over the game, twice the size, on
  * its OPTIONS tab the first time; the game waits meanwhile (Frontend_HoldsGame).
  * It works by touch or by buttons (Port_BottomUI_Nav*): the d-pad or the stick
- * moves the focus, Circle presses, L and R change tab, Cross goes back (the
+ * moves the focus, the accept button presses, L and R change tab, the other one goes back (the
  * screen's CLOSE / BACK, or closes the overlay), START closes it; on the map,
  * which has no controls, the d-pad scrolls. A tap outside it closes it too.
  * The pace is the display's:
@@ -50,6 +51,9 @@ extern void Port_Config_Cycle3DSAspectRatio(void);
 extern int Port_Config_GetCstickMode(void);
 extern void Port_Config_Save(void);
 extern void PortServicesPc_LoadConfig(void); /* port_services_pc.c */
+extern bool PortServicesPc_ConfirmCross(void);  /* Cross accepts, Circle goes back (OPTIONS > CONTROLS) */
+#define VITA_ACCEPT (PortServicesPc_ConfirmCross() ? SCE_CTRL_CROSS : SCE_CTRL_CIRCLE)
+#define VITA_BACK (PortServicesPc_ConfirmCross() ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS)
 
 /* The options overlay: the 320x240 UI at twice its size, centred. */
 enum {
@@ -100,7 +104,7 @@ static void NavButtons(unsigned buttons) {
         CloseOverlay(buttons);
         return;
     }
-    if (fresh & SCE_CTRL_CROSS) {
+    if (fresh & VITA_BACK) {
         if (!Port_BottomUI_NavBack()) CloseOverlay(buttons);
         return;
     }
@@ -137,8 +141,8 @@ static void NavButtons(unsigned buttons) {
         sNavRepeat = 0;
     }
 
-    /* Circle: a finger on the focused control while it is held. */
-    if ((buttons & SCE_CTRL_CIRCLE) && haveControls) {
+    /* The accept button: a finger on the focused control while it is held. */
+    if ((buttons & VITA_ACCEPT) && haveControls) {
         if (!sVirtDown) {
             sVirtDown = sVirtNew = true;
             sVirtX = (float)fx;
@@ -209,9 +213,10 @@ void Frontend_Close(void) {
 }
 
 uint16_t Frontend_Poll(bool* quit) {
-    /* The remappable buttons by slot (port/port_input.h): the 3DS's, by position. */
-    static const unsigned kSlotButtons[PORT_INPUT_SLOTS] = {
-        SCE_CTRL_CIRCLE, SCE_CTRL_CROSS, SCE_CTRL_TRIANGLE, SCE_CTRL_SQUARE, SCE_CTRL_LTRIGGER,
+    /* The remappable buttons by slot (port/port_input.h): the 3DS's, by position, except that A
+     * and B are the accept and back buttons the player chose (Circle and Cross either way). */
+    const unsigned kSlotButtons[PORT_INPUT_SLOTS] = {
+        VITA_ACCEPT, VITA_BACK, SCE_CTRL_TRIANGLE, SCE_CTRL_SQUARE, SCE_CTRL_LTRIGGER,
         SCE_CTRL_RTRIGGER, 0, 0, SCE_CTRL_START, SCE_CTRL_SELECT,
     };
     static uint32_t sPrevSlots;

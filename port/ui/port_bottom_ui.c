@@ -628,7 +628,8 @@ static bool sConfirmIsRestart = false;
 static float sRemapScrollY = 0.0f;
 /* OPTIONS > CONTROLS lists 14 rows: the 10 button slots (port/port_input.h), the C-stick, the 3
  * assists. A slot the console has no button for (PortUi_RemapSlotUsable) reads N/A. */
-#define REMAP_ROWS 14
+#define REMAP_ROWS (14 + (PortUi_ConfirmGlyph() ? 1 : 0)) /* + CONFIRM, where there is a choice */
+#define REMAP_MAX_SCROLL ((float)REMAP_ROWS * 26.0f - 158.0f)
 static bool RemapRowUsable(int row) { return row > 10 || PortUi_RemapSlotUsable(row); }
 /* The button control's focus across the action picker: on the current action when it opens,
  * back on the row when it closes. Nothing on the 3DS. */
@@ -1210,7 +1211,7 @@ static void DrawTextCenteredClipped(float cx, float y, float scale, const char* 
  * square), `size` pixels square from (x, y), in its usual colour. The outlines are a filled shape
  * with a smaller one in the background colour `bg` on top. */
 static void DrawPadGlyph(int glyph, float x, float y, float size, uint32_t bg) {
-    const float s = size, t = size * 0.22f; /* stroke */
+    const float s = size, t = size * 0.12f + 0.4f; /* stroke: about 1.5 px at 12 */
     const float d = 0.99f;
     switch (glyph) {
         case 1: {
@@ -1221,7 +1222,7 @@ static void DrawPadGlyph(int glyph, float x, float y, float size, uint32_t bg) {
         }
         case 2: {
             const uint32_t c = Draw2D_Color32(130, 180, 240, 255);
-            const float h = t * 0.6f;
+            const float h = t * 0.75f;
             Draw2D_Triangle(x + h, y, c, x + s, y + s - h, c, x + s - h, y + s, c, d);
             Draw2D_Triangle(x + h, y, c, x, y + h, c, x + s - h, y + s, c, d);
             Draw2D_Triangle(x + s - h, y, c, x + s, y + h, c, x + h, y + s, c, d);
@@ -1231,7 +1232,7 @@ static void DrawPadGlyph(int glyph, float x, float y, float size, uint32_t bg) {
         case 3: {
             const uint32_t c = Draw2D_Color32(80, 220, 160, 255);
             Draw2D_Triangle(x + s * 0.5f, y, c, x, y + s, c, x + s, y + s, c, d);
-            Draw2D_Triangle(x + s * 0.5f, y + t * 2.2f, bg, x + t * 1.7f, y + s - t, bg, x + s - t * 1.7f, y + s - t, bg, d);
+            Draw2D_Triangle(x + s * 0.5f, y + t * 2.0f, bg, x + t * 1.75f, y + s - t, bg, x + s - t * 1.75f, y + s - t, bg, d);
             break;
         }
         case 4: {
@@ -2134,7 +2135,7 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
             /* Remap modal main view: scrollable list of 10 buttons + C-Stick mode */
             const float viewY0 = 44.0f;
             const float viewY1 = 202.0f;
-            const float maxScroll = 206.0f; /* (14 items * 26px = 364px) - 158px */
+            const float maxScroll = REMAP_MAX_SCROLL;
 
             if (isNewTap) {
                 /* Check Bottom Buttons (Y: 204 to 230): RESTABLECER (16..156) and CERRAR (164..304) */
@@ -2400,6 +2401,9 @@ void Port_BottomUI_TouchReleased(void) {
                     extern void Port_ChargePull_SetEnabled(bool on);
                     Port_ChargePull_SetEnabled(!Port_ChargePull_Enabled());
                     Port_Config_Save();
+                } else if (tapIdx == 14 && PortUi_ConfirmGlyph()) {
+                    /* CONFIRM: Circle or Cross accepts */
+                    PortUi_ToggleConfirm();
                 }
             }
         }
@@ -4243,7 +4247,7 @@ static void RenderRemapModal(int lang) {
     /* Viewable / scrollable region: Y 44 to 202 (158px) */
     const float viewY0 = 44.0f;
     const float viewY1 = 202.0f;
-    const float maxScroll = 206.0f; /* 14 items * 26px = 364px; 364 - 158 = 206px */
+    const float maxScroll = REMAP_MAX_SCROLL;
 
     /* 10 remappable buttons + 1 C-Stick row = 11 items, each 26px tall */
     static const char* const btnRowNames[8][10] = {
@@ -4358,6 +4362,29 @@ static void RenderRemapModal(int lang) {
                             hcActive ? Draw2D_Color32(110, 120, 140, 255)
                                      : (on ? Draw2D_Color32(80, 255, 120, 255) : Draw2D_Color32(255, 100, 100, 255)),
                             viewY0, viewY1);
+#ifndef __3DS__
+            if (rowY >= viewY0 && rowY + 24.0f <= viewY1) NavAdd(16.0f, rowY, 284.0f, 24.0f, Draw2D_Color32(45, 60, 90, 255));
+#endif
+        }
+    }
+
+    /* Item 15, where the console has the choice (the Vita): which button accepts. */
+    if (PortUi_ConfirmGlyph()) {
+        const float rowY = contentY + 14.0f * 26.0f;
+        if (rowY + 24.0f > viewY0 && rowY < viewY1) {
+            float rY0 = (rowY < viewY0) ? viewY0 : rowY;
+            float rY1 = (rowY + 24.0f > viewY1) ? viewY1 : (rowY + 24.0f);
+            if (rY1 > rY0) {
+                Draw2D_Rect(16.0f, rY0, 0.88f, 284.0f, rY1 - rY0, Draw2D_Color32(24, 32, 50, 255));
+                Draw2D_Rect(16.0f, rY0, 0.89f, 284.0f, 1.0f, Draw2D_Color32(45, 60, 90, 255));
+            }
+            DrawTextClipped(24.0f, rowY + 9.0f, 1.0f, (lang == 7) ? "CONFIRMAR:" : (lang == 6) ? "ACEPTAR:" : "CONFIRM:",
+                            Draw2D_Color32(255, 255, 255, 255), viewY0, viewY1);
+            if (rowY + 6.0f >= viewY0 && rowY + 18.0f <= viewY1) {
+                DrawPadGlyph(PortUi_ConfirmGlyph(), 150.0f, rowY + 6.0f, 12.0f, Draw2D_Color32(24, 32, 50, 255));
+                DrawText(170.0f, rowY + 9.0f, 1.0f, (lang == 7) ? "(TOQUE PARA MUDAR)" : (lang == 6) ? "(TOCA PARA CAMBIAR)" : "(TAP TO SWAP)",
+                         Draw2D_Color32(140, 150, 170, 255));
+            }
 #ifndef __3DS__
             if (rowY >= viewY0 && rowY + 24.0f <= viewY1) NavAdd(16.0f, rowY, 284.0f, 24.0f, Draw2D_Color32(45, 60, 90, 255));
 #endif
@@ -6625,7 +6652,7 @@ static void RemapPickerClosed(void) {
  * button, scrolling it into view, instead of only among the rows on screen. False at either end
  * of the list (down from the last row reaches the buttons under it). */
 static bool NavRemapListMove(const NavControl* cur, int dy) {
-    const float viewY0 = 44.0f, viewY1 = 202.0f, maxScroll = 206.0f;
+    const float viewY0 = 44.0f, viewY1 = 202.0f, maxScroll = REMAP_MAX_SCROLL;
     if (!sShowRemapModal || sRemapSelectButtonIdx >= 0 || cur->x != 16.0f || cur->w != 284.0f) return false;
     int row = (int)floorf((cur->y - (viewY0 - sRemapScrollY)) / 26.0f + 0.5f);
     do row += dy;

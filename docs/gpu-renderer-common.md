@@ -169,6 +169,9 @@ picture identical.
      `mzm-vita.ini` (btn_map_*, cstick_mode). The list scrolls by d-pad, the picker opens on
      the current action, a closed page gives the focus back to its button. Checked on the
      console (remap, save, reset, Circle as A at the title); a remapped button in play was not.
+     CONTROLS > CONFIRM chooses which of Circle and Cross accepts (`confirm_cross`; until
+     chosen, the system's enter button): that one is slot A, in menus, in play and in the
+     overlay, the other one B and back.
      Left: UPDATES does nothing on the Vita yet; the footer reads "PC-UNKNOWN"; the CONTROLS
      button still says C-STICK.
    - WIDE margins on the Vita (`port_wide_view.c`, `__vita__`): 22 a side SCALED (3.4x fills

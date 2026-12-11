@@ -35,5 +35,7 @@ int PortUi_RemapSlotGlyph(int slot) {
     (void)slot;
     return 0;
 }
+int PortUi_ConfirmGlyph(void) { return 0; }
+void PortUi_ToggleConfirm(void) {}
 
 bool PortUi_LocalTime(time_t t, struct tm* out) { return localtime_r(&t, out) != NULL; }

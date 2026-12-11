@@ -35,5 +35,10 @@ bool PortUi_RemapSlotUsable(int slot);
 /* The symbol drawn for slot `slot` instead of its name: 0 none, 1 circle, 2 cross, 3 triangle,
  * 4 square (the PlayStation face buttons). */
 int PortUi_RemapSlotGlyph(int slot);
+/* Which button accepts in menus, where the console lets the player choose (the Vita: Circle or
+ * Cross), as a symbol: 0 where there is no such choice, 1 circle, 2 cross. ToggleConfirm swaps
+ * it and keeps it. */
+int PortUi_ConfirmGlyph(void);
+void PortUi_ToggleConfirm(void);
 
 #endif /* PORT_UI_PLATFORM_H */

@@ -89,12 +89,42 @@ bool PortUi_DisplayOptionUsable(int cell) {
 #endif
 }
 
+#ifdef __vita__
+#include <psp2/apputil.h>
+#include <psp2/system_param.h>
+/* Which of Circle and Cross accepts in menus (OPTIONS > CONTROLS > CONFIRM): -1 until chosen,
+ * then the system's own setting (the Vita's enter button) until the player swaps it. */
+static int sConfirmCross = -1;
+bool PortServicesPc_ConfirmCross(void) {
+    if (sConfirmCross < 0) {
+        SceAppUtilInitParam init;
+        SceAppUtilBootParam boot;
+        int enter = SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE;
+        memset(&init, 0, sizeof(init));
+        memset(&boot, 0, sizeof(boot));
+        sceAppUtilInit(&init, &boot); /* may already be done: fine either way */
+        if (sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_ENTER_BUTTON, &enter) < 0) enter = SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE;
+        sConfirmCross = enter == SCE_SYSTEM_PARAM_ENTER_BUTTON_CROSS ? 1 : 0;
+    }
+    return sConfirmCross != 0;
+}
+int PortUi_ConfirmGlyph(void) { return PortServicesPc_ConfirmCross() ? 2 : 1; }
+void PortUi_ToggleConfirm(void) {
+    sConfirmCross = PortServicesPc_ConfirmCross() ? 0 : 1;
+    Port_Config_Save();
+}
+#else
+int PortUi_ConfirmGlyph(void) { return 0; }
+void PortUi_ToggleConfirm(void) {}
+#endif
+
 /* The Vita's buttons by slot (frontend_vita.c): the 3DS's by position, no ZL / ZR, the right
  * stick for the C-stick. */
 const char* PortUi_RemapSlotName(int slot) {
 #ifdef __vita__
     static const char* const kNames[11] = { "CIRCLE", "CROSS", "TRIANGLE", "SQUARE", "L", "R",
                                             "(NO ZL)", "(NO ZR)", "START", "SELECT", "RIGHT STICK" };
+    if (slot == 0 || slot == 1) return kNames[slot ^ (PortServicesPc_ConfirmCross() ? 1 : 0)];
     return (slot >= 0 && slot < 11) ? kNames[slot] : NULL;
 #else
     (void)slot;
@@ -111,7 +141,9 @@ bool PortUi_RemapSlotUsable(int slot) {
 }
 int PortUi_RemapSlotGlyph(int slot) {
 #ifdef __vita__
-    return (slot >= 0 && slot < 4) ? slot + 1 : 0; /* Circle, Cross, Triangle, Square */
+    /* Circle, Cross, Triangle, Square; slots A and B are the accept and back buttons */
+    if (slot == 0 || slot == 1) return 1 + (slot ^ (PortServicesPc_ConfirmCross() ? 1 : 0));
+    return (slot >= 0 && slot < 4) ? slot + 1 : 0;
 #else
     (void)slot;
     return 0;
@@ -183,6 +215,7 @@ static const struct { const char* key; int* value; } kIntKeys[] = {
     { "btn_map_a", &sButtonMap[0] },     { "btn_map_b", &sButtonMap[1] },   { "btn_map_x", &sButtonMap[2] },
     { "btn_map_y", &sButtonMap[3] },     { "btn_map_l", &sButtonMap[4] },   { "btn_map_r", &sButtonMap[5] },
     { "btn_map_start", &sButtonMap[8] }, { "btn_map_select", &sButtonMap[9] },
+    { "confirm_cross", &sConfirmCross },
 };
 static const struct { const char* key; bool* value; } kBoolKeys[] = {
     { "auto_hide_hud", &sAutoHideHud }, { "hide_spoilers", &sHideSpoilers },  { "wide_ai", &sWideAi },
@@ -230,6 +263,7 @@ void PortServicesPc_LoadConfig(void) {
     if (sDisplayStyle < 0 || sDisplayStyle > 2) sDisplayStyle = 1;
     if (sFpsPosition < 0 || sFpsPosition > 4) sFpsPosition = 0;
     if (sCstickMode < 0 || sCstickMode > 3) sCstickMode = 0;
+    if (sConfirmCross > 1) sConfirmCross = -1;
     for (int i = 0; i < BUTTON_SLOTS; ++i)
         if (sButtonMap[i] < 0 || sButtonMap[i] > 8) sButtonMap[i] = kDefaultButtonMap[i];
     Port_AutoBomb_SetEnabled(sAutoBomb);
