@@ -3675,6 +3675,21 @@ void Port_GpuRenderer_CollectFrame(void) {
             winV = (uint16_t)(gIoMem[0x46] | (gIoMem[0x47] << 8));
             insideMask = (uint8_t)((winin >> 8) & 0xFFu);
         }
+        /* Bit 5 of each window mask enables the colour effects (BLDCNT) there.
+         * Where it says the same over the whole frame, it decides the effect for
+         * the frame: a window that covers the screen leaves only its inside, an
+         * empty one only the outside. The escape-ship cutscene leaves a brighten
+         * in BLDCNT with an empty WIN0 and WINOUT's bit clear: the GBA shows it
+         * unbrightened, and the GPU used to whiten the whole frame. A window that
+         * covers part of the screen keeps the effect everywhere, as before, and
+         * so do two windows at once. */
+        if (win0On != win1On) {
+            const int l = winH >> 8, r = (winH & 0xFFu) > 240u ? 240 : (int)(winH & 0xFFu);
+            const int t = winV >> 8, b = (winV & 0xFFu) > 160u ? 160 : (int)(winV & 0xFFu);
+            const bool empty = l >= r || t >= b;
+            const bool full = WindowCoversFullScreen(winH, winV);
+            if ((full && !(insideMask & 0x20u)) || (empty && !(outsideMask & 0x20u))) sBldEffect = 0;
+        }
         if ((win0On || win1On) && !WindowCoversFullScreen(winH, winV)) {
             sWindowActive = true;
             /* WINxH packs left in the high byte, right in the low byte;

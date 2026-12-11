@@ -22,6 +22,7 @@
 #include "port_affine_subtile.h"
 #include "port_wide_view.h"
 #include "vita_gxm.h"
+#include "port_trace_pc.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -472,6 +473,8 @@ static inline bool ItemPassesWindow(bool windowActive, WindowVis winVis, bool in
 }
 
 static VitaGxmTarget sCanvas;
+static char sShotPath[128];         /* PortGpuVita_RequestShot */
+static bool sShotPending, sShotDrawn;
 static bool sCanvasTried, sCanvasReady;
 
 void Port_GpuRenderer_DrawFrame(void) {
@@ -559,6 +562,7 @@ void Port_GpuRenderer_DrawFrame(void) {
         }
     }
     VitaGxm_EndScene();
+    if (sShotPending) sShotDrawn = true;
 
     /* Onto the screen: the GBA frame, plus the WIDE margins when this frame has them. */
     const int mx = sWideOn ? PortWide_MarginX() : 0;
@@ -580,6 +584,23 @@ void Port_GpuRenderer_DrawFrame(void) {
     sLastDrawCalls = (uint32_t)drawCount;
     sLastEyesRendered = 1;
     sLastDrawMs = (float)((double)(PortGpu_Ticks() - tStart) / PortGpu_TicksPerMs());
+}
+
+void PortGpuVita_RequestShot(const char* path) {
+    snprintf(sShotPath, sizeof(sShotPath), "%s", path);
+    sShotPending = true;
+    sShotDrawn = false;
+}
+
+void PortGpuVita_TakeShot(void) {
+    if (!sShotPending || !sShotDrawn) return;
+    sShotPending = false;
+    VitaGxm_WaitIdle();
+    static uint32_t frame[240 * 160];
+    const uint32_t* canvas = (const uint32_t*)sCanvas.mem.cpu;
+    for (int y = 0; y < 160; ++y)
+        memcpy(frame + y * 240, canvas + (size_t)(CANVAS_FY + y) * CANVAS_W + CANVAS_FX, 240 * sizeof(uint32_t));
+    if (!Trace_WritePpm(sShotPath, frame)) fprintf(stderr, "[GPU] cannot write %s\n", sShotPath);
 }
 
 void Port_GpuRenderer_DumpAtlas(const char* ppmPath, const char* csvPath) {

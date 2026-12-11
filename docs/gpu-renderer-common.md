@@ -153,8 +153,34 @@ picture identical.
      cycles ORIGINAL/WIDE (`frontend_vita.c`).
    - Shaders compile on the console (`ur0:data/libshacccg.suprx`, present on the owner's
      Vita); ship the `.gxp` from `ux0:data/mzm/shaders/` in the VPK before a release.
-   - Not checked yet: haze rooms, the Tourian-escape affine BG2, the window scissor (suit
-     flash, file-select wipe), power bomb flash, scene pictures (WIDE + AI), the close-up.
+   - **How the backend is checked**: the PC's replays (`platform/pc/replays/`, each with its
+     save) run on the Vita as `ux0:data/mzm/mzm-replay.txt` (the save at the same relative
+     path, `ux0:data/mzm/saves/...`). With a number N in `ux0:data/mzm/mzm-shots.txt`, every
+     N-th frame the GPU draws is ALSO drawn by the PPU, and both GBA frames are written to
+     `ux0:data/mzm/shots/fNNNNNN-gpu.ppm` / `-ppu.ppm` (`platform_pc.c`, `port_gpu_vita.c`):
+     the same frame on the same console, so nothing depends on two builds staying in step.
+     Upload with `vsadev put`, fetch with `vsadev ls/get`, compare in 5-bit levels (the PPU
+     writes `v<<3`). `eu_new_game_walk`: 20 pairs, 17 identical, 3 off by exactly one level
+     (fades and blends: the GPU rounds, the GBA truncates; expected). Title demos, Norfair,
+     Tourian, the Mother Brain fight and the Samus close-up: 166 pairs, 158 within one level.
+     The other 8 come from the common half, not the backend (the 3DS blends the same way):
+     the intro ship over the planet's fire, a few lava pixels in Tourian, the white arc of
+     the close-up. The GPU blends with whatever is below; the GBA only with the layer right
+     below and only when it is a second target. See "Open questions".
+   - The escape-ship cutscene (45 pairs) found a common-half bug, now fixed in
+     `port_gpu_collect.c`: bit 5 of WININ/WINOUT (colour effects on) was ignored, so a
+     brighten left in BLDCNT with an empty WIN0 and WINOUT's bit clear whitened the whole
+     frame on the GPU (the 3DS too) while the GBA shows it plain. Now, with one window on,
+     a window covering the screen takes WININ's bit and an empty one WINOUT's; a partial
+     window keeps the effect everywhere, as before. Left: two small sprite differences in
+     that cutscene (Samus's hand in the cockpit, f000900; a small object, f001800), likely
+     the blend limitation below.
+   - Speed: 60 fps in all of those, with the shots off (capturing drops it to 30-45: the
+     PPU draws the frame too and two PPMs go to the card).
+   - Not checked yet (no replay reaches them): the Tourian-escape affine BG2, the power bomb
+     flash, scene pictures (WIDE + AI). The shots only cover the 240x160 GBA frame, so WIDE's
+     margins are checked by eye. Haze (Norfair, Tourian), file select, the close-up, fades:
+     checked by the shot pairs.
    - Logs go to stderr: stdout does not reach `ux0:data/mzm/mzm-log.txt` on the Vita
      (`freopen` of stdout seems not to take; stderr does).
    What a backend must provide is whatever `port_gpu_null.c` stubs, for real:
@@ -172,12 +198,20 @@ picture identical.
 
 ## Next
 
-Step 6 on the Vita, what is left: check the effects listed under step 6 as not checked
-(haze rooms first: Brinstar's water), the GPU's speed with `vsadev prof`, then commit. Then
+Step 6 on the Vita, what is left: replays that reach the Tourian escape, a power bomb and
+a WIDE + AI scene picture (record them on the PC with `--record`, or warp a save with
+`tools/mzm_save.py`), then run them through the shot pairs. Then
 the Vita's options (the bottom-screen UI drawn on the Vita, or a pause menu), shipping the
 shaders, and the Wii U on the same split (step 7).
 
 ## Open questions
+
+- GBA blending in the common half: the GPU blends a semi-transparent item with whatever
+  was drawn below it; the GBA blends only with the top layer below, and only if BLDCNT
+  marks that layer a second target (otherwise the pixel is opaque). The Vita's shot pairs
+  show it in the intro (the ship over the planet's fire), a few lava pixels in Tourian and
+  the close-up's white arc. Same on the 3DS. A fix needs the second-target bit per pixel
+  (destination alpha is free on both backends).
 
 - A stray column of BG tiles in WIDE at the top right, next to the minimap (GBA x 238-246,
   y -6..26): four atlas tiles, not screen-fixed, not HUD, `sortKey` 34 (outside the BG

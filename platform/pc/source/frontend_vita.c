@@ -127,4 +127,5 @@ void Frontend_PresentAndPace(const uint32_t* top, const uint32_t* bottom) {
         if (!VitaGxm_InDisplayScene()) PortGpuVita_DrawSoftFrame(NULL);
     }
     VitaGxm_EndDisplay();
+    PortGpuVita_TakeShot();
 }

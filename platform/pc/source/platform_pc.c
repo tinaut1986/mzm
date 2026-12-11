@@ -18,6 +18,25 @@
 #include "audio_pc.h"
 #ifdef __vita__
 #include "port_gpu_renderer.h"
+#include "port_gpu_vita.h"
+#include "vita_support.h"
+#include <sys/stat.h>
+
+/* VITA_SHOTS_FILE: every N-th GPU frame also from the PPU, both written out. */
+static unsigned VitaShotInterval(void) {
+    static int sInterval = -1;
+    if (sInterval < 0) {
+        sInterval = 0;
+        FILE* f = fopen(VITA_DATA_DIR "/" VITA_SHOTS_FILE, "r");
+        if (f) {
+            if (fscanf(f, "%d", &sInterval) != 1 || sInterval < 0) sInterval = 0;
+            fclose(f);
+            fprintf(stderr, "[Vita] shots every %d frames\n", sInterval);
+            if (sInterval > 0) mkdir(VITA_DATA_DIR "/shots", 0777);
+        }
+    }
+    return (unsigned)sInterval;
+}
 #endif
 #if defined(__WIIU__) && defined(PORT_WIIU_DEBUG)
 #include "structs/connection.h"
@@ -256,6 +275,16 @@ void Platform_PC_AfterVBlank(void) {
     if (sWindowOpen && Port_GpuRenderer_IsActive() && Port_GpuRenderer_CanRenderFrame()) {
         Port_GpuRenderer_CollectFrame();
         gpuFrame = true;
+    }
+#endif
+#ifdef __vita__
+    if (gpuFrame && VitaShotInterval() > 0 && sFrame % VitaShotInterval() == 0) {
+        char path[96];
+        RenderFrame(); /* the PPU's picture of the same frame */
+        snprintf(path, sizeof(path), VITA_DATA_DIR "/shots/f%06u-ppu.ppm", (unsigned)sFrame);
+        Trace_WritePpm(path, sFramebuffer);
+        snprintf(path, sizeof(path), VITA_DATA_DIR "/shots/f%06u-gpu.ppm", (unsigned)sFrame);
+        PortGpuVita_RequestShot(path);
     }
 #endif
     if (sRenderEveryFrame && !gpuFrame) RenderFrame();

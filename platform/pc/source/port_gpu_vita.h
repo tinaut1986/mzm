@@ -14,4 +14,10 @@ void PortGpuVita_FrameRect(float* baseX, float* baseY, float* scale);
  * ABGR8888) on the frame rectangle, black around it; NULL draws only black. */
 void PortGpuVita_DrawSoftFrame(const uint32_t* pixels);
 
+/* Writes the GBA frame of the next frame the GPU draws to `path` (PPM, 240x160),
+ * once the GPU has drawn it; the frontend calls PortGpuVita_TakeShot after each
+ * frame. */
+void PortGpuVita_RequestShot(const char* path);
+void PortGpuVita_TakeShot(void);
+
 #endif /* PORT_GPU_VITA_H */
