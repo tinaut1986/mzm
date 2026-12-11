@@ -158,7 +158,7 @@ picture identical.
      CLOSE / BACK / CANCEL (or closes the overlay), START closes it; on the map the d-pad
      drags. A new page starts on its top-left control, a confirmation on CANCEL. Settings and
      the last tab go to `ux0:data/mzm/mzm-vita.ini` (`port_services_pc.c`, Vita only; the PC
-     still saves nothing, so replays stay independent of it). OPTIONS > DISPLAY shows N/A for
+     still saves nothing, so replays stay independent of it). OPTIONS > DISPLAY leaves out
      what the Vita does not do (`PortUi_DisplayOptionUsable`): SHOW FPS, GBA COLOR / GRID /
      VIGNETTE, HUD POSITION, AUTO-HIDE HUD (one screen), GBA FRAME, FRAME PACING. Checked on
      the console, buttons only.
@@ -226,7 +226,8 @@ picture identical.
      `vsadev screen` grabs the live framebuffer and shears scrolling frames (two Samuses, a
      slanted pillar): not a rendering bug; use the shot pairs to judge.
    - Shaders compile on the console (`ur0:data/libshacccg.suprx`, present on the owner's
-     Vita); ship the `.gxp` from `ux0:data/mzm/shaders/` in the VPK before a release.
+     Vita), but the VPK ships them compiled (`platform/pc/vita/shaders/`, loaded from
+     `app0:shaders/` first), so a player needs no compiler.
    - **How the backend is checked**: the PC's replays (`platform/pc/replays/`, each with its
      save) run on the Vita as `ux0:data/mzm/mzm-replay.txt` (the save at the same relative
      path, `ux0:data/mzm/saves/...`). With a number N in `ux0:data/mzm/mzm-shots.txt`, every
@@ -274,11 +275,16 @@ picture identical.
 
 Step 6 on the Vita, what is left: replays that reach the Tourian escape, a power bomb and
 a WIDE + AI scene picture (record them on the PC with `--record`, or warp a save with
-`tools/mzm_save.py`), then run them through the shot pairs. Then
-the Vita's releases (a `build-vita` job in `build-release.yml` with VitaSDK, the `vita-vX.Y.Z`
-tag kind in `docs/release-notes/README.md`; ask the owner first), the updater's unpack and
-restart on a Vita with unsafe homebrew on, try a remapped button in play, ship the shaders,
-and the Wii U on the same split (step 7).
+`tools/mzm_save.py`), then run them through the shot pairs. Then the updater's unpack and
+restart on a Vita with unsafe homebrew on, try a remapped button in play, and the Wii U on
+the same split (step 7).
+
+Releases for the Vita (done, not yet run on GitHub): `build-release.yml` has a `build-vita`
+job (image `vitasdk/vitasdk:2026.08`, as the owner's RSDKv5-vita) and the `vita-vX.Y.Z`
+tag kind; `vX.Y.Z` now builds all three. The VPK carries the shader programs compiled on
+the owner's Vita (`platform/pc/vita/shaders/`, see its README: a changed shader source
+needs its `.gxp` refreshed). The job only exists once this branch reaches a release branch;
+its first run is the first real test of the image (python3 is installed if missing).
 
 ## Open questions
 

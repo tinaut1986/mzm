@@ -77,13 +77,15 @@ bool PortUi_PollBattery(uint8_t* level, bool* charging) {
 #endif
 
 int PortUi_WifiStrength(void) { return 3; }
-/* The PS Vita draws the game itself (port_gpu_vita.c): no FPS counter, GBA colour,
- * grid, vignette, top-border HUD, GBA frame or frame pacing there yet. The PC
- * keeps them all, so its bottom screen stays what the 3DS shows. */
+/* The options OPTIONS > DISPLAY offers; the others are left off the page. The PS Vita draws
+ * the game itself (port_gpu_vita.c): no FPS counter, GBA colour, grid, vignette, top-border
+ * HUD, GBA frame or frame pacing there yet. The PC keeps them all, so its bottom screen stays
+ * what the 3DS shows. */
 bool PortUi_DisplayOptionUsable(int cell) {
 #ifdef __vita__
     /* Not SHOW FPS (3) nor AUTO-HIDE HUD (4): the latter hides the top screen's HUD while the
-     * bottom screen shows the same, and the Vita has one screen. */
+     * bottom screen shows the same, and the Vita has one screen (src/hud.c only reads it on
+     * the 3DS, so the Vita's HUD is always on). */
     return cell <= 5 && cell != 3 && cell != 4;
 #else
     (void)cell;

@@ -370,7 +370,10 @@ $(BUILD)/param.sfo: FORCE
 	@$(VITASDK)/bin/vita-mksfoex -s TITLE_ID=$(VITA_TITLE_ID) -d PARENTAL_LEVEL=1 -d ATTRIBUTE2=12 \
 	  "$(VITA_TITLE)" $@
 
-VITA_ASSETS := $(wildcard $(CURDIR)/vita/sce_sys/*.png $(CURDIR)/vita/sce_sys/livearea/contents/*)
+# vita/shaders: the shader programs, compiled on a Vita (vita_gxm.c loads app0:shaders/<hash>.gxp
+# first; a player's console may not have the compiler). See vita/shaders/README.md.
+VITA_ASSETS := $(wildcard $(CURDIR)/vita/sce_sys/*.png $(CURDIR)/vita/sce_sys/livearea/contents/*) \
+	$(wildcard $(CURDIR)/vita/shaders/*.gxp)
 $(TARGET): $(BUILD)/eboot.bin $(BUILD)/param.sfo $(VITA_ASSETS)
 	@$(VITASDK)/bin/vita-pack-vpk -s $(BUILD)/param.sfo -b $(BUILD)/eboot.bin \
 	  $(foreach f,$(VITA_ASSETS),-a $(f)=$(patsubst $(CURDIR)/vita/%,%,$(f))) $@ >/dev/null

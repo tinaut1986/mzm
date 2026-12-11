@@ -272,7 +272,10 @@ static SceGxmProgram* LoadProgram(const char* name, const char* source, bool fra
     return program;
 }
 
-/* ---- the quad program ---- */
+/* ---- the quad program ----
+ * A release ships these compiled (platform/pc/vita/shaders, named by the hash of the source):
+ * changing a source here means compiling it again on a Vita and replacing its .gxp there, or
+ * players without the compiler get no picture. See platform/pc/vita/shaders/README.md. */
 
 static const char kVertexSource[] =
     "void main(float2 aPos, float2 aUv, uniform float4 uScreen,\n"

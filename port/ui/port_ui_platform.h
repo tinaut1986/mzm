@@ -23,8 +23,8 @@ int PortUi_WifiStrength(void);
 bool PortUi_LocalTime(time_t t, struct tm* out);
 
 /* Whether cell `cell` of OPTIONS > DISPLAY (0 language ... 11 frame pacing, as
- * RenderDisplayModal lays them out) does anything here. One that does not
- * reads N/A and ignores taps. */
+ * RenderDisplayModal lays them out) exists here. One that does not is left off
+ * the page and the others move up. */
 bool PortUi_DisplayOptionUsable(int cell);
 
 /* OPTIONS > CONTROLS: the name of remappable slot `slot` (0..9, port/port_input.h; 10 is the

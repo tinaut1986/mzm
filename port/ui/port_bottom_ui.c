@@ -3615,14 +3615,22 @@ static void RenderConfirmModal(int lang) {
 #define DISP_GRID_ROWS  6
 #define DISP_CELL_COUNT 12
 
+/* Where option `index` sits in the grid: the options this console does not have
+ * (PortUi_DisplayOptionUsable) are left out and the rest move up. -1 when left out. */
+static int DispSlot(int index) {
+    if (!PortUi_DisplayOptionUsable(index)) return -1;
+    int slot = 0;
+    for (int i = 0; i < index; ++i)
+        if (PortUi_DisplayOptionUsable(i)) ++slot;
+    return slot;
+}
+
 /* One label line plus a value/state line under it, tinted by `valueCol`. */
 static void DispCell(int index, const char* label, const char* value, uint32_t valueCol) {
-    if (!PortUi_DisplayOptionUsable(index)) {
-        value = "N/A";
-        valueCol = Draw2D_Color32(110, 110, 110, 255);
-    }
-    float x = (index & 1) ? (float)DISP_COL_R_X : (float)DISP_COL_L_X;
-    float y = (float)(DISP_GRID_Y0 + (index >> 1) * DISP_GRID_PITCH);
+    const int slot = DispSlot(index);
+    if (slot < 0) return;
+    float x = (slot & 1) ? (float)DISP_COL_R_X : (float)DISP_COL_L_X;
+    float y = (float)(DISP_GRID_Y0 + (slot >> 1) * DISP_GRID_PITCH);
     DrawButtonBox(x, y, (float)DISP_COL_W, (float)DISP_CELL_H,
                   Draw2D_Color32(24, 32, 50, 255), Draw2D_Color32(50, 80, 130, 255));
     DrawTextMaxWClipped(x + 6.0f, y + 4.0f, 1.0f, label, Draw2D_Color32(255, 255, 255, 255),
@@ -3640,8 +3648,10 @@ static int DispCellHit(int x, int y) {
     for (int r = 0; r < DISP_GRID_ROWS; ++r) {
         int cy = DISP_GRID_Y0 + r * DISP_GRID_PITCH;
         if (y < cy || y > cy + DISP_CELL_H) continue;
-        int idx = r * 2 + col;
-        return (idx < DISP_CELL_COUNT) ? idx : -1;
+        const int slot = r * 2 + col;
+        for (int idx = 0; idx < DISP_CELL_COUNT; ++idx)
+            if (DispSlot(idx) == slot) return idx;
+        return -1;
     }
     return -1;
 }
@@ -5033,7 +5043,14 @@ static void RenderOptionsView(void) {
         "SPRACHE, BILD, STIL, FPS", "LANGUE, FORMAT, STYLE, FPS", "LINGUA, FORMATO, STILE, FPS", "IDIOMA, ASPECTO, ESTILO, FPS", "IDIOMA, PROPORÇÃO, ESTILO, FPS"
     };
     DrawTextCentered(160.0f, 53.0f + (p1 ? 1.0f : 0.0f), 1.0f, displayBtnTitles[lang], Draw2D_Color32(120, 210, 255, 255));
-    DrawTextCentered(160.0f, 64.0f + (p1 ? 1.0f : 0.0f), 1.0f, displayBtnSubs[lang], Draw2D_Color32(150, 170, 200, 255));
+    /* Without SHOW FPS on this console, the list ends before its last item (", FPS"). */
+    char displaySub[48];
+    snprintf(displaySub, sizeof(displaySub), "%s", displayBtnSubs[lang]);
+    if (!PortUi_DisplayOptionUsable(3)) {
+        char* lastComma = strrchr(displaySub, ',');
+        if (lastComma) *lastComma = '\0';
+    }
+    DrawTextCentered(160.0f, 64.0f + (p1 ? 1.0f : 0.0f), 1.0f, displaySub, Draw2D_Color32(150, 170, 200, 255));
 
     /* Controls remapping (Y: 82 to 114, H: 32) */
     bool p4 = DrawButtonBox(16.0f, 82.0f, 288.0f, 32.0f,
