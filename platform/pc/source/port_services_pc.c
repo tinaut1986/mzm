@@ -190,10 +190,14 @@ static int sFpsPosition, sGbaFxGrade, sGbaFxGrid, sGbaFxVignette, sFramePacing, 
 #ifdef __vita__
 /* SCALED: the GBA frame at 3.4x fills the Vita's 544 rows (frontend_vita.c). */
 static int sAspectRatio = 1, sDisplayStyle = 1;
+/* The WIDE art question is asked once, the first time WIDE is on, as on the 3DS
+ * (Port_Config_WideAiQuestionDue; frontend_vita.c opens the overlay for it). */
+static bool sWideAiAsked = false;
 #else
 static int sAspectRatio = 1, sDisplayStyle;
+static bool sWideAiAsked = true; /* the PC has no one to ask */
 #endif
-static bool sAutoHideHud, sHideSpoilers, sHudOutside, sGbaBezel, sWideAi, sWideAiAsked = true;
+static bool sAutoHideHud, sHideSpoilers, sHudOutside, sGbaBezel, sWideAi;
 /* The button mapping (port/port_input.c applies it on the Vita): the 3DS's defaults, by slot. */
 #define BUTTON_SLOTS 10
 static const int kDefaultButtonMap[BUTTON_SLOTS] = { 4, 3, 1, 2, 6, 7, 6, 7, 8, 5 };
@@ -310,8 +314,7 @@ void Port_Config_SetCstickMode(int mode) {
 }
 int Port_Config_Get3DSAspectRatio(void) { return sAspectRatio; }
 /* ORIGINAL -> WIDE -> WIDE + AI (sWideAi) -> ORIGINAL, as the 3DS (port_ppu_mzm.c). The
- * generated scene art is compiled in (port_scene_pictures_data.c); choosing WIDE + AI here is
- * the opt-in the 3DS asks for once (Port_Config_WideAiQuestionDue). */
+ * generated scene art is compiled in (port_scene_pictures_data.c). */
 void Port_Config_Cycle3DSAspectRatio(void) {
     if (sAspectRatio == 3 && !sWideAi) {
         sWideAi = true;
@@ -347,7 +350,11 @@ const char* PortUi_DisplayStyleName(int style) {
 #endif
 bool Port_Config_GetWideAi(void) { return sAspectRatio == 3 && sWideAi; }
 bool Port_Config_WideAiQuestionDue(void) { return sAspectRatio == 3 && !sWideAiAsked; }
-void Port_Config_AnswerWideAi(bool yes) { sWideAi = yes; sWideAiAsked = true; }
+void Port_Config_AnswerWideAi(bool yes) {
+    sWideAi = yes;
+    sWideAiAsked = true;
+    Port_Config_Save(); /* the Vita keeps the answer at once, as the 3DS */
+}
 
 int Port_Config_GetButtonMapping(int buttonIndex) {
     return (buttonIndex >= 0 && buttonIndex < BUTTON_SLOTS) ? sButtonMap[buttonIndex] : 0;

@@ -239,6 +239,13 @@ uint16_t Frontend_Poll(bool* quit) {
         const UpdaterPrompt prompt = Port_Updater_GetPrompt();
         if (prompt != sPrevPrompt && prompt != UPDATER_PROMPT_NONE && !sOverlayOpen) OpenOverlay();
         sPrevPrompt = prompt;
+        /* The same for the one-time question about the WIDE view's generated art (WIDE or
+         * WIDE + AI), the first time WIDE is on. */
+        extern bool Port_Config_WideAiQuestionDue(void);
+        static bool sPrevWideAiDue;
+        const bool wideAiDue = Port_Config_WideAiQuestionDue();
+        if (wideAiDue && !sPrevWideAiDue && !sOverlayOpen) OpenOverlay();
+        sPrevWideAiDue = wideAiDue;
     }
     PollTouch(buttons);
     if (sOverlayOpen) NavButtons(buttons);

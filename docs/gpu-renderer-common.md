@@ -226,8 +226,11 @@ picture identical.
      `vsadev screen` grabs the live framebuffer and shears scrolling frames (two Samuses, a
      slanted pillar): not a rendering bug; use the shot pairs to judge.
    - WIDE + AI on the Vita: ASPECT cycles ORIGINAL -> WIDE -> WIDE + AI as on the 3DS
-     (`Port_Config_Cycle3DSAspectRatio`, `port_services_pc.c`); choosing it is the opt-in, so
-     the 3DS's one-time question stays off there. The generated pictures are compiled in.
+     (`Port_Config_Cycle3DSAspectRatio`, `port_services_pc.c`). The 3DS's one-time question
+     (WIDE or WIDE + AI) is asked the first time WIDE is on: `sWideAiAsked` starts false on
+     the Vita (true on the PC), `frontend_vita.c` opens the overlay for it, the answer is
+     saved at once, and the focus starts again at the top of the page. Checked on the
+     console with the buttons. The generated pictures are compiled in.
      Checked on the console: the title fills the screen with its generated art, plain WIDE
      shows black sides. The Wii U cannot have it yet: it still draws with the software PPU,
      which has no WIDE at all (its ASPECT option changes nothing); it needs step 7.

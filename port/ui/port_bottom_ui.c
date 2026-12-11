@@ -1634,8 +1634,13 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
     /* The WIDE art question, modal like the update prompt (which goes first). */
     if (Port_Config_WideAiQuestionDue()) {
         if (isNewTap && y >= WAI_BTN_Y0 && y <= WAI_BTN_Y1) {
+            bool answered = true;
             if (x >= UPD_YES_X0 && x <= UPD_YES_X1) Port_Config_AnswerWideAi(true);
             else if (x >= UPD_NO_X0 && x <= UPD_NO_X1) Port_Config_AnswerWideAi(false);
+            else answered = false;
+            /* The buttons' focus starts again at the top of the page below, not on whatever
+             * sits where YES / NO were (a second press would act on it). */
+            if (answered) NavNewPage();
             Port_BottomUI_MarkDirty();
         }
         return;
