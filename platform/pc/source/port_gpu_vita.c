@@ -655,6 +655,26 @@ void PortGpuVita_TakeShot(void) {
     for (int y = 0; y < 160; ++y)
         memcpy(frame + y * 240, canvas + (size_t)(CANVAS_FY + y) * CANVAS_W + CANVAS_FX, 240 * sizeof(uint32_t));
     if (!Trace_WritePpm(sShotPath, frame)) fprintf(stderr, "[GPU] cannot write %s\n", sShotPath);
+    /* With WIDE, the whole view as well (f...-gpu-wide.ppm): the margins have no PPU picture
+     * to compare with, but a still of them, unlike a screen capture, is not torn by motion. */
+    const int mx = sWideOn ? PortWide_MarginX() : 0, my = sWideOn ? PortWide_MarginY() : 0;
+    if (mx > 0 || my > 0) {
+        int x0 = CANVAS_FX - mx, y0 = CANVAS_FY - my, x1 = CANVAS_FX + 240 + mx, y1 = CANVAS_FY + 160 + my;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > CANVAS_W) x1 = CANVAS_W;
+        if (y1 > CANVAS_H) y1 = CANVAS_H;
+        const int w = x1 - x0, h = y1 - y0;
+        uint32_t* wide = (uint32_t*)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+        if (wide) {
+            for (int y = 0; y < h; ++y)
+                memcpy(wide + (size_t)y * w, canvas + (size_t)(y0 + y) * CANVAS_W + x0, (size_t)w * sizeof(uint32_t));
+            char path[160];
+            snprintf(path, sizeof(path), "%.*s-wide.ppm", (int)(strlen(sShotPath) - 4), sShotPath);
+            Trace_WritePpmSized(path, wide, w, h);
+            free(wide);
+        }
+    }
 }
 
 void Port_GpuRenderer_DumpAtlas(const char* ppmPath, const char* csvPath) {

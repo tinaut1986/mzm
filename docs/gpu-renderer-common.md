@@ -225,6 +225,21 @@ picture identical.
      in WIDE and ORIGINAL for all three; shot pairs (X3 WIDE, 27) identical inside the frame.
      `vsadev screen` grabs the live framebuffer and shears scrolling frames (two Samuses, a
      slanted pillar): not a rendering bug; use the shot pairs to judge.
+   - Sprites in the WIDE view outside the 3DS (fixed 2026-12-11, seen at 1:1: the ship's
+     wing 512 px off, enemies drawn away from their floors): the game code's WIDE hooks
+     were `__3DS__`/`MZM_3DS` only -- the position tags (`Port_Wide_NoteSlots` in
+     sprite.c, particle.c, projectile_util.c, pause_screen.c), the frame reset and the
+     keep-alive in the margins. They now build on every port (`PORT_NATIVE`); the keep-alive
+     does nothing where no GPU frame is drawn (`Port_WideMarginSubPixelX/Y` are 0), so the
+     PC replays stay identical. Ridley in space's WIDE ship is `__3DS__ || __vita__` (it
+     moves how the ship is drawn, which the Wii U's PPU must not see). And the tags only
+     reach the renderer through `Port_Wide_MergeTags`, which the 3DS calls from its OAM
+     merge (port_bios.c); `platform_pc.c` now passes the live tags before each GPU frame.
+     Debugging aid: with WIDE the shot pairs also write `fNNNNNN-gpu-wide.ppm` (the whole
+     view), and `mzm-shots.txt` takes `N FIRST LAST` for a frame range.
+   - Left at 1:1: Samus's close-up in plain WIDE shows black (BG3) and scrambled tiles in the
+     far margins: the close-up loads its own graphics over the room's, and only 1:1 reaches
+     far enough to show the room's layers that use them.
    - WIDE + AI on the Vita: ASPECT cycles ORIGINAL -> WIDE -> WIDE + AI as on the 3DS
      (`Port_Config_Cycle3DSAspectRatio`, `port_services_pc.c`). The 3DS's one-time question
      (WIDE or WIDE + AI) is asked the first time WIDE is on: `sWideAiAsked` starts false on

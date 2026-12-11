@@ -22,16 +22,24 @@
 #include "vita_support.h"
 #include <sys/stat.h>
 
-/* VITA_SHOTS_FILE: every N-th GPU frame also from the PPU, both written out. */
+/* VITA_SHOTS_FILE: every N-th GPU frame also from the PPU, both written out. "N" alone, or
+ * "N FIRST LAST" for the frames FIRST..LAST only. */
+static unsigned sShotFirst, sShotLast = 0xFFFFFFFFu;
 static unsigned VitaShotInterval(void) {
     static int sInterval = -1;
     if (sInterval < 0) {
         sInterval = 0;
         FILE* f = fopen(VITA_DATA_DIR "/" VITA_SHOTS_FILE, "r");
         if (f) {
-            if (fscanf(f, "%d", &sInterval) != 1 || sInterval < 0) sInterval = 0;
+            unsigned first, last;
+            const int n = fscanf(f, "%d %u %u", &sInterval, &first, &last);
+            if (n < 1 || sInterval < 0) sInterval = 0;
+            if (n == 3) {
+                sShotFirst = first;
+                sShotLast = last;
+            }
             fclose(f);
-            fprintf(stderr, "[Vita] shots every %d frames\n", sInterval);
+            fprintf(stderr, "[Vita] shots every %d frames, %u..%u\n", sInterval, sShotFirst, sShotLast);
             if (sInterval > 0) mkdir(VITA_DATA_DIR "/shots", 0777);
         }
     }
@@ -284,12 +292,25 @@ void Platform_PC_AfterVBlank(void) {
     bool gpuFrame = false;
 #ifdef __vita__
     if (sWindowOpen && Port_GpuRenderer_IsActive() && Port_GpuRenderer_CanRenderFrame()) {
+        /* The WIDE view reads each OAM slot's true position from the tags that go with the OAM
+         * it draws (port_wide_view.c). The 3DS merges skipped frames' OAM and their tags
+         * (Port_Bios_OamMergeTick); here every frame is drawn from the live OAM, so the live
+         * tags all go through. Without this every sprite looked untagged and far-out parts
+         * wrapped to the wrong side (the ship's wing, enemies off their floors at 1:1). */
+        {
+            extern void Port_Wide_MergeTags(const bool* tookLive);
+            static bool sAllLive[128];
+            if (!sAllLive[0])
+                for (int i = 0; i < 128; ++i) sAllLive[i] = true;
+            Port_Wide_MergeTags(sAllLive);
+        }
         Port_GpuRenderer_CollectFrame();
         gpuFrame = true;
     }
 #endif
 #ifdef __vita__
-    if (gpuFrame && VitaShotInterval() > 0 && sFrame % VitaShotInterval() == 0) {
+    if (gpuFrame && VitaShotInterval() > 0 && sFrame % VitaShotInterval() == 0 && sFrame >= sShotFirst &&
+        sFrame <= sShotLast) {
         char path[96];
         RenderFrame(); /* the PPU's picture of the same frame */
         snprintf(path, sizeof(path), VITA_DATA_DIR "/shots/f%06u-ppu.ppm", (unsigned)sFrame);

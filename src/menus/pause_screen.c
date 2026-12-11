@@ -1961,7 +1961,7 @@ void ProcessCutsceneOam(u8 length, struct CutsceneOamData* pOam, const struct Oa
     nextSlot = gNextOamSlot;
     currSlot = nextSlot;
     dst = (u16*)(&gOamData[nextSlot]);
-#ifdef __3DS__
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
     /* The cutscenes build their OAM from slot 0 each frame: start the frame's position tags
      * (Port_Wide_NoteSlots below) from nothing, as SpriteDrawAll does in play. */
     if (nextSlot == 0)
@@ -2220,7 +2220,7 @@ void ProcessCutsceneOam(u8 length, struct CutsceneOamData* pOam, const struct Oa
         if (nextSlot + *src > 0x7F)
             break;
 
-#ifdef __3DS__
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
         {
             /* OAM keeps Y in 8 bits and X in 9, and nothing here leaves out the parts past
              * the frame: a big object (Ridley in space's mother ship) has parts far enough

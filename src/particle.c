@@ -120,7 +120,7 @@ void ParticleCheckOnScreen(struct ParticleEffect* pParticle)
     bgLeftBoundry = bgBaseX - (SCREEN_X_BLOCK_PADDING);
     bgRightBoundry = bgBaseX + (SCREEN_SIZE_X_SUB_PIXEL + SCREEN_X_BLOCK_PADDING);
 
-#if defined(MZM_3DS)
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
     // WIDE display: particles across the extra view stay on screen. Signed
     // math, the u16 bounds above would wrap near the room's origin.
     extern int Port_WideMarginSubPixelX(void);
@@ -235,7 +235,7 @@ void ParticleDraw(struct ParticleEffect* pParticle)
         gNextOamSlot = partCount + prevSlot;
 #if defined(MZM_3DS) || defined(PORT_NATIVE)
 
-#if defined(MZM_3DS)
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
         {
             // True screen position of the effect, so WIDE can undo the OAM wrap.
             extern void Port_Wide_NoteSlots(int firstSlot, int endSlot, int originY, int originX);

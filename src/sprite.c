@@ -6,7 +6,7 @@
 #if defined(MZM_3DS) || defined(PORT_NATIVE)
 
 #endif
-#ifdef __3DS__
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
 #include "port_sprite_depth_oam.h" /* PORT_SPRITE_DEPTH_* codes */
 #endif
 #include "fixed_point.h"
@@ -1844,7 +1844,7 @@ void SpriteDrawAll_HighPriority(void)
     u32 checkStatus;
     u32 notPlaying;
 
-#ifdef __3DS__
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
     /* First sprite pass of the frame: reset the per-frame OAM depth tags so
      * they only ever describe this frame's sprites (see
      * port_overlay_text_oam.c / port_sprite_depth_oam.c). */
@@ -2364,7 +2364,7 @@ void SpriteDraw(struct SpriteData* pSprite, s32 slot)
 #if defined(MZM_3DS) || defined(PORT_NATIVE)
 
 #endif
-#ifdef __3DS__
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
     /* Tag the OAM span just emitted [prevSlot, gNextOamSlot) as overlay
      * text so the stereo renderer lifts it to the front depth tier instead
      * of leaving it coplanar with Samus. Identity-based (see
@@ -2472,7 +2472,7 @@ void SpriteCheckOnScreen(struct SpriteData* pSprite)
 #if defined(MZM_3DS) || defined(PORT_NATIVE)
 
 #endif
-#if defined(MZM_3DS)
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
     {
         // WIDE display: the view reaches past the GBA frame, so sprites there
         // count as on screen. Signed math, the u16 range above would wrap.

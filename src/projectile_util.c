@@ -671,7 +671,7 @@ void ProjectileDraw(struct ProjectileData* pProj)
 #if defined(MZM_3DS) || defined(PORT_NATIVE)
 
 #endif
-#if defined(MZM_3DS)
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
         {
             // True screen position of the projectile, so WIDE can undo the OAM wrap.
             extern void Port_Wide_NoteSlots(int firstSlot, int endSlot, int originY, int originX);
@@ -730,7 +730,7 @@ void ProjectileCheckDespawn(struct ProjectileData* pProj)
     drawDistance += (SCREEN_SIZE_X_SUB_PIXEL);
     projRight = bgXRange + drawDistance;
 
-#if defined(MZM_3DS)
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
     // WIDE display: keep projectiles alive and drawn across the extra view.
     // Signed math, the u16 bounds above would wrap near the room's origin.
     extern int Port_WideMarginSubPixelX(void);
