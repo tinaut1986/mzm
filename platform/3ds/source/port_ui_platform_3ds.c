@@ -23,6 +23,14 @@ bool PortUi_DisplayOptionUsable(int cell) {
     (void)cell;
     return true;
 }
+const char* PortUi_SystemName(void) { return NULL; }
+bool PortUi_DebugToolUsable(int tool) {
+    (void)tool;
+    return true;
+}
+void PortUi_DebugMemoryLine(char* out, int cap) {
+    if (cap > 0) out[0] = '\0'; /* the 3DS shows its linear heap instead */
+}
 const char* PortUi_RemapSlotName(int slot) {
     (void)slot;
     return NULL;

@@ -190,6 +190,11 @@ endif
 DEBUG_TOOLS ?= 0
 ifeq ($(DEBUG_TOOLS),1)
   DEBUG_DEFS := -DPORT_WIIU_DEBUG
+  # The Vita: the 3DS's DEBUG tab and its tools (port_debug_tools.h). Like the 3DS, it does
+  # not invalidate objects: rm -rf build/vita when changing it.
+  ifeq ($(OS_TARGET),vita)
+    DEBUG_DEFS += -DPORT_DEBUG_TOOLS
+  endif
 else ifneq ($(DEBUG_TOOLS),0)
   $(error Unknown DEBUG_TOOLS '$(DEBUG_TOOLS)' -- expected '0' or '1')
 endif
@@ -268,6 +273,7 @@ SRCS_ROOT := \
 	$(ROOT)/port/audio/port_audio_bind.c \
 	$(ROOT)/port/port_debug_log.c \
 	$(ROOT)/port/port_debug_files.c \
+	$(ROOT)/port/port_debug_cheats.c \
 	$(ROOT)/port/port_constructor_init.c \
 	$(ROOT)/port/port_lang.c \
 	$(ROOT)/port/port_lang_gfx.c \

@@ -306,6 +306,24 @@ picture identical.
      checked by the shot pairs.
    - Logs go to stderr: stdout does not reach `ux0:data/mzm/mzm-log.txt` on the Vita
      (`freopen` of stdout seems not to take; stderr does).
+   - Door tunnels at 1:1: the tunnel (BG3) tilemap repeats every 512x256, so the Vita's
+     960x544 view drew several copies of it during the transition. `CollectBgLayer` now
+     limits BG3 to the map's own size around the GBA frame while `PortPpuMzm_DoorTunnel`
+     reports a tunnel; checked against X3 with the Kraid replay (frames 588-606).
+   - SHOW FPS (OPTIONS > DISPLAY) on the Vita: `frontend_vita.c` draws the 3DS's box (fps,
+     L logic ms, D draw ms; same corners 1-4 and colours) with `VitaGxm_FillRect`. The
+     3DS's G and S lines have no Vita counterpart. `Frontend_Vita_Fps` also feeds the
+     DEBUG page's FPS.
+   - DEBUG tab on the Vita (`DEBUG_TOOLS=1` builds only, as on the 3DS): the game cheats
+     moved from the 3DS's `port_ppu_mzm.c` to `port/port_debug_cheats.c`, built by both.
+     DEBUG TOOLS leaves out what the Vita lacks (`PortUi_DebugToolUsable`: scene and perf
+     recorders, FTP server) and the rest move up; the status line shows free RAM/CDRAM
+     (`PortUi_DebugMemoryLine`); SYS says VITA (`PortUi_SystemName`). The Vita stubs for
+     the 3DS-only tools are in `port_services_pc.c`. Warp checked (Crateria door 1); door 0
+     of any area looks like a new game to the game and replays the opening, on every console.
+   - The Vita linker script reserves 16 KiB after the code for `vita-elf-create`'s tables:
+     the debug build's code ended just short of a 64 KiB boundary and failed with
+     "segment 1 overlaps".
    What a backend must provide is whatever `port_gpu_null.c` stubs, for real:
    `Port_GpuRenderer_Init/Shutdown/DrawFrame`, the depth tint pair, `DumpAtlas`, the
    `PortGpu_*` clock/perf/paint-texture functions, the textures named in
@@ -321,7 +339,8 @@ picture identical.
 
 ## Next
 
-Step 6 on the Vita, what is left: replays that reach the Tourian escape, a power bomb and
+Step 6 on the Vita, what is left: 1:1 demos run at 36-44 fps (60 at X3), not looked into
+yet. Also replays that reach the Tourian escape, a power bomb and
 a WIDE + AI scene picture (record them on the PC with `--record`, or warp a save with
 `tools/mzm_save.py`), then run them through the shot pairs. Then the updater's unpack and
 restart on a Vita with unsafe homebrew on, try a remapped button in play, and the Wii U on

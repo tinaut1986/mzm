@@ -1784,6 +1784,18 @@ static void CollectBgLayer(int bgIndex) {
         if (tyMin < loY) tyMin = loY;
         if (tyMax > hiY) tyMax = hiY;
     }
+    /* A door tunnel (BG3 during a door transition) is one graphic in a tilemap that repeats
+     * every 512x256 px: the Vita's 1:1 view (960x544) reached its copies, scattered over the
+     * black screen. Only one period of the map, centred on the GBA frame, holds the copy the
+     * GBA shows. */
+    if (bgIndex == 3 && sWideOn && PortPpuMzm_DoorTunnel(NULL, NULL, NULL, NULL, NULL) != PORT_DOOR_TUNNEL_NONE) {
+        const int loX = 15 - mapWidthTiles / 2, hiX = loX + mapWidthTiles - 1;
+        const int loY = 10 - mapHeightTiles / 2, hiY = loY + mapHeightTiles - 1;
+        if (txMin < loX) txMin = loX;
+        if (txMax > hiX) txMax = hiX;
+        if (tyMin < loY) tyMin = loY;
+        if (tyMax > hiY) tyMax = hiY;
+    }
     /* `covered` is indexed from the range's own start, so it fits however far
      * the view reaches (at most ~54 tiles across, ~32 down). */
     const int covX = -txMin, covY = -tyMin;

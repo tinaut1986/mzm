@@ -5226,6 +5226,37 @@ static int DebugCellHit(int x, int y, int count) {
     return -1;
 }
 
+/* DEBUG TOOLS cells by tool (the index the switch below uses): a tool this console does not have
+ * (PortUi_DebugToolUsable) is left out and the ones after it move up, as OPTIONS > DISPLAY does. */
+static bool DbgToolShown(int tool) {
+    if (tool == 2) return PortUi_DebugToolUsable(PORT_UI_DEBUG_SCENE_RECORDER);
+    if (tool == 3) return PortUi_DebugToolUsable(PORT_UI_DEBUG_PERF_RECORDER);
+    if (tool == DBGTOOL_FTP_CELL) return PortUi_DebugToolUsable(PORT_UI_DEBUG_FTP_SERVER);
+    return true;
+}
+/* The grid position of `tool`, or -1 when it is left out. */
+static int DbgToolPos(int tool) {
+    if (!DbgToolShown(tool)) return -1;
+    int pos = 0;
+    for (int t = 0; t < tool; ++t) pos += DbgToolShown(t) ? 1 : 0;
+    return pos;
+}
+/* The tool at grid position `pos`, or -1. */
+static int DbgToolAt(int pos) {
+    if (pos < 0) return -1;
+    for (int t = 0; t < DBGTOOL_COUNT; ++t)
+        if (DbgToolShown(t) && pos-- == 0) return t;
+    return -1;
+}
+static void DrawDebugToolCell(int tool, const char* label, const char* state, uint32_t accent) {
+    const int pos = DbgToolPos(tool);
+    if (pos >= 0) DrawDebugCell(pos, label, state, accent);
+}
+static void DrawDebugToolSideButton(int tool, bool running) {
+    const int pos = DbgToolPos(tool);
+    if (pos >= 0) DrawDebugCellSideButton(pos, running);
+}
+
 /* Single-row helper, still used by the warp submenu's spinner rows. */
 #define DBGTOOL_ROW_X0    16
 #define DBGTOOL_ROW_X1    304
@@ -5275,23 +5306,23 @@ static void RenderDebugToolsModal(int lang) {
     const uint32_t colOn = Draw2D_Color32(80, 255, 120, 255);
     const uint32_t colMenu = Draw2D_Color32(255, 215, 0, 255);
 
-    DrawDebugCell(0, (lang == 7) ? "CAPTURA DE TELA" : (lang == 6) ? "VOLCADO PANTALLA" : "SCREEN DUMP",
+    DrawDebugToolCell(0, (lang == 7) ? "CAPTURA DE TELA" : (lang == 6) ? "VOLCADO PANTALLA" : "SCREEN DUMP",
                   (lang == 7) ? "CAPTURAR" : (lang == 6) ? "VOLCAR" : "DUMP", colAct);
-    DrawDebugCell(1, (lang == 7) ? "MARCA NO LOG" : (lang == 6) ? "MARCA EN EL LOG" : "LOG MARKER",
+    DrawDebugToolCell(1, (lang == 7) ? "MARCA NO LOG" : (lang == 6) ? "MARCA EN EL LOG" : "LOG MARKER",
                   (lang == 7) ? "MARCAR" : (lang == 6) ? "MARCAR" : "MARK", colAct);
     /* Middle taps the state line to cycle the capture preset (always shown
      * in yellow); the side button starts/stops -- its colour is the running
      * indicator, so the cell text never changes. */
-    DrawDebugCell(2, (lang == 7) ? "GRAV. CENA" : (lang == 6) ? "GRAB. ESCENA" : "SCENE RECORDER",
+    DrawDebugToolCell(2, (lang == 7) ? "GRAV. CENA" : (lang == 6) ? "GRAB. ESCENA" : "SCENE RECORDER",
                   PlatformGpu3DS_RecordPresetLabel(), colMenu);
-    DrawDebugCellSideButton(2, rec);
-    DrawDebugCell(3, (lang == 7) ? "GRAV. DESEMPENHO" : (lang == 6) ? "GRAB. RENDIMIENTO" : "PERF RECORDER",
+    DrawDebugToolSideButton(2, rec);
+    DrawDebugToolCell(3, (lang == 7) ? "GRAV. DESEMPENHO" : (lang == 6) ? "GRAB. RENDIMIENTO" : "PERF RECORDER",
                   perf ? onTxt : offTxt, perf ? colOn : colAct);
-    DrawDebugCell(4, (lang == 7) ? "ATLAS GPU" : (lang == 6) ? "ATLAS GPU" : "GPU ATLAS",
+    DrawDebugToolCell(4, (lang == 7) ? "ATLAS GPU" : (lang == 6) ? "ATLAS GPU" : "GPU ATLAS",
                   (lang == 7) ? "CAPTURAR" : (lang == 6) ? "VOLCAR" : "DUMP", colAct);
-    DrawDebugCell(5, (lang == 7) ? "MATAR A SAMUS" : (lang == 6) ? "MATAR A SAMUS" : "KILL SAMUS",
+    DrawDebugToolCell(5, (lang == 7) ? "MATAR A SAMUS" : (lang == 6) ? "MATAR A SAMUS" : "KILL SAMUS",
                   (lang == 7) ? "MATAR" : (lang == 6) ? "MATAR" : "KILL", Draw2D_Color32(255, 130, 130, 255));
-    DrawDebugCell(6, (lang == 7) ? "TELETRANSPORTE" : (lang == 6) ? "TELETRANSPORTE" : "WARP", ">", colMenu);
+    DrawDebugToolCell(6, (lang == 7) ? "TELETRANSPORTE" : (lang == 6) ? "TELETRANSPORTE" : "WARP", ">", colMenu);
 
     /* Nothing is written to the SD card while LOG is stopped even in a debug
      * build (see port_debug_log.h). Tapping the middle of LOG A SD cycles
@@ -5301,10 +5332,10 @@ static void RenderDebugToolsModal(int lang) {
      * RAM" for a hang. */
     const bool logOn = Port_DebugLog_IsEnabled();
     const bool logBuf = Port_DebugLog_IsBuffered();
-    DrawDebugCell(7, (lang == 7) ? "LOG NO SD" : (lang == 6) ? "LOG A SD" : "SD LOGGING",
+    DrawDebugToolCell(7, (lang == 7) ? "LOG NO SD" : (lang == 6) ? "LOG A SD" : "SD LOGGING",
                   DebugLogSelName(), colMenu);
-    DrawDebugCellSideButton(7, logOn);
-    DrawDebugCell(8, (lang == 7) ? "LOG NO BUFFER" : (lang == 6) ? "LOG EN BUFFER" : "LOG BUFFERING",
+    DrawDebugToolSideButton(7, logOn);
+    DrawDebugToolCell(8, (lang == 7) ? "LOG NO BUFFER" : (lang == 6) ? "LOG EN BUFFER" : "LOG BUFFERING",
                   logBuf ? onTxt : offTxt, logBuf ? colOn : colAct);
 
 #ifdef PORT_GPU_TILE_RENDERER
@@ -5318,7 +5349,7 @@ static void RenderDebugToolsModal(int lang) {
         const bool skipOn = Port_Bios_AdaptiveFrameSkipEnabled();
         /* Left: GPU/CPU renderer. Right: adaptive render-skip (game speed
          * stays correct when frames overrun -- judder, not slow motion). */
-        DrawDebugCellSplit(9, "RENDERER", gpuOn ? "GPU" : "CPU", gpuOn ? colAct : colOn,
+        DrawDebugCellSplit(DbgToolPos(9), "RENDERER", gpuOn ? "GPU" : "CPU", gpuOn ? colAct : colOn,
                            skipOn ? "SKIP" : "skip",
                            skipOn ? Draw2D_Color32(140, 235, 150, 255) : Draw2D_Color32(120, 135, 160, 255));
     }
@@ -5331,7 +5362,7 @@ static void RenderDebugToolsModal(int lang) {
             const bool hwNew = Platform3DS_HardwareIsNew3DS();
             const bool forced = Platform3DS_ForcedOld3DSProfile();
             const char* st = !hwNew ? "OLD (hw)" : (forced ? "OLD (forz.)" : "NEW");
-            DrawDebugCell(10, "PERFIL 3DS", st,
+            DrawDebugToolCell(10, "PERFIL 3DS", st,
                           !hwNew ? Draw2D_Color32(120, 135, 160, 255)
                                  : (forced ? Draw2D_Color32(230, 200, 120, 255)
                                            : Draw2D_Color32(120, 230, 140, 255)));
@@ -5340,7 +5371,7 @@ static void RenderDebugToolsModal(int lang) {
          * wrongly-placed cutscene layer stands out at a glance. */
         {
             const bool dt = Port_GpuRenderer_DepthTintEnabled();
-            DrawDebugCell(11, (lang == 7) ? "PROFUNDIDADE" : (lang == 6) ? "PROFUNDIDAD" : "DEPTH TINT",
+            DrawDebugToolCell(11, (lang == 7) ? "PROFUNDIDADE" : (lang == 6) ? "PROFUNDIDAD" : "DEPTH TINT",
                           dt ? onTxt : offTxt,
                           dt ? colOn : colAct);
         }
@@ -5359,13 +5390,13 @@ static void RenderDebugToolsModal(int lang) {
         if (port) *port = 0;
         const bool running = FtpServer_Running();
         const bool waiting = !running && Port_Config_DebugFtpOn();
-        DrawDebugCell(DBGTOOL_FTP_CELL, connected ? "FTP  CLIENT ON" : "FTP SERVER",
+        DrawDebugToolCell(DBGTOOL_FTP_CELL, connected ? "FTP  CLIENT ON" : "FTP SERVER",
                       waiting ? "WAITING WI-FI" : address,
                       running ? colOn : waiting ? Draw2D_Color32(240, 200, 80, 255) : colAct);
-        DrawDebugCellSideButton(DBGTOOL_FTP_CELL, running || waiting);
+        DrawDebugToolSideButton(DBGTOOL_FTP_CELL, running || waiting);
     }
 
-    DrawDebugCell(DBGTOOL_SOUNDTEST_CELL, (lang == 7) ? "TESTE DE SOM" : (lang == 6) ? "SOUND TEST" : "SOUND TEST", ">", colMenu);
+    DrawDebugToolCell(DBGTOOL_SOUNDTEST_CELL, (lang == 7) ? "TESTE DE SOM" : (lang == 6) ? "SOUND TEST" : "SOUND TEST", ">", colMenu);
 
     if (sDebugToolsMsg[0] && sFrameCounter < sDebugToolsMsgUntil) {
         DrawTextCentered(160.0f, 204.0f, 1.0f, sDebugToolsMsg, Draw2D_Color32(120, 255, 160, 255));
@@ -5379,6 +5410,7 @@ static void RenderDebugToolsModal(int lang) {
          * leftovers, which is why the same build can run installed and run
          * out of memory launched as homebrew. Read it here before blaming
          * anything else for an allocation failure. */
+#ifdef __3DS__
         PlatformGpu3DSStats st;
         PlatformGpu3DS_GetStats(&st);
         /* Plain unsigned, not u32/uint32_t: those are unsigned long on
@@ -5389,6 +5421,10 @@ static void RenderDebugToolsModal(int lang) {
         snprintf(mem, sizeof(mem), "LINEAR %u.%01u / %u.%01u MB FREE",
                  freeKb / 1024u, (freeKb % 1024u) * 10u / 1024u,
                  totalKb / 1024u, (totalKb % 1024u) * 10u / 1024u);
+#else
+        char mem[48];
+        PortUi_DebugMemoryLine(mem, sizeof(mem));
+#endif
         DrawTextCentered(160.0f, 204.0f, 1.0f, mem, Draw2D_Color32(140, 170, 210, 255));
     }
 }
@@ -5406,17 +5442,17 @@ static bool HandleDebugToolsModalTouch(int x, int y) {
         sShowDebugToolsModal = false;
         return true;
     }
-    int cell = DebugCellHit(x, y, DBGTOOL_COUNT);
+    int cell = DbgToolAt(DebugCellHit(x, y, DBGTOOL_COUNT));
     /* SCENE RECORDER / SD LOGGING: the side button starts/stops; the rest of
      * the cell cycles the option. */
-    if (cell == 2 && DebugCellRightZoneHit(x, 2)) {
+    if (cell == 2 && DebugCellRightZoneHit(x, DbgToolPos(2))) {
         PlatformGpu3DS_ToggleRecording();
         const char* last = PlatformGpu3DS_RecordLastFile();
         DebugToolsSetMsg(PlatformGpu3DS_IsRecording() ? "REC ON"
                          : (last && last[0]) ? last : "REC OFF");
         return true;
     }
-    if (cell == 7 && DebugCellRightZoneHit(x, 7)) {
+    if (cell == 7 && DebugCellRightZoneHit(x, DbgToolPos(7))) {
         /* Side button: start/stop logging on the selected stream. */
         if (Port_DebugLog_IsEnabled()) {
             Port_DebugLog_SetMode(PORT_LOG_MODE_NONE);
@@ -5482,7 +5518,7 @@ static bool HandleDebugToolsModalTouch(int x, int y) {
         case 9: {
             extern void Port_Bios_SetAdaptiveFrameSkip(bool on);
             extern bool Port_Bios_AdaptiveFrameSkipEnabled(void);
-            if (DebugCellRightZoneHit(x, 9)) {
+            if (DebugCellRightZoneHit(x, DbgToolPos(9))) {
                 const bool on = !Port_Bios_AdaptiveFrameSkipEnabled();
                 Port_Bios_SetAdaptiveFrameSkip(on);
                 DebugToolsSetMsg(on ? "FRAME-SKIP ADAPTATIVO: ON"
@@ -5522,7 +5558,7 @@ static bool HandleDebugToolsModalTouch(int x, int y) {
             /* Side button: start / stop (also cancels a start still waiting for Wi-Fi). The rest
              * of the cell says the address again. */
             char msg[48], address[40];
-            if (DebugCellRightZoneHit(x, DBGTOOL_FTP_CELL)) {
+            if (DebugCellRightZoneHit(x, DbgToolPos(DBGTOOL_FTP_CELL))) {
                 if (FtpServer_Running() || Port_Config_DebugFtpOn()) {
                     FtpServer_Stop();
                     Port_Config_SetDebugFtpOn(false);
@@ -5552,7 +5588,7 @@ static bool HandleDebugToolsModalTouch(int x, int y) {
 }
 
 /* Warp submenu. Jumps are addressed by (area, door id) -- see the long
- * comment on the warp block in port_ppu_mzm.c for why a door and not a room
+ * comment on the warp block in port/port_debug_cheats.c for why a door and not a room
  * number plus coordinates. The door spinner shows which room each door
  * leads into, so a room can be found by stepping doors without knowing any
  * door ids beforehand. */
@@ -5919,8 +5955,9 @@ static void RenderDebugView(void) {
     const bool usedGpu = Port_PPU_3DS_LastFrameUsedGpu();
     const bool isNew3ds = Platform3DS_IsNew3DS();
 
+    const char* sysName = PortUi_SystemName();
     snprintf(buf, sizeof(buf), "FPS: %u   RENDER: %s   SYS: %s",
-             roundedFps, usedGpu ? "GPU" : "CPU", isNew3ds ? "N3DS" : "O3DS");
+             roundedFps, usedGpu ? "GPU" : "CPU", sysName ? sysName : isNew3ds ? "N3DS" : "O3DS");
     DrawText(16.0f, 46.0f, 1.0f, buf, Draw2D_Color32(255, 255, 255, 255));
 
     snprintf(buf, sizeof(buf), "GAME STATE: AREA=%s (%u) ROOM=%u",

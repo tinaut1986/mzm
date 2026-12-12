@@ -43,6 +43,7 @@
 #include <psp2/kernel/processmgr.h>
 
 #include <stdio.h>
+#include <string.h>
 
 static bool sOpen;
 static SceCtrlData sPad;
@@ -345,15 +346,119 @@ static void LogPace(bool gpu) {
     }
 }
 
+/* OPTIONS > DISPLAY > SHOW FPS, as on the 3DS (PlatformGpu3DS_DrawFpsOverlay): a dim box in the
+ * chosen corner with the game's rate (green from 59, yellow from 50, red below), L the game
+ * logic's ms per frame and D the renderer's CPU ms per frame (collecting and submitting), each
+ * averaged over a second. The Vita draws every game frame, so the rate is also the screen's. */
+static SceUInt64 sLogicStart, sLogicUs, sDrawUs;
+static unsigned sOverlayFrames;
+static float sOverlayFps, sOverlayLogicMs, sOverlayDrawMs;
+static SceUInt64 sOverlayWindowStart;
+
+void Frontend_Vita_LogicEnd(void) {
+    if (sLogicStart) sLogicUs += sceKernelGetProcessTimeWide() - sLogicStart;
+}
+
+void Frontend_Vita_AddDrawUs(unsigned long long us) { sDrawUs += us; }
+
+/* The frame rate the FPS overlay shows, for the DEBUG page too. Kept up to date even with the
+ * overlay off (Frontend_PresentAndPace calls OverlayAccumulate every frame). */
+float Frontend_Vita_Fps(void) { return sOverlayFps; }
+
+static void OverlayAccumulate(void) {
+    const SceUInt64 now = sceKernelGetProcessTimeWide();
+    ++sOverlayFrames;
+    if (sOverlayWindowStart == 0) sOverlayWindowStart = now;
+    const SceUInt64 elapsed = now - sOverlayWindowStart;
+    if (elapsed < 1000000u) return;
+    sOverlayFps = (float)((double)sOverlayFrames * 1000000.0 / (double)elapsed);
+    sOverlayLogicMs = (float)((double)sLogicUs / 1000.0 / sOverlayFrames);
+    sOverlayDrawMs = (float)((double)sDrawUs / 1000.0 / sOverlayFrames);
+    sOverlayFrames = 0;
+    sLogicUs = sDrawUs = 0;
+    sOverlayWindowStart = now;
+}
+
+/* The 5x7 glyphs the numbers need (the 3DS's StatusGlyph, cut down). */
+static const uint8_t* FpsGlyph(char c) {
+    static const uint8_t digits[10][7] = {
+        { 14, 17, 19, 21, 25, 17, 14 }, { 4, 12, 4, 4, 4, 4, 14 },  { 14, 17, 1, 2, 4, 8, 31 },
+        { 30, 1, 1, 14, 1, 1, 30 },     { 2, 6, 10, 18, 31, 2, 2 }, { 31, 16, 16, 30, 1, 1, 30 },
+        { 14, 16, 16, 30, 17, 17, 14 }, { 31, 1, 2, 4, 8, 8, 8 },   { 14, 17, 17, 14, 17, 17, 14 },
+        { 14, 17, 17, 15, 1, 1, 14 },
+    };
+    static const uint8_t dot[7] = { 0, 0, 0, 0, 0, 12, 12 };
+    static const uint8_t letterL[7] = { 16, 16, 16, 16, 16, 16, 31 };
+    static const uint8_t letterD[7] = { 30, 17, 17, 17, 17, 17, 30 };
+    if (c >= '0' && c <= '9') return digits[c - '0'];
+    if (c == '.') return dot;
+    if (c == 'L') return letterL;
+    if (c == 'D') return letterD;
+    return NULL;
+}
+
+static void DrawFpsOverlay(void) {
+    extern int Port_Config_GetFpsPosition(void);
+    const int pos = Port_Config_GetFpsPosition();
+    if (pos == 0) return;
+    enum { SCALE = 2, PITCH = 10 * SCALE, MARGIN = 4, LINES = 3 };
+    char line[LINES][12];
+    snprintf(line[0], sizeof(line[0]), "%.1f", sOverlayFps);
+    snprintf(line[1], sizeof(line[1]), "L%.1f", sOverlayLogicMs);
+    snprintf(line[2], sizeof(line[2]), "D%.1f", sOverlayDrawMs);
+    int chars = 0;
+    for (int i = 0; i < LINES; ++i) {
+        const int n = (int)strlen(line[i]);
+        if (n > chars) chars = n;
+    }
+    const float w = (float)((chars * 6 + 3) * SCALE), h = (float)(LINES * PITCH + 2 * SCALE);
+    /* 1 = BOTTOM-LEFT, 2 = BOTTOM-RIGHT, 3 = TOP-LEFT, 4 = TOP-RIGHT */
+    const bool right = pos == 2 || pos == 4, bottom = pos == 1 || pos == 2;
+    const float x0 = right ? (float)VITA_GXM_DISPLAY_W - MARGIN - w : (float)MARGIN;
+    const float y0 = bottom ? (float)VITA_GXM_DISPLAY_H - MARGIN - h : (float)MARGIN;
+    static const float kBox[4] = { 0.0f, 0.0f, 0.0f, 150.0f / 255.0f };
+    static const float kGreen[4] = { 110 / 255.0f, 220 / 255.0f, 130 / 255.0f, 1.0f };
+    static const float kYellow[4] = { 240 / 255.0f, 200 / 255.0f, 80 / 255.0f, 1.0f };
+    static const float kRed[4] = { 240 / 255.0f, 100 / 255.0f, 100 / 255.0f, 1.0f };
+    static const float kWhite[4] = { 230 / 255.0f, 232 / 255.0f, 240 / 255.0f, 1.0f };
+    VitaGxm_ClipNone();
+    VitaGxm_FillRect(x0, y0, w, h, kBox);
+    for (int i = 0; i < LINES; ++i) {
+        const float* color = i > 0 ? kWhite : sOverlayFps >= 59.0f ? kGreen : sOverlayFps >= 50.0f ? kYellow : kRed;
+        float x = x0 + 2 * SCALE;
+        const float y = y0 + 2 * SCALE + (float)(i * PITCH);
+        for (const char* t = line[i]; *t; ++t, x += 6 * SCALE) {
+            const uint8_t* glyph = FpsGlyph(*t);
+            if (!glyph) continue;
+            for (int row = 0; row < 7; ++row)
+                for (int col = 0; col < 5;) {
+                    if (!(glyph[row] & (1u << (4 - col)))) {
+                        ++col;
+                        continue;
+                    }
+                    int end = col + 1;
+                    while (end < 5 && (glyph[row] & (1u << (4 - end)))) ++end;
+                    VitaGxm_FillRect(x + (float)(col * SCALE), y + (float)(row * SCALE), (float)((end - col) * SCALE),
+                                     (float)SCALE, color);
+                    col = end;
+                }
+        }
+    }
+}
+
 void Frontend_PresentAndPace(const uint32_t* top, const uint32_t* bottom) {
     if (!sOpen) return;
     LogPace(top == NULL);
+    const SceUInt64 drawStart = sceKernelGetProcessTimeWide();
     if (top) {
         PortGpuVita_DrawSoftFrame(top);
     } else {
         Port_GpuRenderer_DrawFrame(); /* opens the display scene itself */
         if (!VitaGxm_InDisplayScene()) PortGpuVita_DrawSoftFrame(NULL);
     }
+    sDrawUs += sceKernelGetProcessTimeWide() - drawStart;
+    OverlayAccumulate();
+    DrawFpsOverlay();
     if (bottom) {
         static const float kDim[4] = { 0.0f, 0.0f, 0.0f, 0.6f };
         VitaGxm_ClipNone();
@@ -362,4 +467,5 @@ void Frontend_PresentAndPace(const uint32_t* top, const uint32_t* bottom) {
     }
     VitaGxm_EndDisplay();
     PortGpuVita_TakeShot();
+    sLogicStart = sceKernelGetProcessTimeWide(); /* the next frame's logic runs from here */
 }

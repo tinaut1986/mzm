@@ -78,15 +78,15 @@ bool PortUi_PollBattery(uint8_t* level, bool* charging) {
 
 int PortUi_WifiStrength(void) { return 3; }
 /* The options OPTIONS > DISPLAY offers; the others are left off the page. The PS Vita draws
- * the game itself (port_gpu_vita.c): no FPS counter, GBA colour, grid, vignette, top-border
- * HUD, GBA frame or frame pacing there yet. The PC keeps them all, so its bottom screen stays
- * what the 3DS shows. */
+ * the game itself (port_gpu_vita.c): no GBA colour, grid, vignette, top-border HUD, GBA frame
+ * or frame pacing there yet; its SHOW FPS box is frontend_vita.c's. The PC keeps them all, so
+ * its bottom screen stays what the 3DS shows. */
 bool PortUi_DisplayOptionUsable(int cell) {
 #ifdef __vita__
-    /* Not SHOW FPS (3) nor AUTO-HIDE HUD (4): the latter hides the top screen's HUD while the
-     * bottom screen shows the same, and the Vita has one screen (src/hud.c only reads it on
-     * the 3DS, so the Vita's HUD is always on). */
-    return cell <= 5 && cell != 3 && cell != 4;
+    /* Not AUTO-HIDE HUD (4): it hides the top screen's HUD while the bottom screen shows the
+     * same, and the Vita has one screen (src/hud.c only reads it on the 3DS, so the Vita's HUD
+     * is always on). */
+    return cell <= 5 && cell != 4;
 #else
     (void)cell;
     return true;
@@ -177,8 +177,24 @@ bool PortUi_LocalTime(time_t t, struct tm* out) {
 /* ---- System / renderer ---------------------------------------------------------- */
 
 bool Platform3DS_IsNew3DS(void) { return true; }
+#ifdef __vita__
+/* The DEBUG page's FPS and RENDER: the Vita's frames are measured (frontend_vita.c) and all drawn
+ * by the GPU renderer. */
+double Port_PPU_3DS_CurrentFps(void) {
+    extern float Frontend_Vita_Fps(void);
+    return (double)Frontend_Vita_Fps();
+}
+bool Port_PPU_3DS_LastFrameUsedGpu(void) { return true; }
+const char* PortUi_SystemName(void) { return "VITA"; }
+#else
 double Port_PPU_3DS_CurrentFps(void) { return 60.0; }
 bool Port_PPU_3DS_LastFrameUsedGpu(void) { return false; }
+#ifdef __WIIU__
+const char* PortUi_SystemName(void) { return "WII U"; }
+#else
+const char* PortUi_SystemName(void) { return "PC"; }
+#endif
+#endif
 bool PlatformGpu3DS_IsRecording(void) { return false; }
 bool PlatformGpu3DS_IsPerfRecording(void) { return false; }
 uint32_t PlatformGpu3DS_LastRecTickUs(void) { return 0; }
@@ -411,7 +427,14 @@ void Port_RA_SetEnabled(bool enabled) { (void)enabled; }
 bool Port_RA_IsHardcore(void) { return false; }
 void Port_RA_SetHardcore(bool hardcore) { (void)hardcore; }
 RetroAchievementsStatus Port_RA_GetStatus(void) { return RA_STATUS_DISABLED; }
-const char* Port_RA_GetStatusString(int lang) { (void)lang; return "NOT AVAILABLE ON PC"; }
+const char* Port_RA_GetStatusString(int lang) {
+    (void)lang;
+#ifdef __vita__
+    return "NOT AVAILABLE ON VITA";
+#else
+    return "NOT AVAILABLE ON PC";
+#endif
+}
 const char* Port_RA_GetUsername(void) { return ""; }
 const char* Port_RA_GetLastDebugLog(void) { return ""; }
 void Port_RA_PromptLogin(void) {}
@@ -472,6 +495,63 @@ int FtpServer_Progress(unsigned long long* done, unsigned long long* total) {
     if (total) *total = 0;
     return 0;
 }
+
+/* ---- DEBUG > DEBUG TOOLS (the Vita's debug build) -------------------------------------
+ * The 3DS's scene and perf recorders and its FTP server have no counterpart here: those cells
+ * are left off (PortUi_DebugToolUsable). SCREEN DUMP writes the GPU's picture of the next frame. */
+bool PortUi_DebugToolUsable(int tool) {
+    (void)tool;
+    return false; /* the scene recorder, the perf recorder and the FTP server are the 3DS's */
+}
+
+#ifdef __vita__
+#include <psp2/kernel/sysmem.h>
+#endif
+void PortUi_DebugMemoryLine(char* out, int cap) {
+    if (cap <= 0) return;
+#ifdef __vita__
+    SceKernelFreeMemorySizeInfo info;
+    memset(&info, 0, sizeof(info));
+    info.size = sizeof(info);
+    if (sceKernelGetFreeMemorySize(&info) >= 0) {
+        snprintf(out, (size_t)cap, "RAM %u.%u / CDRAM %u.%u MB FREE", (unsigned)(info.size_user >> 20),
+                 (unsigned)((info.size_user & 0xFFFFF) * 10u >> 20), (unsigned)(info.size_cdram >> 20),
+                 (unsigned)((info.size_cdram & 0xFFFFF) * 10u >> 20));
+        return;
+    }
+#endif
+    out[0] = '\0';
+}
+
+#ifdef PORT_DEBUG_TOOLS
+#include "platform_gpu_3ds.h"
+#include "port_paths.h"
+void PlatformGpu3DS_ToggleRecording(void) {}
+void PlatformGpu3DS_TogglePerfRecording(void) {}
+unsigned PlatformGpu3DS_CycleRecordPreset(void) { return 0; }
+const char* PlatformGpu3DS_RecordPresetLabel(void) { return ""; }
+const char* PlatformGpu3DS_RecordLastFile(void) { return ""; }
+void PlatformGpu3DS_GetStats(PlatformGpu3DSStats* stats) { memset(stats, 0, sizeof(*stats)); }
+void PlatformGpu3DS_DumpScreens(void) {
+#ifdef __vita__
+    extern void PortGpuVita_RequestShot(const char* path);
+    PortGpuVita_RequestShot(PORT_DEBUG_DIR "/mzm-screen-gpu.ppm");
+#endif
+}
+bool FtpServer_Start(void) { return false; }
+void FtpServer_Stop(void) {}
+bool FtpServer_Running(void) { return false; }
+void FtpServer_Stats(unsigned* sent, unsigned* received, bool* connected) {
+    *sent = *received = 0;
+    *connected = false;
+}
+bool Port_Config_DebugFtpOn(void) { return false; }
+void Port_Config_SetDebugFtpOn(bool on) { (void)on; }
+/* SOUND TEST's RetroAchievements unlock sting: the 3DS's own mixer plays it. */
+void Port_MzmAudio_PlayRaUnlockSound(void) {}
+void Port_MzmAudio_StopRaUnlockSound(void) {}
+bool Port_MzmAudio_IsRaUnlockSoundPlaying(void) { return false; }
+#endif
 
 int Port_DspFirm_State(void) { return DSPFIRM_PROMPT_NONE; }
 bool Port_DspFirm_Missing(void) { return false; }

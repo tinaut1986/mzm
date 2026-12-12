@@ -27,6 +27,16 @@ bool PortUi_LocalTime(time_t t, struct tm* out);
  * the page and the others move up. */
 bool PortUi_DisplayOptionUsable(int cell);
 
+/* DEBUG's SYS: this console's name, or NULL for the 3DS's N3DS / O3DS. */
+const char* PortUi_SystemName(void);
+
+/* DEBUG > DEBUG TOOLS (debug builds): whether this console has `tool`. One it does not have is
+ * left off the grid and the others move up. */
+enum { PORT_UI_DEBUG_SCENE_RECORDER, PORT_UI_DEBUG_PERF_RECORDER, PORT_UI_DEBUG_FTP_SERVER };
+bool PortUi_DebugToolUsable(int tool);
+/* DEBUG TOOLS' status line where the 3DS shows its linear heap: this console's free memory. */
+void PortUi_DebugMemoryLine(char* out, int cap);
+
 /* OPTIONS > CONTROLS: the name of remappable slot `slot` (0..9, port/port_input.h; 10 is the
  * C-stick row) on this console's pad, or NULL for the 3DS's names, and whether it has one. A slot
  * without a button reads N/A and ignores taps. */

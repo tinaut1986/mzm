@@ -34,11 +34,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Populated by RoomInitDoors (src/room.c), as in port_ppu_mzm.c's debug warp. */
+/* Populated by RoomInitDoors (src/room.c), as in port_debug_cheats.c's debug warp. */
 extern const struct Door* sAreaDoorsPointers[AREA_ENTRY_COUNT];
 
 /* Cap for the door-table walk: the table ends in a DOOR_TYPE_NONE entry, not a count, and
- * the biggest real one (Chozodia) has 246 doors. Same cap as port_ppu_mzm.c's warp. */
+ * the biggest real one (Chozodia) has 246 doors. Same cap as port_debug_cheats.c's warp. */
 #define PORT_WARP_MAX_DOORS 512
 
 /* ---------------------------------------------------------------------

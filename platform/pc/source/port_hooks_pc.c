@@ -11,8 +11,8 @@
  * the overlay text's (Port_OverlayText_NoteEscapeOam) come from port/gpu, as on the 3DS: with
  * no GPU renderer drawing the frame the margins stay 0 and the tags change nothing. */
 
-/* Debug "force effect" toggles live in the 3DS debug menu; none are set. */
-bool PortPpuMzm_DebugGetForceEffect(unsigned smfBit) { (void)smfBit; return false; }
+/* The debug "force effect" toggles (PortPpuMzm_DebugGetForceEffect) are port/port_debug_cheats.c's:
+ * none is set unless a debug build's DEBUG tab sets one. */
 
 /* No save states on this platform (the Vita has them: port_save_state.c). */
 #ifndef __vita__

@@ -134,7 +134,10 @@ SECTIONS
      the same address within the page on the next page up.  */
   . = DATA_SEGMENT_ALIGN (0x10000, 0x10000);
   /* Vita load segments require 64 KiB alignment and optional headroom for SCE metadata */
-  . += DEFINED(__sce_headroom) ? __sce_headroom : 0;
+  /* mzm: always 16 KiB. vita-elf-create appends its import tables to the code segment, and a
+   * build whose code ended just short of a 64 KiB boundary failed with "segment 1 overlaps"
+   * (the debug build did); --defsym __sce_headroom was not seen here. */
+  . += 0x4000;
   . = ALIGN(0x10000);
   /* Exception handling.  */
   .eh_frame       : ONLY_IF_RW { KEEP (*(.eh_frame)) *(.eh_frame.*) }

@@ -411,7 +411,15 @@ static bool SsReadThumb(uint32_t id, uint16_t* pixels) {
  * names the targets using the ELF of the same build. */
 #ifdef PORT_DEBUG_TOOLS
 
+#ifdef __3DS__
 extern char __start__[], __end__[];   /* image bounds, from 3dsx.ld */
+#define SS_IMAGE_START ((uintptr_t)__start__)
+#define SS_IMAGE_END ((uintptr_t)__end__)
+#else
+/* Other consoles' linker scripts name no image bounds: no word is classed IMAGE there. */
+#define SS_IMAGE_START ((uintptr_t)0)
+#define SS_IMAGE_END ((uintptr_t)0)
+#endif
 extern u8* gRomData;
 extern u32 gRomSize;
 
@@ -453,7 +461,7 @@ static const char* SsClassify(uint32_t v, const SsSpace* spaces, int nSpaces, ch
         }
     }
     if (SsIsGbaAddress(v, gRomSize)) return NULL;
-    if (v >= (uintptr_t)__start__ && v < (uintptr_t)__end__) return "IMAGE";
+    if (v >= SS_IMAGE_START && v < SS_IMAGE_END) return "IMAGE";
     if ((v >= 0x08000000u && v < 0x10000000u) || (v >= 0x14000000u && v < 0x20000000u)) return "HEAP";
     return NULL;
 }
@@ -467,7 +475,7 @@ static void SsWriteCensus(uint32_t id) {
     SsSpace spaces[16];
     const int nSpaces = SsSpaces(spaces);
     fprintf(f, "# state %u, fingerprint %08X, image %p-%p\n", (unsigned)id,
-            (unsigned)SsBuildFingerprint(), (void*)__start__, (void*)__end__);
+            (unsigned)SsBuildFingerprint(), (void*)SS_IMAGE_START, (void*)SS_IMAGE_END);
     for (int i = 0; i < nSpaces; ++i)
         fprintf(f, "S %s %08X %X\n", spaces[i].name, (unsigned)(uintptr_t)spaces[i].base, (unsigned)spaces[i].size);
 
@@ -960,7 +968,7 @@ void Port_SaveState_ServicePending(void) {
         }
         /* Debug warp point (DEBUG -> HERRAMIENTAS), applied between frames
          * rather than from the touch handler, which runs mid-frame. See
-         * PortPpuMzm_DebugApplyPendingWarp in port_ppu_mzm.c. */
+         * PortPpuMzm_DebugApplyPendingWarp in port/port_debug_cheats.c. */
         PortPpuMzm_DebugApplyPendingWarp();
     }
 #endif

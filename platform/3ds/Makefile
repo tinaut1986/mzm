@@ -73,6 +73,7 @@ SRCS_ROOT := \
 	$(ROOT)/port/port_gba_timing.c \
 	$(ROOT)/port/port_debug_log.c \
 	$(ROOT)/port/port_debug_files.c \
+	$(ROOT)/port/port_debug_cheats.c \
 	$(ROOT)/port/port_constructor_init.c \
 	$(ROOT)/port/port_lang.c \
 	$(ROOT)/port/port_lang_gfx.c \

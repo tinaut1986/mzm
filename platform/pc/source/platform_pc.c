@@ -291,6 +291,11 @@ void Platform_PC_AfterVBlank(void) {
      * docs/gpu-renderer-common.md): collected here, drawn when presented. */
     bool gpuFrame = false;
 #ifdef __vita__
+    extern void Frontend_Vita_LogicEnd(void);
+    extern void Frontend_Vita_AddDrawUs(unsigned long long us);
+    extern uint64_t PortGpu_Ticks(void);
+    Frontend_Vita_LogicEnd(); /* SHOW FPS: the game's logic for this frame ends here */
+    const uint64_t collectStart = PortGpu_Ticks();
     if (sWindowOpen && Port_GpuRenderer_IsActive() && Port_GpuRenderer_CanRenderFrame()) {
         /* The WIDE view reads each OAM slot's true position from the tags that go with the OAM
          * it draws (port_wide_view.c). The 3DS merges skipped frames' OAM and their tags
@@ -307,6 +312,7 @@ void Platform_PC_AfterVBlank(void) {
         Port_GpuRenderer_CollectFrame();
         gpuFrame = true;
     }
+    Frontend_Vita_AddDrawUs(PortGpu_Ticks() - collectStart);
 #endif
 #ifdef __vita__
     if (gpuFrame && VitaShotInterval() > 0 && sFrame % VitaShotInterval() == 0 && sFrame >= sShotFirst &&
