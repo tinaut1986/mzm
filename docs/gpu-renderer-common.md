@@ -338,6 +338,19 @@ picture identical.
      `[AUDIO] 10 s: N engine ticks, queue ran dry M times`: ~600 and 0 at 4 fps (shots on).
      The PC keeps the per-frame engine (deterministic traces). Save states made before this
      do not load (the code moved).
+   - 1:1 speed in narrow rooms (Brinstar's shaft at 50-53 fps, D 18 ms, now 60, D 6.6): two
+     costs in CollectBgLayer, both from a view far larger than the GBA's. (1) `WideBgEntry`
+     gave entry 0 past the room's edges, and tile 0 is where the animated graphics start
+     (`ANIMATED_GFX_VRAM_BASE`); Brinstar's steps every 10 frames, so all the masked cells past
+     the edges (~5700 a layer) were redrawn each step. Now `WIDE_ENTRY_NONE`, a cell that is
+     transparent and never stale. (2) The corrections grid was 40x24 blocks, smaller than the
+     Vita's 1:1 view, so every tile asked the three correction lists itself
+     (`BlockGroupNeedsPerTile`, 10 ms); it is sized from `COV_ROWS`/`COV_WORDS` now.
+     What is left at 1:1 there: ~2.3 ms re-checking the visible cells when an animated tile
+     changes (the step-3 walk), 1.3 ms of draw calls.
+   - The Vita log has `[PERF]` lines with each `[VITA] 300 frames` line: the collector's phases
+     and counters (`PortGpu_PerfPhaseAdd`, no-ops before), the draw, and GXM's waits (`queue`
+     is the wait for the display: idle time).
    - The Vita linker script reserves 16 KiB after the code for `vita-elf-create`'s tables:
      the debug build's code ended just short of a 64 KiB boundary and failed with
      "segment 1 overlaps".

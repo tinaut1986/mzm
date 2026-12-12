@@ -11,6 +11,7 @@
 #include <psp2/display.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/modulemgr.h>
+#include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/shacccg.h>
@@ -497,8 +498,13 @@ uint32_t VitaGxm_Submitted(void) { return sSubmitted; }
 
 static uint32_t Completed(void) { return sNotification ? *sNotification : sSubmitted; }
 
+static uint64_t sPerfWaitUs[3]; /* for PortGpuVita_PerfReport: arena, display queue, begin scene */
+uint64_t VitaGxm_PerfWaitUs(int which) { const uint64_t v = sPerfWaitUs[which]; sPerfWaitUs[which] = 0; return v; }
+
 static void WaitCompleted(uint32_t frame) {
+    const SceUInt64 t0 = sceKernelGetProcessTimeWide();
     while ((int32_t)(Completed() - frame) < 0) sceKernelDelayThread(100);
+    sPerfWaitUs[0] += sceKernelGetProcessTimeWide() - t0;
 }
 
 void VitaGxm_WaitIdle(void) { WaitCompleted(sSubmitted); }
@@ -570,7 +576,9 @@ static void SceneState(int width, int height) {
 }
 
 void VitaGxm_BeginTargetScene(VitaGxmTarget* t) {
+    const SceUInt64 t0 = sceKernelGetProcessTimeWide();
     sceGxmBeginScene(sContext, 0, t->target, NULL, NULL, NULL, &t->surface, NULL);
+    sPerfWaitUs[2] += sceKernelGetProcessTimeWide() - t0;
     SceneState(t->width, t->height);
 }
 
@@ -597,7 +605,9 @@ void VitaGxm_EndDisplay(void) {
     sInDisplayScene = false;
     sceGxmPadHeartbeat(&sSurface[sBack], sSync[sBack]);
     const DisplayData data = { sDisplay[sBack].cpu };
+    const SceUInt64 tq = sceKernelGetProcessTimeWide();
     sceGxmDisplayQueueAddEntry(sSync[sFront], sSync[sBack], &data);
+    sPerfWaitUs[1] += sceKernelGetProcessTimeWide() - tq;
     sFront = sBack;
     sBack = (sBack + 1) % DISPLAY_BUFFERS;
     ++sSubmitted;

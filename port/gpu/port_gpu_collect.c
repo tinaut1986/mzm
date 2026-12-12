@@ -1535,6 +1535,10 @@ enum { COV_ROWS = 80, COV_WORDS = 2 };
 #else
 enum { COV_ROWS = 40, COV_WORDS = 1 };
 #endif
+/* CollectBgLayer's corrections grid, in 16x16 room blocks: the same view, plus one for a view
+ * that does not start on a block. Past it every tile asks the three correction lists itself
+ * (BlockGroupNeedsPerTile); at 40x24 the Vita's 1:1 view did, 10 ms a frame. */
+enum { CORR_GRID_W = COV_WORDS * 64 / 2 + 2, CORR_GRID_H = COV_ROWS / 2 + 2 };
 #define COV_BIT(X) (1ull << ((X) & 63))
 #define COV_WORD(ROW, X) covered[(ROW)][(X) >> 6]
 
@@ -1598,18 +1602,25 @@ static WideBgSource WideBgSourceFor(int bgIndex, int scrollX, int scrollY) {
 
 /* The tilemap entry the game would have put in VRAM for screen tile (tx,ty).
  * Outside the room's block map it is 0, like the cleared VRAM there. */
+/* What WideBgEntry gives for a position with no block (past the room's edges): nothing to draw.
+ * It used to be entry 0, tile 0, which is not always blank: the room's animated graphics start
+ * there (ANIMATED_GFX_VRAM_BASE), and Brinstar's step every 10 frames. At 1:1 most of the view
+ * of a narrow room is past its edges, under the masks, and every step made the layer map redraw
+ * all those cells (~5700 a layer in Brinstar's shaft, 14 ms a frame on the Vita). */
+#define WIDE_ENTRY_NONE 0xFFFFu
+
 static inline uint16_t WideBgEntry(const WideBgSource* src, int tx, int ty) {
     ++sPerfCount[PERF_COUNT_WIDE_REBUILT];
     const int ax = src->originTileX + tx;
     const int ay = src->originTileY + ty;
     const int bx = ax >> 1, by = ay >> 1;
-    if (bx < 0 || by < 0 || bx >= src->blocksW || by >= src->blocksH) return 0;
+    if (bx < 0 || by < 0 || bx >= src->blocksW || by >= src->blocksH) return WIDE_ENTRY_NONE;
     const unsigned block = src->blocks[bx + by * src->blocksW];
     /* pTilemap is gTilemap, and the game indexes past it on purpose: blocks
      * 0x400.. land in gCommonTilemap, which sits right after it (hatches,
      * for one, live there -- 0x411..). ewram_symbols.ld keeps that layout:
      * 0x400 room blocks, then 0x100 common ones. */
-    if (block >= 0x500u) return 0;
+    if (block >= 0x500u) return WIDE_ENTRY_NONE;
     return src->tilemap[block * 4u + (unsigned)(ay & 1) * 2u + (unsigned)(ax & 1)];
 }
 
@@ -1637,10 +1648,12 @@ static inline void LayerMapCheckCell(int bg, LayerMapPass* pass, int cellCol, in
     const int bank = (entry >> 12) & 0x0F;
     /* Palette: for 4bpp only the colours the cell's tile uses count (a
      * palette animation usually steps a couple of entries of one bank). */
+    /* A position with no block (WIDE_ENTRY_NONE) has no tile or colours to go stale. */
+    const bool none = (entry == WIDE_ENTRY_NONE);
     const bool stale =
         sLmStateStamp[bg] > cell->stamp || cell->entry != entry || cell->flags != flags ||
-        (bpp8 ? sLmBankStamp[bg][16] > cell->stamp : BgColorsChangedSince(bank, cell->used, cell->stamp)) ||
-        TileChangeStamp(byteOffset, bpp8) > cell->stamp;
+        (!none && ((bpp8 ? sLmBankStamp[bg][16] > cell->stamp : BgColorsChangedSince(bank, cell->used, cell->stamp)) ||
+                   TileChangeStamp(byteOffset, bpp8) > cell->stamp));
     if (!stale) return;
     /* A corrected cell only needs its map texels cleared when they are not
      * already (it was not corrected before, or was never drawn). */
@@ -1653,7 +1666,7 @@ static inline void LayerMapCheckCell(int bg, LayerMapPass* pass, int cellCol, in
         return;
     }
     int slot = LM_TRANSPARENT_SLOT;
-    if (TileHasOpaquePixel(byteOffset, bpp8)) {
+    if (!none && TileHasOpaquePixel(byteOffset, bpp8)) {
         /* Same tile as before under the same layer state (a palette step, an
          * animation frame): the slot it came from still holds that key, so
          * refresh it in place rather than looking it up again -- a palette
@@ -1867,7 +1880,7 @@ static void CollectBgLayer(int bgIndex) {
      * passes below used to ask the three lists again for every TILE of every
      * group they examined -- sixteen linear scans per 32x32 group, in almost
      * every room (any door on screen counts). */
-    enum { CORR_LAYER_FIX = 1, CORR_TANK = 2, CORR_DOOR = 4, CORR_GRID_W = 40, CORR_GRID_H = 24 };
+    enum { CORR_LAYER_FIX = 1, CORR_TANK = 2, CORR_DOOR = 4 };
     uint8_t corrGrid[CORR_GRID_H][CORR_GRID_W];
     const int corrBX0 = (fixOriginTileX + txMin) >> 1; /* arithmetic shift: floor */
     const int corrBY0 = (fixOriginTileY + tyMin) >> 1;
@@ -2197,6 +2210,7 @@ static void CollectBgLayer(int bgIndex) {
             uint16_t entry = (wideSrc.on && !TileInVramWindow(tx, ty))
                                  ? WideBgEntry(&wideSrc, tx, ty)
                                  : (uint16_t)(gVram[mapAddr] | (gVram[mapAddr + 1] << 8));
+            if (entry == WIDE_ENTRY_NONE) continue;
             uint16_t tileId = entry & 0x3FFu;
             bool hflip = (entry & 0x0400u) != 0;
             bool vflip = (entry & 0x0800u) != 0;

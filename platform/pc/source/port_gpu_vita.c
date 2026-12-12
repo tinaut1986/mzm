@@ -133,8 +133,36 @@ bool Port_GpuRenderer_DepthTintEnabled(void) { return sDepthTint; }
 uint64_t PortGpu_Ticks(void) { return (uint64_t)sceKernelGetProcessTimeWide(); }
 uint32_t PortGpu_TicksToUs(uint64_t ticks) { return (uint32_t)ticks; }
 double PortGpu_TicksPerMs(void) { return 1000.0; }
-void PortGpu_PerfPhaseAdd(PerfPhase phase, uint64_t ticks) { (void)phase; (void)ticks; }
-void PortGpu_PerfCountAdd(PerfCounter counter, unsigned count) { (void)counter; (void)count; }
+/* Where a frame's time goes, to the log every 300 frames with the frame rate (frontend_vita.c's
+ * LogPace): the collector's phases and counters (port_gpu_platform.h), this file's draw, and what
+ * GXM waited for (vita_gxm.c: an arena slot the GPU still reads, the display queue -- the wait
+ * for the display, idle time --, a scene to begin). */
+static uint64_t sPerfUs[PERF_PHASE_COUNT];
+static uint64_t sPerfCnt[PERF_COUNT_COUNT];
+static uint64_t sPerfItems, sPerfMapOps;
+void PortGpu_PerfPhaseAdd(PerfPhase phase, uint64_t ticks) { sPerfUs[phase] += ticks; }
+void PortGpu_PerfCountAdd(PerfCounter counter, unsigned count) { sPerfCnt[counter] += count; }
+void PortGpuVita_PerfReport(unsigned frames) {
+    extern uint64_t VitaGxm_PerfWaitUs(int which);
+    const double f = frames ? (double)frames : 1.0;
+    fprintf(stderr, "[PERF] ms/frame: vramdiff %.2f sprites %.2f bg %.2f (tiles %.2f) rest %.2f | apply+maps %.2f items %.2f "
+            "display %.2f | gxm wait arena %.2f queue %.2f begin %.2f | items %.0f mapcells %.0f\n",
+            sPerfUs[PERF_PHASE_VRAM_DIFF] / 1000.0 / f, sPerfUs[PERF_PHASE_SPRITES] / 1000.0 / f,
+            sPerfUs[PERF_PHASE_BG] / 1000.0 / f, sPerfUs[PERF_PHASE_BG_TILES] / 1000.0 / f,
+            sPerfUs[PERF_PHASE_COLLECT_REST] / 1000.0 / f, sPerfUs[PERF_PHASE_DRAW_MAPS] / 1000.0 / f,
+            sPerfUs[PERF_PHASE_DRAW_ITEMS] / 1000.0 / f, sPerfUs[PERF_PHASE_FRAME_END] / 1000.0 / f,
+            VitaGxm_PerfWaitUs(0) / 1000.0 / f, VitaGxm_PerfWaitUs(1) / 1000.0 / f, VitaGxm_PerfWaitUs(2) / 1000.0 / f,
+            sPerfItems / f, sPerfMapOps / f);
+    fprintf(stderr, "[PERF] per frame: lm walk %.2f ms, lm %.2f ms, bg layers %.2f ms, haze %.2f ms, lookups %.0f, decodes %.0f, "
+            "positions %.0f, wide rebuilt %.0f\n",
+            sPerfCnt[PERF_COUNT_LM_WALK_US] / 1000.0 / f, sPerfCnt[PERF_COUNT_LM_US] / 1000.0 / f,
+            sPerfCnt[PERF_COUNT_BG_LAYERS_US] / 1000.0 / f, sPerfCnt[PERF_COUNT_HAZE_US] / 1000.0 / f,
+            sPerfCnt[PERF_COUNT_TILE_LOOKUPS] / f, sPerfCnt[PERF_COUNT_TILE_DECODES] / f,
+            sPerfCnt[PERF_COUNT_TILE_POSITIONS] / f, sPerfCnt[PERF_COUNT_WIDE_REBUILT] / f);
+    memset(sPerfUs, 0, sizeof(sPerfUs));
+    memset(sPerfCnt, 0, sizeof(sPerfCnt));
+    sPerfItems = sPerfMapOps = 0;
+}
 
 const PortGpuTex* PortGpu_PaintTexCreate(int width, int height, uint16_t** outTexels) {
     *outTexels = NULL;
@@ -510,6 +538,7 @@ void Port_GpuRenderer_DrawFrame(void) {
     if (!sFrameCollected) Port_GpuRenderer_CollectFrame();
     sFrameCollected = false;
     const uint64_t tStart = PortGpu_Ticks();
+    for (int li = 0; li < 4; ++li) sPerfMapOps += (uint64_t)sLmOpCount[li];
     AtlasApplyStaged();
 
     const float screenBaseX = (float)CANVAS_FX, screenBaseY = (float)CANVAS_FY, scale = 1.0f;
@@ -526,6 +555,8 @@ void Port_GpuRenderer_DrawFrame(void) {
     sLastBlendTransitions = 0;
     sLastDrawnPixels = 0;
 
+    const uint64_t tItems = PortGpu_Ticks();
+    PortGpu_PerfPhaseAdd(PERF_PHASE_DRAW_MAPS, tItems - tStart);
     VitaGxm_BeginTargetScene(&sCanvas);
     /* The backdrop (BG palette entry 0) everywhere. */
     {
@@ -617,6 +648,9 @@ void Port_GpuRenderer_DrawFrame(void) {
     }
     VitaGxm_EndScene();
     if (sShotPending) sShotDrawn = true;
+    const uint64_t tDisplay = PortGpu_Ticks();
+    PortGpu_PerfPhaseAdd(PERF_PHASE_DRAW_ITEMS, tDisplay - tItems);
+    sPerfItems += (uint64_t)drawCount;
 
     /* Onto the screen: the GBA frame, plus the WIDE margins when this frame has them. */
     const int mx = sWideOn ? PortWide_MarginX() : 0;
@@ -638,6 +672,7 @@ void Port_GpuRenderer_DrawFrame(void) {
     sLastDrawCalls = (uint32_t)drawCount;
     sLastEyesRendered = 1;
     sLastDrawMs = (float)((double)(PortGpu_Ticks() - tStart) / PortGpu_TicksPerMs());
+    PortGpu_PerfPhaseAdd(PERF_PHASE_FRAME_END, PortGpu_Ticks() - tDisplay);
 }
 
 void PortGpuVita_RequestShot(const char* path) {

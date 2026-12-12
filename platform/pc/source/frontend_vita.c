@@ -341,6 +341,8 @@ static void LogPace(bool gpu) {
     if (sFrames == 301) {
         const double ms = (double)(now - sStart) / 1000.0;
         fprintf(stderr, "[VITA] 300 frames in %.0f ms (%.1f fps), %u by the GPU\n", ms, 300000.0 / ms, sGpuFrames);
+        extern void PortGpuVita_PerfReport(unsigned frames);
+        PortGpuVita_PerfReport(sGpuFrames);
         sFrames = 0;
         sGpuFrames = 0;
     }
