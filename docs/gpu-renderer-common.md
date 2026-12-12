@@ -236,7 +236,9 @@ picture identical.
      reach the renderer through `Port_Wide_MergeTags`, which the 3DS calls from its OAM
      merge (port_bios.c); `platform_pc.c` now passes the live tags before each GPU frame.
      Debugging aid: with WIDE the shot pairs also write `fNNNNNN-gpu-wide.ppm` (the whole
-     view), and `mzm-shots.txt` takes `N FIRST LAST` for a frame range.
+     view), and `mzm-shots.txt` takes `N FIRST LAST` for a frame range, or `door N`: every Nth
+     frame of each door transition met in play (after a second of play, for 90 frames), to
+     catch one after loading a save state; a frame the GPU refused writes `-ppuonly.ppm`.
    - Samus's close-up at 1:1 (fixed 2026-12-11): the close-up decompresses its graphics over
      VRAM 0x9000-0xDFFF, and BG1/BG2 (char base 0x4000) take ~360 margin tiles from
      0x9000-0xAFFF, which only 1:1 reaches: rocks and ceiling came out scrambled. The game
@@ -321,6 +323,21 @@ picture identical.
      (`PortUi_DebugMemoryLine`); SYS says VITA (`PortUi_SystemName`). The Vita stubs for
      the 3DS-only tools are in `port_services_pc.c`. Warp checked (Crateria door 1); door 0
      of any area looks like a new game to the game and replays the opening, on every console.
+   - Door tunnels at 1:1, the rest (seen leaving Brinstar room 3, a tall shaft, from its
+     bottom): the frame between LOADING_ROOM and DOOR_TRANSITION has sub mode 0, and
+     `PortPpuMzm_DoorTunnel` called it no tunnel, so BG3 came out whole with its repeats for
+     one frame; it is the tunnel's now. The period drawn follows the tunnel's unwrapped
+     scroll from its first frame instead of staying on the frame. And a view shift with no
+     vertical slide (the old view 160 px up, the new room centred) is spread over the
+     horizontal slide instead of the 3-frame pause, where it moved the hatch 160 px at once.
+   - Sound on the Vita no longer follows the frame rate: the engine ticks on its own thread
+     (`audio_pc.c`, as the 3DS's `port_mzm_audio_3ds.c`) whenever SDL's queue falls under
+     ~50 ms. The game thread holds the engine's lock except from the end of its frame to the
+     overlay's hold (`Audio_PC_GameUnlock` in `Platform_PC_AfterVBlank`); `agbmain` and
+     `CallbackCallVblank` skip `UpdateAudio` on the Vita as on the 3DS. The log has
+     `[AUDIO] 10 s: N engine ticks, queue ran dry M times`: ~600 and 0 at 4 fps (shots on).
+     The PC keeps the per-frame engine (deterministic traces). Save states made before this
+     do not load (the code moved).
    - The Vita linker script reserves 16 KiB after the code for `vita-elf-create`'s tables:
      the debug build's code ended just short of a 64 KiB boundary and failed with
      "segment 1 overlaps".

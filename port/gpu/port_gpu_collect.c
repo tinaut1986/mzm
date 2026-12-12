@@ -1786,15 +1786,40 @@ static void CollectBgLayer(int bgIndex) {
     }
     /* A door tunnel (BG3 during a door transition) is one graphic in a tilemap that repeats
      * every 512x256 px: the Vita's 1:1 view (960x544) reached its copies, scattered over the
-     * black screen. Only one period of the map, centred on the GBA frame, holds the copy the
-     * GBA shows. */
-    if (bgIndex == 3 && sWideOn && PortPpuMzm_DoorTunnel(NULL, NULL, NULL, NULL, NULL) != PORT_DOOR_TUNNEL_NONE) {
-        const int loX = 15 - mapWidthTiles / 2, hiX = loX + mapWidthTiles - 1;
-        const int loY = 10 - mapHeightTiles / 2, hiY = loY + mapHeightTiles - 1;
-        if (txMin < loX) txMin = loX;
-        if (txMax > hiX) txMax = hiX;
-        if (tyMin < loY) tyMin = loY;
-        if (tyMax > hiY) tyMax = hiY;
+     * black screen. Only one period of the map is drawn: the one centred on the GBA frame when
+     * the tunnel comes up, which holds the copy the GBA shows. From then on that period moves
+     * with the tunnel's scroll (unwrapped from the 9-bit register), so the hatch the player
+     * watches stays the same copy all the way: a period fixed on the frame instead swapped it
+     * for the next copy, 256 px away, whenever the game slid the tunnel past the period's edge
+     * (seen on a vertical slide; the GBA's 160 px never shows that far). */
+    if (bgIndex == 3 && sWideOn) {
+        static bool sTunnelOn;
+        static int sTunPrevX, sTunPrevY, sTunUX, sTunUY, sTunLoX, sTunLoY;
+        if (PortPpuMzm_DoorTunnel(NULL, NULL, NULL, NULL, NULL) == PORT_DOOR_TUNNEL_NONE) {
+            sTunnelOn = false;
+        } else {
+            if (!sTunnelOn) {
+                sTunnelOn = true;
+                sTunUX = sTunPrevX = scrollX;
+                sTunUY = sTunPrevY = scrollY;
+                sTunLoX = scrollX / 8 + 15 - mapWidthTiles / 2;
+                sTunLoY = scrollY / 8 + 10 - mapHeightTiles / 2;
+            }
+            /* The 9-bit scroll moves by less than half its range a frame. */
+            sTunUX += ((scrollX - sTunPrevX + 256) & 0x1FF) - 256;
+            sTunUY += ((scrollY - sTunPrevY + 256) & 0x1FF) - 256;
+            sTunPrevX = scrollX;
+            sTunPrevY = scrollY;
+            /* Screen tile t shows map tile startTile + t; floor division of the unwrapped scroll. */
+            const int startUX = sTunUX >= 0 ? sTunUX / 8 : -((7 - sTunUX) / 8);
+            const int startUY = sTunUY >= 0 ? sTunUY / 8 : -((7 - sTunUY) / 8);
+            const int loX = sTunLoX - startUX, hiX = loX + mapWidthTiles - 1;
+            const int loY = sTunLoY - startUY, hiY = loY + mapHeightTiles - 1;
+            if (txMin < loX) txMin = loX;
+            if (txMax > hiX) txMax = hiX;
+            if (tyMin < loY) tyMin = loY;
+            if (tyMax > hiY) tyMax = hiY;
+        }
     }
     /* `covered` is indexed from the range's own start, so it fits however far
      * the view reaches (at most ~54 tiles across, ~32 down). */
@@ -3241,14 +3266,18 @@ static void ComputeWideView(void) {
         }
         /* How far along each axis the tunnel is. The game slides it
          * vertically, pauses, then slides it horizontally, and the view does
-         * the same: an axis the tunnel does not travel on changes during
-         * the pause (vertical) or with the other axis (horizontal), so it
-         * never turns into a diagonal. */
+         * the same. An axis the tunnel does not travel on changes with the
+         * other one: a vertical change with no vertical slide is spread over
+         * the horizontal slide. It used to happen during the pause, three
+         * frames: leaving a tall room from its bottom for one that fits, the
+         * 1:1 view moved the hatch 160 px in those three frames while the
+         * GBA's stands still. Only the hatch is on screen by then, so it
+         * travels on a diagonal. With no slide at all, the pause. */
         const int dx = tunTX - sTunnelX0, dy = tunTY - sTunnelY0;
         float px = dx ? (float)(tunX - sTunnelX0) / (float)dx : -1.0f;
-        float py = dy ? (float)(tunY - sTunnelY0) / (float)dy
-                      : (float)tunPause / (float)PORT_DOOR_TUNNEL_PAUSE_FRAMES;
         if (px < 0.0f) px = (tunPause >= PORT_DOOR_TUNNEL_PAUSE_FRAMES) ? 1.0f : 0.0f;
+        float py = dy ? (float)(tunY - sTunnelY0) / (float)dy
+                 : dx ? px : (float)tunPause / (float)PORT_DOOR_TUNNEL_PAUSE_FRAMES;
         if (px > 1.0f) px = 1.0f;
         if (py > 1.0f) py = 1.0f;
         const WideView* h = &sHeld;

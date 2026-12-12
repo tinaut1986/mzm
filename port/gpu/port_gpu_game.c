@@ -326,6 +326,11 @@ int PortPpuMzm_DoorTunnel(int* outX, int* outY, int* outTargetX, int* outTargetY
     int phase = PORT_DOOR_TUNNEL_NONE;
     if (gSubGameMode1 == SUB_GAME_MODE_LOADING_ROOM && gColorFading.stage >= 3)
         phase = PORT_DOOR_TUNNEL_OLD_ROOM;
+    else if (gSubGameMode1 == 0)
+        /* One frame between leaving the old room and the slide (InitAndLoadGenerics): the
+         * tunnel is still what BG3 shows. Without it that frame drew BG3 as the room's, every
+         * repeat of the tunnel's map at once. */
+        phase = PORT_DOOR_TUNNEL_OLD_ROOM;
     else if (gSubGameMode1 == SUB_GAME_MODE_DOOR_TRANSITION && gColorFading.stage <= 3)
         phase = PORT_DOOR_TUNNEL_SLIDING;
     if (outX) *outX = gBackgroundPositions.doorTransition.x;

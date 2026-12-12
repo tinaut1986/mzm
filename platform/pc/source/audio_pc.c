@@ -67,10 +67,45 @@ static void WavAppend(const short* frames, unsigned int count) {
     sWavFrames += count;
 }
 
+#if defined(__vita__) && !defined(PC_NO_SDL)
+/* The Vita runs the engine on its own thread, as the 3DS does (port_mzm_audio_3ds.c): ticked by
+ * what the sound card has used up, not by the game's frames, so a room that drops the game to 45
+ * fps no longer starves the card (the sound broke up). The music keeps its tempo; the game's own
+ * sound triggers still come at the game's pace. The PC keeps the engine on the game thread, once
+ * a frame, so its replays and traces stay deterministic.
+ *
+ * The lock guards the engine's state (gMusicInfo, the tracks) against the game's own code, which
+ * starts songs and sounds from everywhere. The game thread holds it all the time except while it
+ * presents a frame (Audio_PC_GameUnlock, platform_pc.c), where it mostly waits for the display. */
+#define AUDIO_OWN_THREAD 1
+/* What the card is kept ahead by, in device frames: 3 game frames at 48 kHz, about 50 ms. */
+#define AUDIO_QUEUE_TARGET (AUDIO_DEVICE_RATE * 3 / 60)
+static SDL_mutex* sStateLock;
+static SDL_Thread* sAudioThread;
+static SDL_atomic_t sAudioThreadRun;
+static SDL_threadID sGameThreadId;
+static int sGameLockDepth; /* the game thread's own hold, for Audio_PC_Shutdown */
+
+void Port_AudioStateLock_Acquire(void) {
+    if (!sStateLock) return;
+    SDL_LockMutex(sStateLock);
+    if (SDL_ThreadID() == sGameThreadId) ++sGameLockDepth;
+}
+void Port_AudioStateLock_Release(void) {
+    if (!sStateLock) return;
+    if (SDL_ThreadID() == sGameThreadId) --sGameLockDepth;
+    SDL_UnlockMutex(sStateLock);
+}
+void Audio_PC_GameUnlock(void) { Port_AudioStateLock_Release(); }
+void Audio_PC_GameLock(void) { Port_AudioStateLock_Acquire(); }
+#else
 /* The glue is shared with the 3DS, where the engine runs on its own thread
  * under this lock. Here it runs on the game thread: nothing to lock. */
 void Port_AudioStateLock_Acquire(void) {}
 void Port_AudioStateLock_Release(void) {}
+void Audio_PC_GameUnlock(void) {}
+void Audio_PC_GameLock(void) {}
+#endif
 
 static void OnEngineRate(unsigned int rate) { sPendingRate = rate; }
 
@@ -124,6 +159,11 @@ static void OpenDevice(unsigned int rate) {
 }
 #endif
 
+static void DrainRing(void);
+#ifdef AUDIO_OWN_THREAD
+static int AudioThreadMain(void* data);
+#endif
+
 void Audio_PC_Init(bool openDevice) {
     sWantDevice = openDevice;
 #ifndef PC_NO_SDL
@@ -134,9 +174,28 @@ void Audio_PC_Init(bool openDevice) {
 #endif
     Port_MzmAudio_InitGlue();
     Port_MzmAudio_SetRateHook(OnEngineRate);
+#ifdef AUDIO_OWN_THREAD
+    /* The game thread (this one) takes the lock before the thread exists, and keeps it. */
+    sGameThreadId = SDL_ThreadID();
+    sStateLock = SDL_CreateMutex();
+    if (sStateLock) {
+        Port_AudioStateLock_Acquire();
+        SDL_AtomicSet(&sAudioThreadRun, 1);
+        sAudioThread = SDL_CreateThread(AudioThreadMain, "mzm-audio", NULL);
+        if (!sAudioThread) fprintf(stderr, "[PC] No audio thread: %s\n", SDL_GetError());
+    }
+#endif
 }
 
 void Audio_PC_Shutdown(void) {
+#ifdef AUDIO_OWN_THREAD
+    if (sAudioThread) {
+        SDL_AtomicSet(&sAudioThreadRun, 0);
+        while (sGameLockDepth > 0) Port_AudioStateLock_Release(); /* let a waiting tick finish */
+        SDL_WaitThread(sAudioThread, NULL);
+        sAudioThread = NULL;
+    }
+#endif
 #ifndef PC_NO_SDL
     if (sDevice) SDL_CloseAudioDevice(sDevice);
     sDevice = 0;
@@ -149,6 +208,12 @@ void Audio_PC_Shutdown(void) {
 }
 
 void Audio_PC_BeginFrame(void) {
+#ifdef AUDIO_OWN_THREAD
+    /* The audio thread ticks the engine; without one, a tick a frame here (agbmain no longer
+     * calls UpdateAudio on the Vita). */
+    if (!sAudioThread) Port_MzmAudio_ProduceTick();
+    return;
+#endif
     /* The GBA's sound DMA moves its read position once per frame; the engine
      * mixes from there (Port_MzmAudio_ProduceTick does the same on the 3DS). */
     if (gMusicInfo.unk_E != 0) {
@@ -159,10 +224,57 @@ void Audio_PC_BeginFrame(void) {
 }
 
 void Audio_PC_EndFrame(void) {
+#ifdef AUDIO_OWN_THREAD
+    if (sAudioThread) return;
+#endif
+    if (sWantDevice && sPendingRate && sPendingRate != sDeviceRate) OpenDevice(sPendingRate);
+    DrainRing();
+}
+
+#ifdef AUDIO_OWN_THREAD
+/* Ticks the engine whenever the card's queue falls under AUDIO_QUEUE_TARGET (without a device, 60
+ * times a second, so the game still finds the engine running). */
+static int AudioThreadMain(void* data) {
+    (void)data;
+    SDL_SetThreadPriority(SDL_THREAD_PRIORITY_HIGH);
+    const Uint64 freq = SDL_GetPerformanceFrequency();
+    Uint64 nextTick = SDL_GetPerformanceCounter();
+    /* In the log every 10 s: engine ticks, and how often the card had nothing left (a gap). */
+    Uint64 nextReport = nextTick + freq * 10;
+    unsigned ticks = 0, empty = 0;
+    while (SDL_AtomicGet(&sAudioThreadRun)) {
+        if (sWantDevice && sPendingRate && sPendingRate != sDeviceRate) OpenDevice(sPendingRate);
+        bool due;
+        if (sDevice) {
+            const Uint32 queued = SDL_GetQueuedAudioSize(sDevice) / 4;
+            due = queued < AUDIO_QUEUE_TARGET;
+            if (queued == 0 && ticks > 0) ++empty;
+            if (SDL_GetPerformanceCounter() >= nextReport) {
+                fprintf(stderr, "[AUDIO] 10 s: %u engine ticks, queue ran dry %u times\n", ticks, empty);
+                nextReport += freq * 10;
+                ticks = empty = 0;
+            }
+        } else {
+            const Uint64 now = SDL_GetPerformanceCounter();
+            due = now >= nextTick;
+            if (due) nextTick = (now - nextTick > freq / 4 ? now : nextTick) + freq / 60;
+        }
+        if (!due) {
+            SDL_Delay(2);
+            continue;
+        }
+        Port_MzmAudio_ProduceTick(); /* takes the lock: waits while the game runs its logic */
+        ++ticks;
+        DrainRing();
+    }
+    return 0;
+}
+#endif
+
+/* What the engine produced, to the WAV and the card. */
+static void DrainRing(void) {
     const unsigned int write = Port_MzmAudio_RingWriteIndex();
     unsigned int read = Port_MzmAudio_RingReadIndex();
-
-    if (sWantDevice && sPendingRate && sPendingRate != sDeviceRate) OpenDevice(sPendingRate);
 
     if (sWav) {
         unsigned int r = read;
