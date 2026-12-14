@@ -1287,13 +1287,27 @@ static void NavAdd(float x, float y, float w, float h, uint32_t border) {
 }
 
 /* Drops the controls something was drawn over: their top-left border pixel
- * is no longer the colour it was drawn in. */
+ * is no longer the colour it was drawn in, or a control drawn later covers it.
+ * The pixel test alone is fooled by the press flash: a tap on a modal's control
+ * also lands on the page button under it, both flash in the same colour, and
+ * the covered button's corner sits on the top control's border (DISPLAY over
+ * OPTIONS' PANTALLA and CONTROLES), so it would pass for visible and take the
+ * focus. */
+static bool NavCoveredByLater(int i) {
+    const NavControl* c = &sNav[i];
+    for (int j = i + 1; j < sNavCount; ++j) {
+        const NavControl* o = &sNav[j];
+        if (c->x >= o->x && c->x < o->x + o->w && c->y >= o->y && c->y < o->y + o->h) return true;
+    }
+    return false;
+}
+
 static void NavPrune(void) {
     int n = 0;
     for (int i = 0; i < sNavCount; ++i) {
         const NavControl* c = &sNav[i];
         const uint32_t px = Draw2D_SoftPixel((int)ceilf(c->x - 0.5f), (int)ceilf(c->y - 0.5f));
-        if ((px & 0x00FFFFFFu) == (c->border & 0x00FFFFFFu)) sNav[n++] = *c;
+        if ((px & 0x00FFFFFFu) == (c->border & 0x00FFFFFFu) && !NavCoveredByLater(i)) sNav[n++] = *c;
     }
     sNavCount = n;
 }
