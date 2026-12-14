@@ -7,6 +7,8 @@
 #define WIIU_DATA_DIR "fs:/vol/external01/wiiu/apps/mzm"
 /* stdout and stderr of the last run, in that folder, each line timed. */
 #define WIIU_LOG_FILE "mzm-log.txt"
+/* The debug build (DEBUG_TOOLS=1) moves the previous run's log here. */
+#define WIIU_LOG_PREVIOUS_FILE "mzm-log-previous.txt"
 /* When this replay (platform/pc/replays format) is in that folder, it drives
  * the game instead of the controls. */
 #define WIIU_REPLAY_FILE "mzm-replay.txt"

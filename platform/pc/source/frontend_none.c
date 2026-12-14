@@ -19,6 +19,7 @@ uint16_t Frontend_Poll(bool* quit) {
 }
 
 bool Frontend_TakeLayoutChanged(void) { return false; }
+bool Frontend_DebugComboHeld(void) { return false; }
 bool Frontend_ShowsBottom(void) { return false; }
 void Frontend_PumpTouch(void) {}
 

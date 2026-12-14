@@ -17,6 +17,11 @@ void Frontend_Close(void);
  * controller; sets *quit when the window was closed or Esc pressed. */
 uint16_t Frontend_Poll(bool* quit);
 
+/* True while the debug snapshot combo is held: ZL+ZR on the GamePad (the
+ * triggers of a PC controller), or both sticks pressed in. None of them is a
+ * game button. */
+bool Frontend_DebugComboHeld(void);
+
 /* True once after F2 changed the screen layout (the UI must be redrawn). */
 bool Frontend_TakeLayoutChanged(void);
 

@@ -18,6 +18,18 @@ u8 gIwram[0x8000];
  * of the link order; when they were not, the copy missed the OBJ palette and
  * the clear overwrote whatever followed gBgPltt. */
 u16 gPaletteRam[512] __attribute__((aligned(4)));
+
+#ifdef PORT_EWRAM_SYMBOLS_H
+/* The ewram_symbols.ld symbols defined here instead of by the linker (the Wii
+ * U, see platform/pc/Makefile): in the unit that defines gEwram and
+ * gPaletteRam, so the assembler makes each one an offset into .bss, which the
+ * loader relocates, not an absolute address. */
+#define PORT_LINKER_SYMBOL(name, value) \
+    __asm__(".globl " #name "\n\t.type " #name ", @object\n\t.set " #name ", " #value);
+#include PORT_EWRAM_SYMBOLS_H
+#undef PORT_LINKER_SYMBOL
+#endif
+
 u16 gOamMem[0x400 / 2];
 u8 gVram[0x18000];
 u8 gSramMem[0x10000];

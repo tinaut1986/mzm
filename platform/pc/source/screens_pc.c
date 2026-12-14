@@ -119,7 +119,12 @@ bool Screens_Open(int scale, ScreensLayout layout) {
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
 #ifdef __WIIU__
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0"); /* the touch screen arrives as SDL_FINGER* */
-    SDL_SetHint(SDL_HINT_RENDER_VSYNC, "0");
+    /* Swap at the screen's refresh (GX2 swap interval 1). With 0 the console
+     * flips to the new picture while the TV is still scanning out the old one,
+     * which tears when the camera scrolls; Cemu does not show it. Only one
+     * window swaps per frame (see CreateLayout), so this does not halve the
+     * frame rate, and PaceFrame's 59.73 Hz stays below the TV's 60 Hz. */
+    SDL_SetHint(SDL_HINT_RENDER_VSYNC, "1");
 #endif
     return CreateLayout(layout);
 }

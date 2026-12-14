@@ -16,7 +16,11 @@
 #include "port_bottom_ui.h"
 #include "port_draw2d.h"
 #include "audio_pc.h"
-#include "port_remote.h"
+#if defined(__WIIU__) && defined(PORT_WIIU_DEBUG)
+#include "structs/connection.h"
+#include "structs/samus.h"
+#include <sys/stat.h>
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -86,7 +90,7 @@ void Platform_PC_Cleanup(void) {
     /* A save still being written (src/sram/sram.c writes it from a thread) reaches mzm.sav. */
     extern void Port_FlushSramWait(void);
     Port_FlushSramWait();
-    Remote_Shutdown();
+    Trace_RecordEnd(sFrame);
     Trace_Close();
     Audio_PC_Shutdown();
     Frontend_Close();
@@ -146,8 +150,6 @@ u16 Platform_PC_PollKeys(void) {
     } else {
         sFrameKeys = liveKeys;
     }
-    /* A remote "keys" command (port_remote.h; nothing without REMOTE=1). */
-    sFrameKeys |= Remote_Keys();
     Trace_RecordKeys(sFrame, sFrameKeys);
     /* REG_KEY_INPUT is active low */
     gba_write16(REG_KEY_INPUT, (u16)((~sFrameKeys) & 0x03FF));
@@ -190,6 +192,53 @@ static void LogStateCrcs(void) {
 }
 #endif
 
+#if defined(__WIIU__) && defined(PORT_WIIU_DEBUG)
+/* The debug session (main_pc.c): its recording and trace reach the SD card
+ * every 600 frames, and the debug combo (ZL+ZR) saves a snapshot into the
+ * session folder -- the picture the PPU made, the GamePad's screen and the
+ * game's memories (the same files as --dump on the PC, for gba_dump) -- with
+ * a line in the log and a comment in the recording at that frame. */
+static void DebugSessionFrame(void) {
+    static bool sComboWasHeld;
+    static unsigned sSnapshots;
+    bool held;
+
+    if (!gPcOptions.debugSessionDir) return;
+    if (sFrame % 600 == 0) {
+        Trace_RecordEnd(sFrame);
+        Trace_Flush();
+    }
+    held = Frontend_DebugComboHeld();
+    if (held && !sComboWasHeld) {
+        char dir[320], path[360], note[96];
+        bool ok;
+        sSnapshots++;
+        snprintf(dir, sizeof(dir), "%s/snap-%02u-frame-%u", gPcOptions.debugSessionDir, sSnapshots, (unsigned)sFrame);
+        mkdir(dir, 0777);
+        snprintf(path, sizeof(path), "%s/top.ppm", dir);
+        ok = Trace_WritePpm(path, sFramebuffer);
+        if (BottomActive()) {
+            snprintf(path, sizeof(path), "%s/bottom.ppm", dir);
+            ok = Trace_WritePpmSized(path, sBottomFramebuffer, 320, 240) && ok;
+        }
+        ok = Trace_DumpMemory(dir, sFrame) && ok;
+        snprintf(note, sizeof(note), "snapshot %u at frame %u", sSnapshots, (unsigned)sFrame);
+        Trace_RecordComment(note);
+        Trace_RecordEnd(sFrame);
+        Trace_Flush();
+        printf("[Debug] Snapshot %u at frame %u: mode %02X/%02X area %u room %u x %u y %u energy %u -> %s%s\n",
+               sSnapshots, (unsigned)sFrame, (unsigned)(uint8_t)gMainGameMode, (unsigned)(uint8_t)gSubGameMode1,
+               (unsigned)gCurrentArea, (unsigned)gCurrentRoom, (unsigned)gSamusData.xPosition,
+               (unsigned)gSamusData.yPosition, (unsigned)gEquipment.currentEnergy, dir,
+               ok ? "" : " (some files could not be written)");
+        fflush(stdout);
+        snprintf(note, sizeof(note), "%u SAVED ON THE SD CARD.", sSnapshots);
+        Port_BottomUI_ShowNotice(ok ? "DEBUG SNAPSHOT" : "SNAPSHOT FAILED", ok ? note : "CHECK THE SD CARD.");
+    }
+    sComboWasHeld = held;
+}
+#endif
+
 void Platform_PC_AfterVBlank(void) {
     int i;
 
@@ -201,9 +250,11 @@ void Platform_PC_AfterVBlank(void) {
     if (BottomActive()) RenderBottom();
     Trace_LogFrame(sFrame, sFrameKeys, sRenderEveryFrame ? sFramebuffer : NULL,
                    BottomActive() ? sBottomFramebuffer : NULL);
-    Remote_FrameHook(sFramebuffer, BottomActive() ? sBottomFramebuffer : NULL, sFrame);
 #ifdef __WIIU__
     LogStateCrcs();
+#endif
+#if defined(__WIIU__) && defined(PORT_WIIU_DEBUG)
+    DebugSessionFrame();
 #endif
 
     for (i = 0; i < gPcOptions.shotCount; ++i) {

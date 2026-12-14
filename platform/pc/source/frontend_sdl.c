@@ -126,6 +126,16 @@ uint16_t Frontend_Poll(bool* quit) {
     return sKeyboardKeys | ControllerKeys();
 }
 
+bool Frontend_DebugComboHeld(void) {
+    const int kPressed = 16000;
+    if (!sController) return false;
+    if (SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > kPressed &&
+        SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > kPressed)
+        return true;
+    return SDL_GameControllerGetButton(sController, SDL_CONTROLLER_BUTTON_LEFTSTICK) &&
+           SDL_GameControllerGetButton(sController, SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+}
+
 bool Frontend_TakeLayoutChanged(void) {
     bool changed = sLayoutChanged;
     sLayoutChanged = false;

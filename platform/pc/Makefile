@@ -145,32 +145,20 @@ CHANNEL ?=
 WIIU_DEFS := -DUPDATER_PLATFORM=\"wiiu\" -DUPDATER_ASSET_SUFFIX=\".wuhb\" $(if $(filter beta,$(CHANNEL)),-DMZM_PORT_BETA=1)
 endif
 
-# The debug build, as on the 3DS: make OS_TARGET=wiiu DEBUG_TOOLS=1. For now it means remote
-# debugging (below) and nothing else. Published builds never set it.
+# The debug build, as on the 3DS: make OS_TARGET=wiiu DEBUG_TOOLS=1. It means the offline debug
+# session (main_pc.c: the player's input and a trace recorded to the SD card, ZL+ZR snapshots;
+# PORT_WIIU_DEBUG). It never connects to anything by itself. Published builds never set it.
 DEBUG_TOOLS ?= 0
 ifeq ($(DEBUG_TOOLS),1)
-  REMOTE := 1
+  DEBUG_DEFS := -DPORT_WIIU_DEBUG
 else ifneq ($(DEBUG_TOOLS),0)
   $(error Unknown DEBUG_TOOLS '$(DEBUG_TOOLS)' -- expected '0' or '1')
-endif
-
-# Remote debugging for testers' consoles (source/port_remote.c, tools/wiiu-remote/):
-# REMOTE=1 (or DEBUG_TOOLS=1) builds it in, and even then it stays off without remote.txt on the SD card.
-# Published builds never set it. Only main_pc.c, platform_pc.c and port_updater_wiiu.c look at the macro;
-# they depend on $(BUILD)/remote-flag, which changes when REMOTE does.
-REMOTE ?= 0
-ifeq ($(REMOTE),1)
-  REMOTE_DEFS := -DPORT_REMOTE
-  REMOTE_SRCS := $(CURDIR)/source/port_remote.c
-  ifneq ($(filter linux linux-ppc,$(OS_TARGET)),)
-    SDL_LIBS += -lcurl
-  endif
 endif
 
 CPPFLAGS := \
 	-DMZM_PORT_VERSION=\"$(PORT_VERSION)\" \
 	$(WIIU_DEFS) \
-	$(REMOTE_DEFS) \
+	$(DEBUG_DEFS) \
 	-DPORT_NATIVE \
 	-DNON_MATCHING=1 \
 	-DPLATFORM_PC \
@@ -188,7 +176,26 @@ CPPFLAGS := \
 # Extra EWRAM-offset symbols (see ewram_symbols.ld) injected additively via
 # --defsym instead of -T, since a bare -T script (no SECTIONS/INSERT) replaces
 # the default linker script wholesale.
+ifeq ($(OS_TARGET),wiiu)
+# An offset --defsym (gTilemap = gEwram + 0x4000) comes out as an absolute
+# symbol, and an RPX's absolute symbols are not relocated: the console loads
+# the data elsewhere than the link address, so every access through those
+# symbols hit other memory (Cemu loads it at the link address, so it worked
+# there). On the Wii U port_gba_mem.c defines them with .set next to gEwram
+# and gPaletteRam, from this header, so they stay relative to .bss.
+EWRAM_DEFSYMS :=
+EWRAM_SYMBOLS_H := $(BUILD)/ewram_symbols_wiiu.h
+.DEFAULT_GOAL := all
+$(EWRAM_SYMBOLS_H): $(CURDIR)/ewram_symbols.ld
+	@mkdir -p $(dir $@)
+	@sed -n 's/^\([A-Za-z0-9_]*\) = \([A-Za-z0-9_]*\)\(.*\);$$/PORT_LINKER_SYMBOL(\1, \2\3)/p' $< > $@
+$(BUILD)/root/port/port_gba_mem.o: $(EWRAM_SYMBOLS_H)
+$(BUILD)/root/port/port_gba_mem.o: CPPFLAGS += -DPORT_EWRAM_SYMBOLS_H=\"ewram_symbols_wiiu.h\" -I$(BUILD)
+# gEwram and gPaletteRam in .bss, not common symbols, which .set cannot add an offset to.
+$(BUILD)/root/port/port_gba_mem.o: CFLAGS += -fno-common
+else
 EWRAM_DEFSYMS := $(shell sed -n 's/^\([A-Za-z0-9_]*\) = \([A-Za-z0-9_]*\)\(.*\);$$/-Wl,--defsym,$(SYM_PREFIX)\1=$(SYM_PREFIX)\2\3/p' $(CURDIR)/ewram_symbols.ld | tr -d ' ')
+endif
 
 LDFLAGS := $(OS_LDFLAGS) $(EWRAM_DEFSYMS) $(SDL_LIBS) -lm
 
@@ -247,7 +254,6 @@ SRCS_PC := \
 	$(FRONTEND_SRCS) \
 	$(CURDIR)/source/audio_pc.c \
 	$(CURDIR)/source/port_trace_pc.c \
-	$(REMOTE_SRCS) \
 	$(OS_SRCS)
 
 OBJS_ROOT := $(patsubst $(ROOT)/%.c, $(BUILD)/root/%.o, $(SRCS_ROOT))
@@ -272,6 +278,8 @@ $(ELF): $(OBJS)
 	@$(CC) $(CFLAGS) -o $@ @$(patsubst $(CURDIR)/%,%,$(BUILD))/objects.rsp $(LDFLAGS)
 
 $(TARGET): $(ELF)
+	@abs=$$($(DEVKITPPC)/bin/powerpc-eabi-readelf -sW $< | awk '$$4=="OBJECT" && $$7=="ABS" {print $$8}'); \
+	  if [ -n "$$abs" ]; then echo "Absolute data symbols, not relocated on the console:" $$abs; exit 1; fi
 	@$(DEVKITPRO)/tools/bin/elf2rpl $< $@
 	@echo "Build successful: $(CURDIR)/$@"
 
@@ -339,11 +347,11 @@ $(VERSION_STAMP):
 	@touch $@
 $(BUILD)/ui/port/ui/port_bottom_ui.o: $(VERSION_STAMP)
 
-# Rewritten only when REMOTE changes, so the two files that look at it rebuild then.
-$(BUILD)/remote-flag: FORCE
+# Rewritten only when DEBUG_TOOLS changes, so the files that look at it rebuild then.
+$(BUILD)/debug-flag: FORCE
 	@mkdir -p $(dir $@)
-	@echo "$(REMOTE)" | cmp -s - $@ || echo "$(REMOTE)" > $@
-$(BUILD)/pc/source/main_pc.o $(BUILD)/pc/source/platform_pc.o $(BUILD)/pc/source/port_updater_wiiu.o: $(BUILD)/remote-flag
+	@echo "$(DEBUG_TOOLS)" | cmp -s - $@ || echo "$(DEBUG_TOOLS)" > $@
+$(BUILD)/pc/source/main_pc.o $(BUILD)/pc/source/platform_pc.o $(BUILD)/pc/source/port_updater_wiiu.o $(BUILD)/pc/source/frontend_sdl.o $(BUILD)/pc/source/wiiu_support.o: $(BUILD)/debug-flag
 .PHONY: FORCE
 FORCE:
 

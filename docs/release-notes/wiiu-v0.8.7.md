@@ -1,0 +1,2 @@
+- Fixes the graphical glitches on real Wii U consoles: wrong sprite colours, broken tiles, and falling through the floor at the start of Brinstar. Cemu was not affected.
+- The picture no longer tears while the screen scrolls: each frame is now shown in step with the TV.

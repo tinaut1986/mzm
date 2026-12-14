@@ -1,0 +1,2 @@
+- The log file (mzm-log.txt) now starts with the ROM and the console used, and keeps a few extra checks while you play, so bug reports are easier to follow. Please attach it when you report a problem.
+- No gameplay changes yet: the glitches reported on real Wii U consoles are still being investigated.
