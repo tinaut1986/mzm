@@ -208,10 +208,10 @@ void PortGpu_PaintTexDelete(const PortGpuTex* tex) {
 /* ---- the draw half ---- */
 
 /* The GBA pixel's size on screen: PIXEL PERFECT X3 (style 0), X2 (3), 1:1 (4); SCALED and BLUR
- * (1, 2) fill the 544 rows, 3.4x. */
+ * (1, 2) fill the 544 rows, 3.4x. X2 and 1:1 are for play only: menus and scenes draw at X3
+ * (PortWide_VitaDisplayStyle). */
 static float StyleScale(void) {
-    extern int Port_Config_Get3DSDisplayStyle(void);
-    switch (Port_Config_Get3DSDisplayStyle()) {
+    switch (PortWide_VitaDisplayStyle()) {
         case 0: return 3.0f;
         case 3: return 2.0f;
         case 4: return 1.0f;

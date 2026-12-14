@@ -34,6 +34,12 @@ bool PortWide_SceneActive(void);
 int PortWide_MarginX(void);
 int PortWide_MarginY(void);
 
+#ifdef __vita__
+/* The display style the Vita draws this frame with: the setting, except that PIXEL PERFECT X2
+ * and 1:1 become X3 outside play (menus, scenes, cutscenes). */
+int PortWide_VitaDisplayStyle(void);
+#endif
+
 /* Whether the frame that was just drawn actually shows the widened view. The
  * GPU renderer sets it every frame; the CPU fallback clears it. Screen-space
  * effects read it to know how big the picture is. */

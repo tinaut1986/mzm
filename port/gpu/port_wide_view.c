@@ -90,24 +90,40 @@ bool PortWide_SceneActive(void) {
 
 static bool ViewActive(void) { return PortWide_GameActive() || PortWide_SceneActive(); }
 
+#ifdef __vita__
+/* PIXEL PERFECT X2 and 1:1 apply to play only (GM_INGAME and the title screen's demos, which
+ * run the same handler). Everything else -- the intro, title, file select, the map and pause
+ * screens, game over, cutscenes, escapes, credits -- is drawn at X3: those are made for the
+ * GBA's frame, and at 2x or 1x they sit small in the middle of the screen. */
+int PortWide_VitaDisplayStyle(void) {
+    const int style = Port_Config_Get3DSDisplayStyle();
+    if (style != STYLE_PIXEL_PERFECT_X2 && style != STYLE_PIXEL_PERFECT_X1) return style;
+    return gMainGameMode == GM_INGAME || gMainGameMode == GM_DEMO ? style : STYLE_PIXEL_PERFECT;
+}
+#endif
+
 int PortWide_MarginX(void) {
     if (!ViewActive()) return 0;
 #ifdef __vita__
-    if (Port_Config_Get3DSDisplayStyle() == STYLE_PIXEL_PERFECT_X2) return MARGIN_X_PIXEL_PERFECT_X2;
-    if (Port_Config_Get3DSDisplayStyle() == STYLE_PIXEL_PERFECT_X1) return MARGIN_X_PIXEL_PERFECT_X1;
+    const int style = PortWide_VitaDisplayStyle();
+    if (style == STYLE_PIXEL_PERFECT_X2) return MARGIN_X_PIXEL_PERFECT_X2;
+    if (style == STYLE_PIXEL_PERFECT_X1) return MARGIN_X_PIXEL_PERFECT_X1;
+#else
+    const int style = Port_Config_Get3DSDisplayStyle();
 #endif
-    return Port_Config_Get3DSDisplayStyle() == STYLE_PIXEL_PERFECT ? MARGIN_X_PIXEL_PERFECT
-                                                                   : MARGIN_X_SCALED;
+    return style == STYLE_PIXEL_PERFECT ? MARGIN_X_PIXEL_PERFECT : MARGIN_X_SCALED;
 }
 
 int PortWide_MarginY(void) {
     if (!ViewActive()) return 0;
 #ifdef __vita__
-    if (Port_Config_Get3DSDisplayStyle() == STYLE_PIXEL_PERFECT_X2) return MARGIN_Y_PIXEL_PERFECT_X2;
-    if (Port_Config_Get3DSDisplayStyle() == STYLE_PIXEL_PERFECT_X1) return MARGIN_Y_PIXEL_PERFECT_X1;
+    const int style = PortWide_VitaDisplayStyle();
+    if (style == STYLE_PIXEL_PERFECT_X2) return MARGIN_Y_PIXEL_PERFECT_X2;
+    if (style == STYLE_PIXEL_PERFECT_X1) return MARGIN_Y_PIXEL_PERFECT_X1;
+#else
+    const int style = Port_Config_Get3DSDisplayStyle();
 #endif
-    return Port_Config_Get3DSDisplayStyle() == STYLE_PIXEL_PERFECT ? MARGIN_Y_PIXEL_PERFECT
-                                                                   : MARGIN_Y_SCALED;
+    return style == STYLE_PIXEL_PERFECT ? MARGIN_Y_PIXEL_PERFECT : MARGIN_Y_SCALED;
 }
 
 void PortWide_SetFrameDrawn(bool drawn) { sFrameDrawn = drawn; }
