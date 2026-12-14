@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #ifdef __WIIU__
 #include <gx2/event.h>
+#include "port_gpu_wiiu.h"
 #endif
 
 #define TOP_W 240
@@ -23,7 +24,18 @@ typedef struct {
     SDL_Texture* top;     /* NULL when this window does not show the game */
     SDL_Texture* bottom;  /* NULL when this window does not show the UI */
     SDL_Rect topRect, bottomRect; /* where each one is drawn, in window pixels */
+#ifdef __WIIU__
+    SDL_Texture* canvas; /* the GPU renderer's (Screens_GpuCanvas); the TV's window only */
+    void* canvasImage;
+    int canvasPitch;
+#endif
 } ScreenWindow;
+
+#ifdef __WIIU__
+/* The GPU renderer's canvas: as big as port_gpu_wiiu.c's CANVAS_W x CANVAS_H. */
+enum { CANVAS_TEX_W = 1024, CANVAS_TEX_H = 576 };
+static unsigned sCanvasGeneration;
+#endif
 
 static ScreenWindow sMain, sSecond;
 static ScreensLayout sLayout;
@@ -56,6 +68,23 @@ static bool CreateWindow(ScreenWindow* sw, const char* title, int w, int h, Uint
     if (withTop) {
         sw->top = SDL_CreateTexture(sw->renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, TOP_W, TOP_H);
         if (!sw->top) goto fail;
+#ifdef __WIIU__
+        /* The canvas the GPU renderer draws into: SDL's Wii U textures are linear surfaces the
+         * GPU can also draw into, and a lock hands over where it is (SDL_rtexture_wiiu.c). */
+        sw->canvas = SDL_CreateTexture(sw->renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING,
+                                       CANVAS_TEX_W, CANVAS_TEX_H);
+        if (sw->canvas) {
+            SDL_SetTextureBlendMode(sw->canvas, SDL_BLENDMODE_NONE);
+            if (SDL_LockTexture(sw->canvas, NULL, &sw->canvasImage, &sw->canvasPitch) == 0) {
+                SDL_UnlockTexture(sw->canvas);
+                ++sCanvasGeneration;
+            } else {
+                SDL_DestroyTexture(sw->canvas);
+                sw->canvas = NULL;
+            }
+        }
+        if (!sw->canvas) fprintf(stderr, "[Screens] No GPU canvas: %s\n", SDL_GetError());
+#endif
     }
     if (withBottom) {
         sw->bottom = SDL_CreateTexture(sw->renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING,
@@ -69,6 +98,11 @@ fail:
 }
 
 static void DestroyWindow(ScreenWindow* sw) {
+#ifdef __WIIU__
+    if (sw->canvas) SDL_DestroyTexture(sw->canvas);
+    sw->canvas = NULL;
+    sw->canvasImage = NULL;
+#endif
     if (sw->top) SDL_DestroyTexture(sw->top);
     if (sw->bottom) SDL_DestroyTexture(sw->bottom);
     if (sw->renderer) SDL_DestroyRenderer(sw->renderer);
@@ -184,6 +218,15 @@ static void PlaceRects(ScreenWindow* sw, bool second) {
             break;
         default:
             sw->topRect = (SDL_Rect){ ox, oy, TOP_W * scale, TOP_H * scale };
+#ifdef __WIIU__
+            /* The game alone on the TV: where the display style puts it, as the GPU frames. */
+            {
+                float bx, by, fs;
+                bool smooth;
+                PortGpuWiiu_FrameRect(&bx, &by, &fs, &smooth);
+                sw->topRect = (SDL_Rect){ (int)bx, (int)by, (int)(TOP_W * fs + 0.5f), (int)(TOP_H * fs + 0.5f) };
+            }
+#endif
             break;
     }
 }
@@ -343,6 +386,14 @@ static void PresentWindow(ScreenWindow* sw, bool second, const uint32_t* top, co
     SDL_SetRenderDrawColor(sw->renderer, 0, 0, 0, 255);
     SDL_RenderClear(sw->renderer);
     if (sw->top && top) {
+#ifdef __WIIU__
+        {
+            float bx, by, fs;
+            bool smooth;
+            PortGpuWiiu_FrameRect(&bx, &by, &fs, &smooth);
+            SDL_SetTextureScaleMode(sw->top, smooth && !second ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+        }
+#endif
         SDL_UpdateTexture(sw->top, NULL, top, TOP_W * (int)sizeof(uint32_t));
         SDL_RenderCopy(sw->renderer, sw->top, NULL, &sw->topRect);
     }
@@ -358,3 +409,46 @@ void Screens_Present(const uint32_t* top, const uint32_t* bottom) {
     PresentWindow(&sMain, false, top, bottom);
     PresentWindow(&sSecond, true, top, bottom);
 }
+
+#ifdef __WIIU__
+bool Screens_GpuCanvas(void** image, int* width, int* height, int* pitchBytes, unsigned* generation) {
+    if (!sMain.canvas || !sMain.canvasImage) return false;
+    *image = sMain.canvasImage;
+    *width = CANVAS_TEX_W;
+    *height = CANVAS_TEX_H;
+    *pitchBytes = sMain.canvasPitch;
+    *generation = sCanvasGeneration;
+    return true;
+}
+
+void Screens_PresentCanvas(const float src[4], const float dst[4], const float frame[4], bool smooth,
+                           const uint32_t* bottom) {
+    ScreenWindow* sw = &sMain;
+    if (!sw->window || !sw->canvas) {
+        Screens_Present(NULL, bottom);
+        return;
+    }
+    PlaceRects(sw, false);
+    SDL_SetRenderDrawColor(sw->renderer, 0, 0, 0, 255);
+    SDL_RenderClear(sw->renderer);
+    SDL_Rect s;
+    SDL_FRect d;
+    if (sLayout == SCREENS_TWO_WINDOWS || sLayout == SCREENS_GAME_ONLY) {
+        s = (SDL_Rect){ (int)src[0], (int)src[1], (int)src[2], (int)src[3] };
+        d = (SDL_FRect){ dst[0], dst[1], dst[2], dst[3] };
+    } else {
+        s = (SDL_Rect){ (int)frame[0], (int)frame[1], (int)frame[2], (int)frame[3] };
+        d = (SDL_FRect){ (float)sw->topRect.x, (float)sw->topRect.y, (float)sw->topRect.w, (float)sw->topRect.h };
+        smooth = false;
+    }
+    SDL_SetTextureScaleMode(sw->canvas, smooth ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+    SDL_RenderCopyF(sw->renderer, sw->canvas, &s, &d);
+    if (sw->bottom && bottom) {
+        SDL_UpdateTexture(sw->bottom, NULL, bottom, BOTTOM_W * (int)sizeof(uint32_t));
+        SDL_RenderCopy(sw->renderer, sw->bottom, NULL, &sw->bottomRect);
+    }
+    if (sReadbackWindow == 0) Readback(sw);
+    SDL_RenderPresent(sw->renderer);
+    PresentWindow(&sSecond, true, NULL, bottom);
+}
+#endif

@@ -10,6 +10,7 @@
  */
 #include "port_gpu_renderer.h"
 #include "port_gpu_internal.h"
+#include "port_gpu_vram.h"
 #include "port_gpu_platform.h"
 #include "port_stereo_depth.h"
 #include "port_cutscene_depth.h"
@@ -1223,8 +1224,7 @@ static uint16_t DecodeTileTexels(int slot, const uint8_t* src, bool bpp8, const 
         uint16_t used = 0;
         for (int row = 0; row < 8; ++row) {
             const uint8_t* rowSrc = src + (vflip ? (7 - row) : row) * 4;
-            const uint32_t bits = (uint32_t)rowSrc[0] | ((uint32_t)rowSrc[1] << 8) |
-                                  ((uint32_t)rowSrc[2] << 16) | ((uint32_t)rowSrc[3] << 24);
+            const uint32_t bits = PortGpu_GbaTileRow4(rowSrc);
             for (int col = 0; col < 8; ++col) used |= (uint16_t)(1u << ((bits >> (col * 4)) & 0x0Fu));
             AtlasTexel* dst = &blockBase[row * 8];
             if (!hflip) {
@@ -1243,7 +1243,7 @@ static uint16_t DecodeTileTexels(int slot, const uint8_t* src, bool bpp8, const 
             const uint8_t* rowSrc = src + srcRow * 4;
             for (int col = 0; col < 8; ++col) {
                 int srcCol = hflip ? (7 - col) : col;
-                uint8_t byte = rowSrc[srcCol / 2];
+                uint8_t byte = PortGpu_GbaByte(rowSrc, (uint32_t)(srcCol / 2));
                 uint8_t idx = (srcCol & 1) ? (byte >> 4) & 0x0Fu : byte & 0x0Fu;
                 pixels[col] = Bgr555ToRgba5551(pal[palBank * 16 + idx], idx == 0);
             }
@@ -1251,7 +1251,7 @@ static uint16_t DecodeTileTexels(int slot, const uint8_t* src, bool bpp8, const 
             const uint8_t* rowSrc = src + srcRow * 8;
             for (int col = 0; col < 8; ++col) {
                 int srcCol = hflip ? (7 - col) : col;
-                uint8_t idx = rowSrc[srcCol];
+                uint8_t idx = PortGpu_GbaByte(rowSrc, (uint32_t)srcCol);
                 pixels[col] = Bgr555ToRgba5551(pal[idx], idx == 0);
             }
         }
@@ -1530,7 +1530,7 @@ static int sWideMarginX, sWideMarginY;
 
 /* The coverage mask of CollectBgLayer: rows of COV_WORDS 64-bit words, enough tile positions
  * for the widest view (the 3DS: ~54 by ~32; the Vita's 1:1 WIDE: ~123 by ~70). */
-#ifdef __vita__
+#ifdef PORT_GPU_LARGE_VIEW
 enum { COV_ROWS = 80, COV_WORDS = 2 };
 #else
 enum { COV_ROWS = 40, COV_WORDS = 1 };
@@ -1983,7 +1983,7 @@ static void CollectBgLayer(int bgIndex) {
                 (uint32_t)((tileRow_ % 32) * 32 + tileCol_ % 32) * 2u;                              \
             const uint16_t entry_ = (wideSrc.on && !TileInVramWindow(tx_, ty_))                     \
                                         ? WideBgEntry(&wideSrc, tx_, ty_)                           \
-                                        : (uint16_t)(gVram[mapAddr_] | (gVram[mapAddr_ + 1] << 8)); \
+                                        : PortGpu_GbaHalf(gVram + mapAddr_); \
             LayerMapCheckCell(bgIndex, &pass, (startTileX + tx_) & (LM_COLS - 1),                   \
                               (startTileY + ty_) & (LM_ROWS - 1), entry_, charBase, bpp8,           \
                               TILE_CORR_MASK(tx_, ty_) != 0u || LM_FADE_EXCLUDED(entry_));           \
@@ -2209,7 +2209,7 @@ static void CollectBgLayer(int bgIndex) {
             uint32_t mapAddr = screenBase + (uint32_t)screenBlockIndex * 0x800u + (uint32_t)(localRow * 32 + localCol) * 2u;
             uint16_t entry = (wideSrc.on && !TileInVramWindow(tx, ty))
                                  ? WideBgEntry(&wideSrc, tx, ty)
-                                 : (uint16_t)(gVram[mapAddr] | (gVram[mapAddr + 1] << 8));
+                                 : PortGpu_GbaHalf(gVram + mapAddr);
             if (entry == WIDE_ENTRY_NONE) continue;
             uint16_t tileId = entry & 0x3FFu;
             bool hflip = (entry & 0x0400u) != 0;
@@ -2410,7 +2410,7 @@ static void CollectHazeBg3(void) {
                 (uint32_t)((tileRow_ % 32) * 32 + tileCol_ % 32) * 2u;                          \
             LayerMapCheckCell(bgIndex, &pass, (startTileX + (TX)) & (LM_COLS - 1),              \
                               (startTileY + (TY)) & (LM_ROWS - 1),                              \
-                              (uint16_t)(gVram[mapAddr_] | (gVram[mapAddr_ + 1] << 8)),         \
+                              PortGpu_GbaHalf(gVram + mapAddr_),         \
                               charBase, bpp8, false);                                           \
         } while (0)
         /* Same incremental look as CollectBgLayer's (see there): BG3 here is
@@ -2522,7 +2522,7 @@ static void CollectHazeBg3(void) {
             int screenBlockIndex = screenBlockX + screenBlockY * blocksPerRow;
             uint32_t mapAddr = screenBase + (uint32_t)screenBlockIndex * 0x800u +
                                (uint32_t)(localRow * 32 + localCol) * 2u;
-            uint16_t entry = (uint16_t)(gVram[mapAddr] | (gVram[mapAddr + 1] << 8));
+            uint16_t entry = PortGpu_GbaHalf(gVram + mapAddr);
             uint16_t tileId = entry & 0x3FFu;
             bool hflip = (entry & 0x0400u) != 0;
             bool vflip = (entry & 0x0800u) != 0;
@@ -3387,7 +3387,7 @@ static SceneSpan SceneLayerSpan(int bg, uint16_t cnt) {
             const uint32_t block = (uint32_t)((tx >> 5) + (ty >> 5) * (w >> 8));
             const uint32_t at = screenBase + block * 0x800u + (uint32_t)(((ty & 31) * 32 + (tx & 31)) * 2);
             if (at + 2 > 0x10000u) continue;
-            const uint16_t entry = (uint16_t)(gVram[at] | (gVram[at + 1] << 8));
+            const uint16_t entry = PortGpu_GbaHalf(gVram + at);
             const uint32_t tile = charBase + (entry & 0x3FFu) * tileBytes;
             if (tile + tileBytes > 0x10000u) continue;
             const uint32_t* px = (const uint32_t*)(gVram + tile);

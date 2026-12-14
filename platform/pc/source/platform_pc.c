@@ -54,6 +54,9 @@ static unsigned VitaShotInterval(void) {
     return (unsigned)sInterval;
 }
 #endif
+#ifdef __WIIU__
+#include "port_gpu_renderer.h"
+#endif
 #if defined(__WIIU__) && defined(PORT_WIIU_DEBUG)
 #include "structs/connection.h"
 #include "structs/samus.h"
@@ -299,15 +302,17 @@ void Platform_PC_AfterVBlank(void) {
      * engine meanwhile (audio_pc.c). */
     Audio_PC_GameUnlock();
 
-    /* The Vita draws the frames the GPU renderer can take with it (frontend_vita.c,
-     * docs/gpu-renderer-common.md): collected here, drawn when presented. */
+    /* The Vita and the Wii U draw the frames the GPU renderer can take with it (frontend_vita.c,
+     * frontend_sdl.c, docs/gpu-renderer-common.md): collected here, drawn when presented. */
     bool gpuFrame = false;
+#if defined(__vita__) || defined(__WIIU__)
 #ifdef __vita__
     extern void Frontend_Vita_LogicEnd(void);
     extern void Frontend_Vita_AddDrawUs(unsigned long long us);
     extern uint64_t PortGpu_Ticks(void);
     Frontend_Vita_LogicEnd(); /* SHOW FPS: the game's logic for this frame ends here */
     const uint64_t collectStart = PortGpu_Ticks();
+#endif
     if (sWindowOpen && Port_GpuRenderer_IsActive() && Port_GpuRenderer_CanRenderFrame()) {
         /* The WIDE view reads each OAM slot's true position from the tags that go with the OAM
          * it draws (port_wide_view.c). The 3DS merges skipped frames' OAM and their tags
@@ -324,7 +329,9 @@ void Platform_PC_AfterVBlank(void) {
         Port_GpuRenderer_CollectFrame();
         gpuFrame = true;
     }
+#ifdef __vita__
     Frontend_Vita_AddDrawUs(PortGpu_Ticks() - collectStart);
+#endif
 #endif
 #ifdef __vita__
     /* Door shots: from the frame play turns into a door transition (other in-game scenes use

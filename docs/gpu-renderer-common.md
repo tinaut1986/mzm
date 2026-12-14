@@ -157,7 +157,7 @@ picture identical.
      nearest control that way, Circle presses it, L / R change tab, Cross taps the screen's
      CLOSE / BACK / CANCEL (or closes the overlay), START closes it; on the map the d-pad
      drags. A new page starts on its top-left control, a confirmation on CANCEL. Settings and
-     the last tab go to `ux0:data/mzm/mzm-vita.ini` (`port_services_pc.c`, Vita only; the PC
+     the last tab go to `ux0:data/mzm/mzm-vita.ini` (`port_services_pc.c`; the Wii U now too, step 7; the PC
      still saves nothing, so replays stay independent of it). OPTIONS > DISPLAY leaves out
      what the Vita does not do (`PortUi_DisplayOptionUsable`): SHOW FPS, GBA COLOR / GRID /
      VIGNETTE, HUD POSITION, AUTO-HIDE HUD (one screen), GBA FRAME, FRAME PACING. Checked on
@@ -273,8 +273,8 @@ picture identical.
      saved at once, and the focus starts again at the top of the page. Checked on the
      console with the buttons. The generated pictures are compiled in.
      Checked on the console: the title fills the screen with its generated art, plain WIDE
-     shows black sides. The Wii U cannot have it yet: it still draws with the software PPU,
-     which has no WIDE at all (its ASPECT option changes nothing); it needs step 7.
+     shows black sides. The Wii U gets it with step 7 (before it, the software PPU drew it,
+     which has no WIDE at all).
    - Shaders compile on the console (`ur0:data/libshacccg.suprx`, present on the owner's
      Vita), but the VPK ships them compiled (`platform/pc/vita/shaders/`, loaded from
      `app0:shaders/` first), so a player needs no compiler.
@@ -364,8 +364,35 @@ picture identical.
    the WIDE room masks and the BLDCNT/window handling in `DrawFrame`. No stereo on the Vita
    or the Wii U: one eye, depth ignored. The software PPU stays as the fallback for the
    frames `CanRenderFrame` refuses, and as the PC's deterministic reference.
-7. **The Wii U on the GPU**: the same split with GX2 (or the same shaders through whatever
-   the Wii U build settles on).
+7. **The Wii U on the GPU**: the same split with GX2. Built (`make OS_TARGET=wiiu`), **not
+   yet run on a console** (no Cemu here either). `platform/pc/source/port_gpu_wiiu.c` is
+   `port_gpu_vita.c` ported; `wiiu_gx2.c` is the thin GX2 layer under it (the Vita's
+   `vita_gxm.c`). How it fits with SDL, which keeps the windows and the GamePad UI:
+   - The GPU draws into an SDL streaming texture (RGBA8888, 1024x576, the Vita's canvas):
+     SDL's Wii U textures are linear GX2 surfaces that can also be color buffers, so the
+     canvas is wrapped as our render target, and `Screens_PresentCanvas` draws its GBA frame
+     onto the TV with SDL. Our own `GX2ContextState`: SDL sets its own context before every
+     command batch, so neither disturbs the other.
+   - One shader, SDL's own texture shader (`wiiu_quad_shader.inc`, zlib, credited): texture
+     times vertex colour, a projection matrix. A fade's multiply uses the blend constant
+     colour; its add term is a second additive pass that samples the texture's alpha only
+     (a view with an AAAA swizzle). Alpha test drops the transparent texels.
+   - Big-endian: the GBA memory buffers hold halfwords by value, so byte `i` of VRAM is host
+     byte `i ^ 1`. `port/gpu/port_gpu_vram.h` (`PortGpu_GbaByte/GbaHalf/GbaTileRow4`) reads
+     them the same on every console; the collect half and the scene/sprite pictures use it.
+   - The Vita's large sizes (atlas, draw items, haze target, layer maps) are now
+     `PORT_GPU_LARGE_VIEW`, set for the Vita and the Wii U.
+   - Display styles (`PortWide_DisplayStyle`, shared with the Vita), as the owner chose:
+     PIXEL PERFECT X4 (TV 960x640, WIDE 320x180 GBA px), X3 (720x480, WIDE 426x240) and X2
+     (480x320, WIDE 640x360), no 1:1; X3 and X2 only in play (menus and scenes stay X4);
+     SCALED and BLUR fill the 720 rows (4.5x). Cycle X4 -> X3 -> X2 -> SCALED -> BLUR.
+   - Settings persist in `wiiu/apps/mzm/mzm-wiiu.ini`, the Vita's code and keys
+     (`port_services_pc.c`, without `confirm_cross`): read before the windows open, and
+     written within a second of a change (the GamePad UI never closes, so the frontend
+     compares the values once a second) and at exit.
+   - Left for the console: does it boot, the WIDE room masks, fades and windows, the haze, a
+     power bomb, the GamePad UI over the TV frame; `--shot` and the debug snapshot still read
+     the software framebuffer (stale on GPU frames); no GPU/PPU toggle combo; no shot pairs.
 
 ## Next
 
@@ -373,8 +400,9 @@ Step 6 on the Vita, what is left: 1:1 demos run at 36-44 fps (60 at X3), not loo
 yet. Also replays that reach the Tourian escape, a power bomb and
 a WIDE + AI scene picture (record them on the PC with `--record`, or warp a save with
 `tools/mzm_save.py`), then run them through the shot pairs. Then the updater's unpack and
-restart on a Vita with unsafe homebrew on, try a remapped button in play, and the Wii U on
-the same split (step 7).
+restart on a Vita with unsafe homebrew on, try a remapped button in play.
+
+Step 7: run the Wii U build on the console (see its "Left for the console" list).
 
 Releases for the Vita (done, not yet run on GitHub): `build-release.yml` has a `build-vita`
 job (image `vitasdk/vitasdk:2026.08`, as the owner's RSDKv5-vita) and the `vita-vX.Y.Z`

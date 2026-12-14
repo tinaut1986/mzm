@@ -129,8 +129,9 @@ else
   $(error OS_TARGET must be linux, windows, linux-ppc, wiiu or vita)
 endif
 
-# The GPU renderer's backend: the Vita has one (port_gpu_vita.c, through SceGxm), the
-# rest link the null one and draw every frame with the software PPU.
+# The GPU renderer's backend: the Vita (port_gpu_vita.c, through SceGxm) and the Wii U
+# (port_gpu_wiiu.c, through GX2) have one, the rest link the null one and draw every frame
+# with the software PPU.
 GPU_BACKEND_SRCS := $(CURDIR)/source/port_gpu_null.c
 
 ifeq ($(NO_SDL),1)
@@ -143,6 +144,10 @@ else ifeq ($(OS_TARGET),vita)
   GPU_BACKEND_SRCS := $(CURDIR)/source/port_gpu_vita.c
 else
   FRONTEND_SRCS := $(CURDIR)/source/frontend_sdl.c $(CURDIR)/source/screens_pc.c
+  ifeq ($(OS_TARGET),wiiu)
+    # The game through GX2 (docs/gpu-renderer-common.md, step 7), beside SDL's screens.
+    GPU_BACKEND_SRCS := $(CURDIR)/source/port_gpu_wiiu.c $(CURDIR)/source/wiiu_gx2.c
+  endif
 endif
 
 # No -std: the compiler's default dialect, as in the 3DS build (the port

@@ -1,5 +1,6 @@
 #include "port_scene_pictures.h"
 #include "port_scene_sprites.h"
+#include "port_gpu_vram.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -47,7 +48,7 @@ int PortScenePic_SceneKey(int gameMode) {
 static uint8_t TileCode(const uint8_t* tile, uint16_t entry, int px, int py) {
     if (entry & 0x400) px = 7 - px;
     if (entry & 0x800) py = 7 - py;
-    const uint8_t b = tile[py * 4 + px / 2];
+    const uint8_t b = PortGpu_GbaByte(tile, (uint32_t)(py * 4 + px / 2));
     const int v = (px & 1) ? (b >> 4) : (b & 15);
     return v ? (uint8_t)(((entry >> 12) << 4) | v) : 16u;
 }
@@ -73,7 +74,7 @@ static bool TitleArt(const PortScenePictureDef* def, uint8_t* codes) {
         for (int bx = def->pictureX0; bx < def->pictureX1; ++bx) {
             const int tx = bx >> 3;
             const uint32_t at = MAP + (uint32_t)(ty >> 5) * 0x800u + (uint32_t)(((ty & 31) * 32 + tx) * 2);
-            const uint16_t entry = (uint16_t)(gVram[at] | (gVram[at + 1] << 8));
+            const uint16_t entry = PortGpu_GbaHalf(gVram + at);
             const uint32_t t = entry & 0x3FFu;
             const uint8_t* tile;
             if (t < STREAMED_TILES)
@@ -144,7 +145,7 @@ static bool FuzzArt(const PortScenePictureDef* def, uint8_t* codes) {
                     for (int px = 0; px < 8; ++px) {
                         const int sx = x0 + tx * 8 + px, sy = y0 + ty * 8 + py;
                         if (sx < 0 || sx >= 240 || sy < 0 || sy >= 160) continue;
-                        const uint8_t b = data[py * 4 + px / 2];
+                        const uint8_t b = PortGpu_GbaByte(data, (uint32_t)(py * 4 + px / 2));
                         const int v = (px & 1) ? (b >> 4) : (b & 15);
                         if (v) screen[sy][sx] = (uint8_t)((bank << 4) | v);
                     }
@@ -179,7 +180,7 @@ static uint32_t Lz77Size(const void* src) { const uint8_t* s = (const uint8_t*)s
 
 static uint8_t MapCode(const uint8_t* chars, const uint8_t* map, int x, int y) {
     const int at = (((y >> 3) & 31) * 32 + ((x >> 3) & 31)) * 2;
-    const uint16_t entry = (uint16_t)(map[at] | (map[at + 1] << 8));
+    const uint16_t entry = PortGpu_GbaHalf(map + at);
     return TileCode(chars + (entry & 0x3FFu) * 32u, entry, x & 7, y & 7);
 }
 
