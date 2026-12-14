@@ -1379,12 +1379,140 @@ static bool GetActiveChozoTarget(uint8_t* outArea, uint8_t* outX, uint8_t* outY)
 
 extern void Port_Config_Save(void);
 
-#ifdef PORT_DEBUG_TOOLS_ACTIVE
 /* Equipment bits per row of the STATUS page's two columns, in draw order --
- * mirrors the beams[]/suits[] tables in RenderStatusView. Used by the debug
- * tap-to-toggle in Port_BottomUI_HandleTouchDrag. */
+ * mirrors the beams[]/suits[] tables in RenderStatusView. Used by the long
+ * press that switches an ability on or off, and by the debug tap-to-toggle. */
 static const uint8_t kStatusBeamBits[6] = { 1u<<0, 1u<<1, 1u<<2, 1u<<3, 1u<<4, 1u<<7 };
 static const uint8_t kStatusSuitBits[8] = { 1u<<0, 1u<<1, 1u<<2, 1u<<3, 1u<<4, 1u<<5, 1u<<6, 1u<<7 };
+
+/* ---- STATUS: switching abilities on and off by a long press ----------------
+ * A long press (half a second; a bar fills along the row) on a collected
+ * ability switches it on or off, as SELECT does on the pause screen's status
+ * page (StatusScreenPortFreeToggleFlag in src/menus/status_screen.c), with the
+ * same rules: only what Samus has, not while she is out of her suit, and the
+ * unknown items (Plasma, Gravity, Space Jump) only with the Fully Powered suit.
+ * Only the activation bytes change, never the collected ones, so the item
+ * count and percentage stay as they are.
+ *
+ * It is taken only in plain gameplay: the touch is read on the game's thread
+ * at the start of a frame, so the switch lands before that frame runs. The
+ * pause screen keeps its own copy of the equipment on screen, so there the
+ * player uses SELECT instead; a short tap says how. */
+#define STATUS_HOLD_MS 500u
+#define SND_TOGGLING_ITEM_ON  0x1F7u /* SOUND_TOGGLING_ITEM_ON, include/constants/audio.h */
+#define SND_TOGGLING_ITEM_OFF 0x1F8u /* SOUND_TOGGLING_ITEM_OFF */
+#define STATUS_SMF_SPACE_JUMP   (1u << 2)
+#define STATUS_SMF_GRAVITY_SUIT (1u << 5)
+#define STATUS_BBF_PLASMA_BEAM  (1u << 3)
+
+extern int16_t gSubGameMode1;
+extern int8_t gDisablePause;
+extern void ProjectileLoadGraphics(void);
+
+static struct {
+    bool active;   /* a touch started on an ability row and has not left it */
+    bool fired;    /* the long press already switched it */
+    bool beam;     /* left column (beams and bombs) or right (suits and misc) */
+    int index;     /* row in its column */
+    uint64_t t0;   /* PortUi_NowMs() when the touch landed */
+} sStatusHold;
+
+/* Row of the STATUS columns under a touch, as RenderStatusView lays them out. */
+static bool StatusAbilityRowAt(int x, int y, bool* beam, int* index) {
+    if (x >= 8 && x <= 156) {
+        for (int i = 0; i < 6; ++i) {
+            int py = 91 + i * 11;
+            if (y >= py && y < py + 11) { *beam = true; *index = i; return true; }
+        }
+    }
+    if (x >= 164 && x <= 312) {
+        for (int i = 0; i < 8; ++i) {
+            int py = 90 + i * 9;
+            if (y >= py && y < py + 9) { *beam = false; *index = i; return true; }
+        }
+    }
+    return false;
+}
+
+static bool StatusInPlainGameplay(void) {
+    return (uint8_t)gMainGameMode == 4 /* GM_INGAME */ && gSubGameMode1 == 2 /* SUB_GAME_MODE_PLAYING */ &&
+           !gDisablePause;
+}
+
+/* Whether the ability on that row can be switched right now. */
+static bool StatusAbilityCanSwitch(bool beam, int index) {
+    if (!StatusInPlainGameplay() || gEquipment.suitType == 2 /* SUIT_SUITLESS */) return false;
+    const bool fullyPowered = gEquipment.suitType == 1 /* SUIT_FULLY_POWERED */;
+    const uint8_t bit = beam ? kStatusBeamBits[index] : kStatusSuitBits[index];
+    if (beam) {
+        if (!(gEquipment.beamBombs & bit)) return false;
+        if (bit == STATUS_BBF_PLASMA_BEAM && !fullyPowered) return false;
+    } else {
+        if (!(gEquipment.suitMisc & bit)) return false;
+        if ((bit == STATUS_SMF_SPACE_JUMP || bit == STATUS_SMF_GRAVITY_SUIT) && !fullyPowered) return false;
+    }
+    return true;
+}
+
+static void StatusAbilitySwitch(bool beam, int index) {
+    const uint8_t bit = beam ? kStatusBeamBits[index] : kStatusSuitBits[index];
+    bool on;
+    if (beam) {
+        gEquipment.beamBombsActivation ^= bit;
+        on = (gEquipment.beamBombsActivation & bit) != 0;
+        /* The beam's shots are drawn from tiles loaded for the beams that are on. */
+        ProjectileLoadGraphics();
+    } else {
+        gEquipment.suitMiscActivation ^= bit;
+        on = (gEquipment.suitMiscActivation & bit) != 0;
+    }
+    SoundPlay(on ? SND_TOGGLING_ITEM_ON : SND_TOGGLING_ITEM_OFF);
+    Port_BottomUI_MarkDirty();
+}
+
+/* A short tap on a row: tell the player how to switch it. */
+static void StatusAbilityHint(void) {
+    static const char* const kTitles[8] = {
+        "SWITCH ON / OFF", "SWITCH ON / OFF", "SWITCH ON / OFF", "AN / AUS",
+        "ACTIVER / DESACTIVER", "ATTIVA / DISATTIVA", "ACTIVAR / DESACTIVAR", "LIGAR / DESLIGAR"
+    };
+    static const char* const kPlay[8] = {
+        "HOLD AN ITEM DOWN TO SWITCH IT ON OR OFF.",
+        "HOLD AN ITEM DOWN TO SWITCH IT ON OR OFF.",
+        "HOLD AN ITEM DOWN TO SWITCH IT ON OR OFF.",
+        "HALTE EIN OBJEKT GEDRUECKT: AN / AUS.",
+        "RESTE APPUYE SUR UN OBJET POUR LE CHANGER.",
+        "TIENI PREMUTO UN OGGETTO PER CAMBIARLO.",
+        "MANTEN PULSADO UN OBJETO PARA CAMBIARLO.",
+        "SEGURE UM ITEM PARA LIGAR OU DESLIGAR."
+    };
+    static const char* const kPause[8] = {
+        "IN PAUSE: STATUS SCREEN, THEN SELECT.",
+        "IN PAUSE: STATUS SCREEN, THEN SELECT.",
+        "IN PAUSE: STATUS SCREEN, THEN SELECT.",
+        "IN DER PAUSE: STATUS-BILDSCHIRM, SELECT.",
+        "EN PAUSE : ECRAN DE STATUT, PUIS SELECT.",
+        "IN PAUSA: SCHERMATA DI STATO, POI SELECT.",
+        "EN PAUSA: PANTALLA DE ESTADO Y SELECT.",
+        "NA PAUSA: TELA DE STATUS E SELECT."
+    };
+    const int lang = GetLang();
+    Port_BottomUI_ShowNotice(kTitles[lang], StatusInPlainGameplay() ? kPlay[lang] : kPause[lang]);
+}
+
+/* The bar that fills along the row being held. */
+static void DrawStatusHoldBar(bool beam, int index) {
+    if (!sStatusHold.active || sStatusHold.beam != beam || sStatusHold.index != index) return;
+    if (!StatusAbilityCanSwitch(beam, index) && !sStatusHold.fired) return;
+    const uint64_t t = PortUi_NowMs() - sStatusHold.t0;
+    const float x0 = beam ? 10.0f : 166.0f;
+    const float w = 144.0f;
+    const float frac = sStatusHold.fired || t >= STATUS_HOLD_MS ? 1.0f : (float)t / (float)STATUS_HOLD_MS;
+    const float y = beam ? 91.0f + (float)index * 11.0f + 9.0f : 90.0f + (float)index * 9.0f + 8.0f;
+    Draw2D_Rect(x0, y, 0.6f, w * frac, 1.0f, Draw2D_Color32(100, 220, 255, 255));
+}
+
+#ifdef PORT_DEBUG_TOOLS_ACTIVE
 static bool sDebugStatsFull = false; /* the max<->min button's toggle state */
 
 /* Two small icon buttons to the right of the STATUS title (debug only):
@@ -1699,6 +1827,29 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
         return;
     }
 
+    /* STATUS long press: start on a row, switch once it has been held long
+     * enough without leaving it (see StatusAbilityCanSwitch). */
+    if (sCurrentTab == BOTTOM_TAB_STATUS && !sShowCollectiblesModal) {
+        bool beam;
+        int index;
+        const bool onRow = StatusAbilityRowAt(x, y, &beam, &index);
+        if (isNewTap) {
+            sStatusHold.active = onRow;
+            sStatusHold.fired = false;
+            sStatusHold.beam = beam;
+            sStatusHold.index = index;
+            sStatusHold.t0 = PortUi_NowMs();
+        } else if (sStatusHold.active && !sStatusHold.fired) {
+            if (!onRow || beam != sStatusHold.beam || index != sStatusHold.index) {
+                sStatusHold.active = false;
+            } else if (PortUi_NowMs() - sStatusHold.t0 >= STATUS_HOLD_MS &&
+                       StatusAbilityCanSwitch(beam, index)) {
+                sStatusHold.fired = true;
+                StatusAbilitySwitch(beam, index);
+            }
+        }
+    }
+
     if (sCurrentTab == BOTTOM_TAB_STATUS && isNewTap) {
         if (sShowCollectiblesModal) {
             /* Only the CLOSE button dismisses it; every other tap is swallowed
@@ -1745,38 +1896,13 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
                 Port_BottomUI_MarkDirty();
                 return;
             }
-            /* Beams & bombs column: rows at py = 92 + i*11, x 8..156 */
-            if (x >= 8 && x <= 156) {
-                for (int i = 0; i < 6; ++i) {
-                    int py = 92 + i * 11;
-                    if (y >= py && y <= py + 11) {
-                        PortPpuMzm_DebugToggleBeam(kStatusBeamBits[i]);
-                        Port_BottomUI_MarkDirty();
-                        return;
-                    }
-                }
-            }
-            /* Suits & movement column: rows at py = 91 + i*9, x 164..312 */
-            if (x >= 164 && x <= 312) {
-                for (int i = 0; i < 8; ++i) {
-                    int py = 91 + i * 9;
-                    if (y >= py && y <= py + 9) {
-                        /* Speed Booster (i=1) and Screw Attack (i=3) get a
-                         * 3-state cycle: none -> owned -> always-active.
-                         * Every other row is a plain owned/not toggle. */
-                        if (i == 1 || i == 3) {
-                            unsigned smf = kStatusSuitBits[i];
-                            uint8_t* st = &sSuitCycle[i];
-                            *st = (uint8_t)((*st + 1) % 3);
-                            PortPpuMzm_DebugSetMisc(smf, *st != 0);
-                            PortPpuMzm_DebugSetForceEffect(smf, *st == 2);
-                        } else {
-                            PortPpuMzm_DebugToggleMisc(kStatusSuitBits[i]);
-                        }
-                        Port_BottomUI_MarkDirty();
-                        return;
-                    }
-                }
+            /* The ability rows' debug toggles (owned / not) are taken on the
+             * release of a short tap, in StatusAbilityRowReleased: a long
+             * press on them switches the ability on or off instead. */
+            {
+                bool beam;
+                int index;
+                if (StatusAbilityRowAt(x, y, &beam, &index)) return;
             }
             /* Downloaded-maps card: tapping an area box cycles it
              *   nothing -> downloaded -> fully visited -> nothing
@@ -2149,7 +2275,43 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
     }
 }
 
+/* The end of a touch that began on an ability row of STATUS without becoming
+ * a long press: a short tap in a debug build toggles whether Samus has it;
+ * anything else tells how to switch it. */
+static void StatusAbilityRowReleased(void) {
+    if (!sStatusHold.active || sStatusHold.fired || sCurrentTab != BOTTOM_TAB_STATUS) return;
+    const bool beam = sStatusHold.beam;
+    const int i = sStatusHold.index;
+#ifdef PORT_DEBUG_TOOLS_ACTIVE
+    /* Only a short tap: a press held to switch an ability where it cannot be
+     * switched (the pause screen, a door) is not a debug toggle. */
+    if (Port_BottomUI_DebugTabVisible() && PortUi_NowMs() - sStatusHold.t0 < STATUS_HOLD_MS) {
+        if (beam) {
+            PortPpuMzm_DebugToggleBeam(kStatusBeamBits[i]);
+        } else if (i == 1 || i == 3) {
+            /* Speed Booster (i=1) and Screw Attack (i=3) get a 3-state cycle:
+             * none -> owned -> always-active. Every other row is a plain
+             * owned/not toggle. */
+            unsigned smf = kStatusSuitBits[i];
+            uint8_t* st = &sSuitCycle[i];
+            *st = (uint8_t)((*st + 1) % 3);
+            PortPpuMzm_DebugSetMisc(smf, *st != 0);
+            PortPpuMzm_DebugSetForceEffect(smf, *st == 2);
+        } else {
+            PortPpuMzm_DebugToggleMisc(kStatusSuitBits[i]);
+        }
+        Port_BottomUI_MarkDirty();
+        return;
+    }
+#endif
+    (void)beam;
+    (void)i;
+    StatusAbilityHint();
+}
+
 void Port_BottomUI_TouchReleased(void) {
+    StatusAbilityRowReleased();
+    sStatusHold.active = false;
 #ifdef PORT_DEBUG_TOOLS_ACTIVE
     /* Tap-to-warp: a release close to where the touch started counts as a
      * tap, anything further was a pan. */
@@ -4632,6 +4794,7 @@ static void RenderStatusView(void) {
 
         DrawText(14.0f, py, 1.0f, label, col);
         DrawText(130.0f, py, 1.0f, statusStr, col);
+        DrawStatusHoldBar(true, i);
     }
 
     /* 3. Suits & Movement Column (X: 164, W: 148, Y: 76 to 164) */
@@ -4704,6 +4867,7 @@ static void RenderStatusView(void) {
 
         DrawText(170.0f, py, 1.0f, label, col);
         DrawText(286.0f, py, 1.0f, statusStr, col);
+        DrawStatusHoldBar(false, i);
     }
 
     /* 4. Area Map Downloads Card & Collectibles Button (Y: 168 to 234) */
