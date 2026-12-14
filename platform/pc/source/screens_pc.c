@@ -96,6 +96,12 @@ static bool CreateLayout(ScreensLayout layout) {
                       true, layout == SCREENS_STACKED || layout == SCREENS_SIDE);
     if (ok && layout == SCREENS_TWO_WINDOWS)
         ok = CreateWindow(&sSecond, "Bottom screen", 854, 480, SDL_WINDOW_WIIU_GAMEPAD_ONLY, false, true);
+#elif defined(__vita__)
+    /* The Vita's one screen, 960x544: the canvas integer-scaled in it (PlaceRects). */
+    (void)cw;
+    (void)ch;
+    ok = CreateWindow(&sMain, "Metroid: Zero Mission", 960, 544, 0, true,
+                      layout == SCREENS_STACKED || layout == SCREENS_SIDE);
 #else
     ok = CreateWindow(&sMain, "Metroid: Zero Mission (PC reference build)", cw * sScale, ch * sScale,
                       SDL_WINDOW_RESIZABLE, true, layout == SCREENS_STACKED || layout == SCREENS_SIDE);
@@ -124,6 +130,8 @@ bool Screens_Open(int scale, ScreensLayout layout) {
      * which tears when the camera scrolls; Cemu does not show it. Only one
      * window swaps per frame (see CreateLayout), so this does not halve the
      * frame rate, and PaceFrame's 59.73 Hz stays below the TV's 60 Hz. */
+    SDL_SetHint(SDL_HINT_RENDER_VSYNC, "1");
+#elif defined(__vita__)
     SDL_SetHint(SDL_HINT_RENDER_VSYNC, "1");
 #endif
     return CreateLayout(layout);

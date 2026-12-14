@@ -16,7 +16,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
-SRC = os.path.join(ROOT, "platform", "3ds", "source")
+SRC = os.path.join(ROOT, "port", "gpu")
 WORKBENCH = os.path.abspath(os.path.join(HERE, ".."))
 
 CC = os.environ.get("TEST_CC", "cc")

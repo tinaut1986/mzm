@@ -20,7 +20,11 @@ int Port_Paths_Ensure(void) {
 #ifndef PLATFORM_PC
     mkdir("sdmc:/3ds", 0777);
 #endif
-    if (mkdir(PORT_APP_DIR, 0777) != 0 && errno != EEXIST) return 0;
+    /* An existing folder is fine; the PS Vita's mkdir does not say EEXIST, so look. */
+    if (mkdir(PORT_APP_DIR, 0777) != 0 && errno != EEXIST) {
+        struct stat st;
+        if (stat(PORT_APP_DIR, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
+    }
     mkdir(PORT_STATES_DIR, 0777);
     mkdir(PORT_DEBUG_DIR, 0777);
     mkdir(PORT_UPDATE_DIR, 0777);

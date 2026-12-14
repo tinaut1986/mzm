@@ -361,14 +361,24 @@ bool Trace_DumpMemory(const char* dir, uint32_t frame) {
 
 bool Trace_WritePpmSized(const char* path, const uint32_t* pixels, int width, int height) {
     FILE* f = fopen(path, "wb");
-    int i;
     if (!f) return false;
     fprintf(f, "P6\n%d %d\n255\n", width, height);
-    for (i = 0; i < width * height; ++i) {
-        uint32_t c = pixels[i]; /* ABGR8888: R in the low byte */
-        uint8_t rgb[3] = { (uint8_t)c, (uint8_t)(c >> 8), (uint8_t)(c >> 16) };
-        fwrite(rgb, 1, 3, f);
+    /* One write for the whole picture: each write costs a lot on the Vita's card (a write per
+     * pixel took seconds a picture). */
+    const size_t count = (size_t)width * (size_t)height;
+    uint8_t* rgb = (uint8_t*)malloc(count * 3u);
+    if (!rgb) {
+        fclose(f);
+        return false;
     }
+    for (size_t i = 0; i < count; ++i) {
+        const uint32_t c = pixels[i]; /* ABGR8888: R in the low byte */
+        rgb[i * 3 + 0] = (uint8_t)c;
+        rgb[i * 3 + 1] = (uint8_t)(c >> 8);
+        rgb[i * 3 + 2] = (uint8_t)(c >> 16);
+    }
+    fwrite(rgb, 3, count, f);
+    free(rgb);
     fclose(f);
     return true;
 }

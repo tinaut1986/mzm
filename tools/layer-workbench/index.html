@@ -2732,13 +2732,13 @@
   }
 
   /* ---------- el .inc, ida y vuelta con el servidor ----------
-     serve.py sirve y guarda platform/3ds/source/port_layer_fixes.inc, que es
+     serve.py sirve y guarda port/gpu/port_layer_fixes.inc, que es
      de donde el port lo compila. Así la lista se carga sola al abrir y se
      guarda sola al cambiarla, sin pasar por la carpeta de descargas. Sobre
      file:// nada de esto funciona -- el navegador no escribe en disco sin
      diálogo -- y quedan los botones de CARGAR y GUARDAR. */
   /* `serverFixes` dice si hay servidor detrás, que es lo que decide si CARGAR
-     y GUARDAR trabajan contra platform/3ds/source/port_layer_fixes.inc o caen
+     y GUARDAR trabajan contra port/gpu/port_layer_fixes.inc o caen
      al diálogo de archivos. Se carga solo al abrir; a partir de ahí manda el
      usuario: escribir a su espalda una lista a medio editar no es algo que
      deba pasar. */
@@ -3321,7 +3321,7 @@
     if(!spriteSel){
       p.innerHTML="<h2>Profundidad estéreo por tipo de sprite</h2>"+
         "<p>Elige un sprite a la izquierda y dile a qué plano va <i>forzado</i> "+
-        "en el 3D. Se escribe en <code>platform/3ds/source/port_sprite_depth.inc</code>.</p>"+
+        "en el 3D. Se escribe en <code>port/gpu/port_sprite_depth.inc</code>.</p>"+
         "<p class=note>El catálogo son los tipos <code>PSPRITE_*</code> / "+
         "<code>SSPRITE_*</code>. Cada primario trae una miniatura para "+
         "reconocerlo (montada de sus <code>OAM_ENTRY</code>); la pose y la "+

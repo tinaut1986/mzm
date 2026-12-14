@@ -59,7 +59,7 @@ dkp-pacman -S wut wut-tools wiiu-sdl2 wiiu-pkg-config wiiu-curl wiiu-mbedtls   #
 make -j OS_TARGET=wiiu           # -> mzm-wiiu.rpx and mzm-wiiu.wuhb
 ```
 
-The Wii U updates itself (`source/port_updater_wiiu.c`, the UPDATES tab on the
+The Wii U updates itself (`source/port_updater_console.c`, the UPDATES tab on the
 GamePad): it reads this repository's releases like the 3DS updater, takes the
 general `vX.Y.Z` releases and the Wii U only `wiiu-vX.Y.Z` ones
 (`docs/release-notes/README.md`), downloads the `.wuhb` to
@@ -111,6 +111,32 @@ PPU most of the rest (the Ridley fight, the heaviest scene measured, 9-12 ms);
 the intro, the title screen, the demos, the Kraid area and the Ridley fight
 with its spawn cutscene all run at the GBA's 59.7 fps. Not measured on a
 console yet.
+
+### PS Vita
+
+`make OS_TARGET=vita` (from WSL, VitaSDK in `~/vitasdk` with its SDL2) builds
+`mzm-vita.vpk`: the ELF, `eboot.bin` (vita-elf-create, vita-make-fself), a
+`param.sfo` (title ID `MZMV00001`, `ATTRIBUTE2=12` for the extra memory) and
+the icon and LiveArea in `vita/sce_sys`. The ROM and `mzm.sav` live in
+`ux0:data/mzm/` (`source/vita_support.h`), with `mzm-log.txt`, the run's
+output; `mzm-replay.txt` there plays instead of the controls, as on the Wii U.
+The game is alone on the screen, integer-scaled (x3, 720x480), for now; the
+bottom-screen UI has no place on it yet. Circle is A and Cross is B (by
+position, as on the GBA), L/R the shoulders, START and SELECT themselves. The
+clocks go to 444/222/222/166 MHz. Sound runs at 48 kHz, resampled from the
+engine's rate (the Vita's audio ports take a few fixed rates).
+
+`python platform/pc/vita_install.py <ip> [--rom mzm_eu.gba] [--launch]`
+installs it through VSA (the owner's Vita app; it opens VSA through its
+developer plugin when the web server does not answer) and copies a ROM when
+the console has none.
+
+On a PCH-1000 (2026-12-11) the title screen keeps 60 fps with the game thread
+at 58% of a core, but walking in Brinstar runs at about 38 fps: 83% of the
+time is the software PPU on one core (`mode1_composite_line_pass` 57%,
+`virtuappu_mode1_render_text_bg_line` 19%, `mode1_alpha_blend` 7%). The GPU
+renderer (docs/gpu-renderer-common.md) is meant to take that away; spreading
+the PPU over the spare cores, as the Wii U does, would be the stopgap.
 
 ## Regions
 

@@ -12,15 +12,15 @@
 #
 # Inputs are exactly the host-testable files -- no <3ds.h>, no citro3d, no
 # game globals -- plus this directory's thin bridge:
-#   platform/3ds/source/port_stereo_depth.c
-#   platform/3ds/source/port_cutscene_depth.c
-#   platform/3ds/source/port_layer_fixes.c
+#   port/gpu/port_stereo_depth.c
+#   port/gpu/port_cutscene_depth.c
+#   port/gpu/port_layer_fixes.c
 #   tools/layer-workbench/wasm/depth_bridge.c
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
-SRC="$ROOT/platform/3ds/source"
+SRC="$ROOT/port/gpu"
 OUT_DIR="$(cd "$HERE/.." && pwd)"
 
 if ! command -v emcc >/dev/null 2>&1; then

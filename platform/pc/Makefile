@@ -7,6 +7,8 @@
 #   make OS_TARGET=linux-ppc     PowerPC build, run with qemu-ppc -> mzm-linux-ppc
 #   make OS_TARGET=wiiu          Wii U build (devkitPPC + wut + SDL2 for Wii U, from
 #                                devkitPro's MSYS2 shell) -> mzm-wiiu.rpx, mzm-wiiu.wuhb
+#   make OS_TARGET=vita          PS Vita build (VitaSDK in ~/vitasdk, from Linux/WSL)
+#                                -> mzm-vita.vpk (docs/gpu-renderer-common.md, step 5)
 #
 # Deliberately 32-bit: several structs (e.g. struct SoundEntry in
 # include/structs/audio.h) are overlaid directly on raw GBA ROM bytes and
@@ -94,16 +96,51 @@ else ifeq ($(OS_TARGET),wiiu)
 	-lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lbrotlidec -lbrotlicommon -lz -L$(WUT_ROOT)/lib -lwut
   SYM_PREFIX :=
   OS_LDFLAGS := -specs=$(WUT_ROOT)/share/wut.specs
-  OS_SRCS := $(CURDIR)/source/wiiu_support.c $(CURDIR)/source/port_updater_wiiu.c
+  OS_SRCS := $(CURDIR)/source/wiiu_support.c $(CURDIR)/source/port_updater_console.c
   OS_UI_SRCS := $(ROOT)/platform/3ds/source/port_updater_parse.c
+else ifeq ($(OS_TARGET),vita)
+  # The PS Vita: 32-bit little-endian ARM (Cortex-A9), as the 3DS. An app's
+  # memory starts at 0x81000000, above every GBA range. The screen is drawn
+  # with SceGxm (frontend_vita.c, port_gpu_vita.c); SDL2 plays the sound.
+  VITASDK ?= $(HOME)/vitasdk
+  CC := $(VITASDK)/bin/arm-vita-eabi-gcc
+  ELF := mzm-vita.elf
+  TARGET := mzm-vita.vpk
+  BUILD := $(CURDIR)/build/vita
+  ARCH_FLAGS := -march=armv7-a -mtune=cortex-a9 -mfpu=neon -mfloat-abi=hard
+  OPT_FLAGS := -O2
+  SDL_CFLAGS := -I$(VITASDK)/arm-vita-eabi/include/SDL2
+  SDL_LIBS := -lSDL2 -lSceGxm_stub -lSceDisplay_stub -lSceCtrl_stub -lSceAppMgr_stub -lSceAppUtil_stub \
+	-lSceAudio_stub -lSceAudioIn_stub -lSceSysmodule_stub -lSceIofilemgr_stub -lSceCommonDialog_stub \
+	-lSceTouch_stub -lSceHid_stub -lSceMotion_stub -lScePower_stub -lSceProcessmgr_stub \
+	-lSceKernelDmacMgr_stub -lSceShaccCg_stub_weak \
+	-lcurl -lssl -lcrypto -lz -lzstd -lSceNet_stub -lSceNetCtl_stub -lSceRtc_stub -lSceSysmem_stub \
+	-lSceKernelModulemgr_stub -lSceLibKernel_stub -lpthread
+  SYM_PREFIX :=
+  # -q keeps the relocations vita-elf-create needs.
+  # mzm-vita.ld: VitaSDK's script with the save states' brackets around the decomp's globals.
+  OS_LDFLAGS := -Wl,-q -Wl,-T,$(CURDIR)/vita/mzm-vita.ld
+  OS_SRCS := $(CURDIR)/source/vita_support.c $(CURDIR)/source/port_state_thumb_soft.c \
+	$(CURDIR)/source/port_updater_console.c
+  OS_UI_SRCS := $(ROOT)/platform/3ds/source/port_updater_parse.c
+  VITA_TITLE_ID := MZMV00001
+  VITA_TITLE := Metroid: Zero Mission
 else
-  $(error OS_TARGET must be linux, windows, linux-ppc or wiiu)
+  $(error OS_TARGET must be linux, windows, linux-ppc, wiiu or vita)
 endif
+
+# The GPU renderer's backend: the Vita has one (port_gpu_vita.c, through SceGxm), the
+# rest link the null one and draw every frame with the software PPU.
+GPU_BACKEND_SRCS := $(CURDIR)/source/port_gpu_null.c
 
 ifeq ($(NO_SDL),1)
   SDL_CFLAGS := -DPC_NO_SDL
   SDL_LIBS :=
   FRONTEND_SRCS := $(CURDIR)/source/frontend_none.c
+else ifeq ($(OS_TARGET),vita)
+  # The screen through SceGxm and the buttons through sceCtrl; SDL only plays the sound.
+  FRONTEND_SRCS := $(CURDIR)/source/frontend_vita.c $(CURDIR)/source/vita_gxm.c
+  GPU_BACKEND_SRCS := $(CURDIR)/source/port_gpu_vita.c
 else
   FRONTEND_SRCS := $(CURDIR)/source/frontend_sdl.c $(CURDIR)/source/screens_pc.c
 endif
@@ -126,12 +163,13 @@ CFLAGS := $(ARCH_FLAGS) $(OPT_FLAGS) -g -fcommon -fno-omit-frame-pointer \
 PC_VERSION := $(shell git -C $(ROOT) rev-parse --short HEAD 2>/dev/null || echo unknown)
 PORT_VERSION := PC-$(PC_VERSION)
 
-ifeq ($(OS_TARGET),wiiu)
-# The Wii U updates itself (port_updater_wiiu.c), so it carries a release version as the
-# 3DS does (platform/3ds/Makefile): its release tag, vX.Y.Z (every platform) or wiiu-vX.Y.Z
-# (this one; one version counter for all, docs/release-notes/README.md), else
-# <release branch>-dev+<hash>. CHANNEL=beta marks a beta (the CI).
-WIIU_TAG := $(patsubst wiiu-%,%,$(firstword $(filter v% wiiu-v%,$(shell git -C $(ROOT) tag --points-at HEAD 2>/dev/null))))
+ifneq ($(filter wiiu vita,$(OS_TARGET)),)
+# The Wii U and the Vita update themselves (port_updater_console.c), so they carry a release
+# version as the 3DS does (platform/3ds/Makefile): its release tag, vX.Y.Z (every platform)
+# or <console>-vX.Y.Z (wiiu-vX.Y.Z, vita-vX.Y.Z; one version counter for all,
+# docs/release-notes/README.md), else <release branch>-dev+<hash>. CHANNEL=beta marks a
+# beta (the CI).
+WIIU_TAG := $(patsubst $(OS_TARGET)-%,%,$(firstword $(filter v% $(OS_TARGET)-v%,$(shell git -C $(ROOT) tag --points-at HEAD 2>/dev/null))))
 ifneq ($(strip $(WIIU_TAG)),)
   PORT_VERSION := $(WIIU_TAG)
 else
@@ -142,7 +180,8 @@ else
   endif
 endif
 CHANNEL ?=
-WIIU_DEFS := -DUPDATER_PLATFORM=\"wiiu\" -DUPDATER_ASSET_SUFFIX=\".wuhb\" $(if $(filter beta,$(CHANNEL)),-DMZM_PORT_BETA=1)
+WIIU_DEFS := -DUPDATER_PLATFORM=\"$(OS_TARGET)\" -DUPDATER_ASSET_SUFFIX=\".$(if $(filter vita,$(OS_TARGET)),vpk,wuhb)\" \
+	$(if $(filter beta,$(CHANNEL)),-DMZM_PORT_BETA=1) $(if $(VITA_TITLE_ID),-DVITA_TITLE_ID=\"$(VITA_TITLE_ID)\")
 endif
 
 # The debug build, as on the 3DS: make OS_TARGET=wiiu DEBUG_TOOLS=1. It means the offline debug
@@ -151,6 +190,11 @@ endif
 DEBUG_TOOLS ?= 0
 ifeq ($(DEBUG_TOOLS),1)
   DEBUG_DEFS := -DPORT_WIIU_DEBUG
+  # The Vita: the 3DS's DEBUG tab and its tools (port_debug_tools.h). Like the 3DS, it does
+  # not invalidate objects: rm -rf build/vita when changing it.
+  ifeq ($(OS_TARGET),vita)
+    DEBUG_DEFS += -DPORT_DEBUG_TOOLS
+  endif
 else ifneq ($(DEBUG_TOOLS),0)
   $(error Unknown DEBUG_TOOLS '$(DEBUG_TOOLS)' -- expected '0' or '1')
 endif
@@ -171,17 +215,18 @@ CPPFLAGS := \
 	-I$(ROOT)/include \
 	-I$(ROOT)/port/ppu/include \
 	-I$(ROOT)/port/ui \
+	-I$(ROOT)/port/gpu \
 	-I$(CURDIR)/source
 
 # Extra EWRAM-offset symbols (see ewram_symbols.ld) injected additively via
 # --defsym instead of -T, since a bare -T script (no SECTIONS/INSERT) replaces
 # the default linker script wholesale.
-ifeq ($(OS_TARGET),wiiu)
+ifneq ($(filter wiiu vita,$(OS_TARGET)),)
 # An offset --defsym (gTilemap = gEwram + 0x4000) comes out as an absolute
 # symbol, and an RPX's absolute symbols are not relocated: the console loads
 # the data elsewhere than the link address, so every access through those
 # symbols hit other memory (Cemu loads it at the link address, so it worked
-# there). On the Wii U port_gba_mem.c defines them with .set next to gEwram
+# there; the Vita's loader relocates the same way). On the Wii U and the Vita port_gba_mem.c defines them with .set next to gEwram
 # and gPaletteRam, from this header, so they stay relative to .bss.
 EWRAM_DEFSYMS :=
 EWRAM_SYMBOLS_H := $(BUILD)/ewram_symbols_wiiu.h
@@ -228,6 +273,7 @@ SRCS_ROOT := \
 	$(ROOT)/port/audio/port_audio_bind.c \
 	$(ROOT)/port/port_debug_log.c \
 	$(ROOT)/port/port_debug_files.c \
+	$(ROOT)/port/port_debug_cheats.c \
 	$(ROOT)/port/port_constructor_init.c \
 	$(ROOT)/port/port_lang.c \
 	$(ROOT)/port/port_lang_gfx.c \
@@ -246,6 +292,25 @@ SRCS_UI := \
 	$(ROOT)/port/ui/port_draw2d_soft.c \
 	$(OS_UI_SRCS)
 
+# The GPU renderer's common half (port/gpu, docs/gpu-renderer-common.md). No
+# backend draws it yet: source/port_gpu_null.c answers for one so it links, and
+# the frames still come from the software PPU.
+SRCS_UI += $(addprefix $(ROOT)/port/gpu/, port_gpu_collect.c port_stereo_depth.c \
+	port_cutscene_depth.c port_layer_fixes.c port_sprite_depth_oam.c port_haze.c port_wide_view.c \
+	port_scene_pictures.c port_scene_pictures_data.c port_scene_game_art.c port_scene_sprites.c \
+	port_scene_sprites_data.c port_gpu_game.c port_hud_oam.c port_overlay_text_oam.c)
+
+# The remappable buttons and the gameplay assists (port/port_input.c), shared with the 3DS. Only
+# the PS Vita applies the mapping; the other builds link them for the UI's settings.
+SRCS_UI += $(addprefix $(ROOT)/port/, port_input.c port_auto_bomb.c port_auto_space_jump.c port_charge_pull.c)
+
+# Save states on the Vita: the 3DS's code (docs/3ds-save-states.md); the table of the decomp's
+# globals is filled in after the link (tools/gen_state_vars.py, the $(ELF) rule).
+ifeq ($(OS_TARGET),vita)
+SRCS_UI += $(addprefix $(ROOT)/platform/3ds/source/, port_save_state.c port_state_vars.c \
+	port_state_ptrs.c port_state_blob.c)
+endif
+
 SRCS_PC := \
 	$(CURDIR)/source/main_pc.c \
 	$(CURDIR)/source/platform_pc.c \
@@ -254,6 +319,7 @@ SRCS_PC := \
 	$(FRONTEND_SRCS) \
 	$(CURDIR)/source/audio_pc.c \
 	$(CURDIR)/source/port_trace_pc.c \
+	$(GPU_BACKEND_SRCS) \
 	$(OS_SRCS)
 
 OBJS_ROOT := $(patsubst $(ROOT)/%.c, $(BUILD)/root/%.o, $(SRCS_ROOT))
@@ -286,6 +352,38 @@ $(TARGET): $(ELF)
 $(WUHB): $(TARGET)
 	@$(DEVKITPRO)/tools/bin/wuhbtool $< $@ --name "Metroid: Zero Mission" --short-name "MZM" --author "mzm port"
 	@echo "Build successful: $(CURDIR)/$@"
+else ifeq ($(OS_TARGET),vita)
+all: $(TARGET)
+
+# The ELF, then the SELF the console runs (eboot.bin), its param.sfo, and the
+# VPK that VSA (or VitaShell) installs. platform/pc/vita holds the icon and
+# the LiveArea.
+$(ELF): $(OBJS) $(CURDIR)/vita/mzm-vita.ld
+	@echo "Linking $(OS_TARGET): $@"
+	@$(CC) $(CFLAGS) -o $@ $(OBJS) $(LDFLAGS)
+	@python3 $(ROOT)/tools/gen_state_vars.py $@ --nm $(VITASDK)/bin/arm-vita-eabi-nm \
+		--readelf $(VITASDK)/bin/arm-vita-eabi-readelf
+
+$(BUILD)/eboot.bin: $(ELF)
+	@abs=$$($(VITASDK)/bin/arm-vita-eabi-readelf -sW $< | awk '$$4=="OBJECT" && $$7=="ABS" {print $$8}'); \
+	  if [ -n "$$abs" ]; then echo "Absolute data symbols, not relocated on the console:" $$abs; exit 1; fi
+	@$(VITASDK)/bin/vita-elf-create $< $(BUILD)/mzm-vita.velf >/dev/null
+	# -s: an unsafe homebrew (HENkaku's "enable unsafe homebrew"), so the updater can write over
+	# ux0:app/$(VITA_TITLE_ID) (port_updater_console.c).
+	@$(VITASDK)/bin/vita-make-fself -s -c $(BUILD)/mzm-vita.velf $@ >/dev/null
+
+$(BUILD)/param.sfo: FORCE
+	@$(VITASDK)/bin/vita-mksfoex -s TITLE_ID=$(VITA_TITLE_ID) -d PARENTAL_LEVEL=1 -d ATTRIBUTE2=12 \
+	  "$(VITA_TITLE)" $@
+
+# vita/shaders: the shader programs, compiled on a Vita (vita_gxm.c loads app0:shaders/<hash>.gxp
+# first; a player's console may not have the compiler). See vita/shaders/README.md.
+VITA_ASSETS := $(wildcard $(CURDIR)/vita/sce_sys/*.png $(CURDIR)/vita/sce_sys/livearea/contents/*) \
+	$(wildcard $(CURDIR)/vita/shaders/*.gxp)
+$(TARGET): $(BUILD)/eboot.bin $(BUILD)/param.sfo $(VITA_ASSETS)
+	@$(VITASDK)/bin/vita-pack-vpk -s $(BUILD)/param.sfo -b $(BUILD)/eboot.bin \
+	  $(foreach f,$(VITA_ASSETS),-a $(f)=$(patsubst $(CURDIR)/vita/%,%,$(f))) $@ >/dev/null
+	@echo "Build successful: $(CURDIR)/$@"
 else
 all: $(TARGET)
 
@@ -312,7 +410,7 @@ ifeq ($(OS_TARGET),windows)
 $(BUILD)/root/port/generated/%.o: CFLAGS += -fno-common -Dweak=
 endif
 
-ifeq ($(OS_TARGET),wiiu)
+ifneq ($(filter wiiu vita,$(OS_TARGET)),)
 # port/generated is start-up code that binds ROM pointers, one long function
 # per file. At -O2 devkitPPC's gcc spent over 50 minutes and 5.7 GB on
 # samus_samus_graphics_rom.c alone; -O1 (the last -O wins) is enough for code
@@ -330,7 +428,7 @@ $(BUILD)/ui/%.o: $(ROOT)/%.c
 	@echo "CC $<"
 	@$(CC) $(CFLAGS) $(CPPFLAGS) -I$(ROOT)/platform/3ds/source -c -o $@ $<
 
-ifeq ($(OS_TARGET),wiiu)
+ifneq ($(filter wiiu vita,$(OS_TARGET)),)
 # port/generated/*_rom.c are one function each that points thousands of tables at the ROM,
 # run once at boot. At -O2 devkitPPC's GCC 16 spends about an hour and 7.5 GB on the biggest
 # (samus_samus_graphics_rom.c, a 41 MB object); at -O1 it is 26 seconds and 0.9 MB. The later
@@ -351,7 +449,7 @@ $(BUILD)/ui/port/ui/port_bottom_ui.o: $(VERSION_STAMP)
 $(BUILD)/debug-flag: FORCE
 	@mkdir -p $(dir $@)
 	@echo "$(DEBUG_TOOLS)" | cmp -s - $@ || echo "$(DEBUG_TOOLS)" > $@
-$(BUILD)/pc/source/main_pc.o $(BUILD)/pc/source/platform_pc.o $(BUILD)/pc/source/port_updater_wiiu.o $(BUILD)/pc/source/frontend_sdl.o $(BUILD)/pc/source/wiiu_support.o: $(BUILD)/debug-flag
+$(BUILD)/pc/source/main_pc.o $(BUILD)/pc/source/platform_pc.o $(BUILD)/pc/source/port_updater_console.o $(BUILD)/pc/source/frontend_sdl.o $(BUILD)/pc/source/wiiu_support.o: $(BUILD)/debug-flag
 .PHONY: FORCE
 FORCE:
 

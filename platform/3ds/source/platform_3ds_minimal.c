@@ -298,50 +298,19 @@ extern void gba_write16(uint32_t addr, uint16_t v);
 
 /* KEY_X and KEY_Y (bits 10/11) fall outside MZM_KEY_MASK (bits 0-9, GBA's
  * own button set), so neither reaches the game directly -- both are
- * user-configurable action buttons instead (see ProcessButtonAction below).
+ * user-configurable action buttons instead (port/port_input.c).
  * They used to carry secondary diagnostics functions behind an L+R+<button>
  * chord; those all moved to the bottom screen's DEBUG -> HERRAMIENTAS menu
  * (port/ui/port_bottom_ui.c) so nothing here competes with the player's own
  * button mapping anymore. */
 extern void Port_DebugLog(const char* msg);
 
-extern int Port_Config_GetButtonMapping(int buttonIndex);
-extern int Port_Config_GetCstickMode(void);
-extern int Port_Samus_GetPoseClass(void); /* 0 = normal, 1 = crouching, 2 = morphed */
-extern int Port_Samus_CanMorph(void);     /* 0 when suitless: no ball form */
+#include "port_input.h"
 
-static uint16_t ProcessButtonAction(int action, uint32_t keysHeld, uint32_t keysDown, uint32_t buttonMask, bool* outMorphPulse, bool* outDiagAim) {
-    if (!(keysHeld & buttonMask)) return 0;
-
-    switch (action) {
-        case 1: { /* AUTODISPARO (RAPID FIRE) - disabled in RA hardcore mode */
-            extern bool Port_RA_IsHardcore(void);
-            static uint32_t sRapidCounter = 0;
-            ++sRapidCounter;
-            if (Port_RA_IsHardcore()) return 0;
-            /* Pulse KEY_B every other frame (30 shots/sec) */
-            return (sRapidCounter & 1) ? (1 << 1) : 0;
-        }
-        case 2: { /* MORFOSFERA RAPIDA (QUICK MORPH) - disabled in RA hardcore mode */
-            extern bool Port_RA_IsHardcore(void);
-            if (Port_RA_IsHardcore()) return 0;
-            if (keysDown & buttonMask) {
-                if (outMorphPulse) *outMorphPulse = true;
-            }
-            return 0;
-        }
-        case 3: return (1 << 1); /* DISPARO (KEY_B) */
-        case 4: return (1 << 0); /* SALTO (KEY_A) */
-        case 5: return (1 << 2); /* MISILES (KEY_SELECT) */
-        case 6: { /* APUNTAR (KEY_L) */
-            if (outDiagAim) *outDiagAim = true;
-            return (1 << 9); /* KEY_L */
-        }
-        case 7: return (1 << 8); /* ARMAR MISILES (KEY_R) */
-        case 8: return (1 << 3); /* PAUSA (KEY_START) */
-        default: return 0;
-    }
-}
+/* The remappable buttons, in the slot order of port_input.h (PORT_INPUT_SLOT_*). */
+static const uint32_t kSlotMasks[PORT_INPUT_SLOTS] = {
+    KEY_A, KEY_B, KEY_X, KEY_Y, KEY_L, KEY_R, KEY_ZL, KEY_ZR, KEY_START, KEY_SELECT,
+};
 
 void Platform3DS_PollKeysIntoGba(void) {
     {
@@ -412,7 +381,6 @@ void Platform3DS_PollKeysIntoGba(void) {
     if (circle.dy > deadzone) gbaKeys |= (1 << 6);  /* KEY_UP */
     if (circle.dy < -deadzone) gbaKeys |= (1 << 7); /* KEY_DOWN */
 
-    bool hasDiagAim = false;
 
     /* 2. C-Stick / New 3DS Right Analog (configurable via cstick_mode) */
     circlePosition cstick;
@@ -443,119 +411,16 @@ void Platform3DS_PollKeysIntoGba(void) {
      *    accident; the on-screen menu has neither problem and needs no
      *    memorizing. See docs/3ds-debug-tools.md. */
 
-    /* 4. Outside the game (menus, pause and map, cutscenes) the mapping does not apply: A/B/L/R/
-     *    Start/Select reach the game as they are, so a remap never changes which button confirms
-     *    or cancels (issue #36), as in the Super Metroid port. While an item or save banner holds
-     *    Samus still they are added to the mapped ones (Port_Input_RemapMode, port_ppu_mzm.c). In
-     *    game the remappable buttons otherwise reach it only through ProcessButtonAction (step 5).
-     *    D-Pad (bits 4-7) and Circle Pad are already handled above. */
-    extern int Port_Input_RemapMode(void);
-    const int remapMode = Port_Input_RemapMode();
-    const bool remapActive = remapMode != 0;
-    if (remapMode != 1) {
-        gbaKeys |= (uint16_t)(held3ds & (KEY_A | KEY_B | KEY_SELECT | KEY_START | KEY_R | KEY_L));
-    }
-
-    /* 5. Process all 10 remappable buttons through ProcessButtonAction.
-     *    Index mapping: 0=A, 1=B, 2=X, 3=Y, 4=L, 5=R, 6=ZL, 7=ZR, 8=Start, 9=Select.
-     *    Physical button -> config index -> action -> GBA bits. */
-    static const uint32_t btnMasks[10] = {
-        KEY_A, KEY_B, KEY_X, KEY_Y, KEY_L, KEY_R, KEY_ZL, KEY_ZR, KEY_START, KEY_SELECT
-    };
-
-    bool quickMorphPulse = false;
-    bool bombHeld = false;
-    bool jumpHeld = false;
-
-    if (remapActive) {
-        for (int i = 0; i < 10; ++i) {
-            int action = Port_Config_GetButtonMapping(i);
-            gbaKeys |= ProcessButtonAction(action, held3ds, down3ds, btnMasks[i], &quickMorphPulse, &hasDiagAim);
-            /* FIRE (B) and RAPID FIRE are what lays bombs in the morph ball. */
-            if ((action == 1 || action == 3) && (held3ds & btnMasks[i])) bombHeld = true;
-            if (action == 4 && (held3ds & btnMasks[i])) jumpHeld = true; /* JUMP (A) */
-        }
-    }
-
-    /* Automatic bomb jump (port_auto_bomb.c): while the bomb button is held in the morph ball the
-     * assist decides which frames B is pressed on. */
+    /* 4-6. The remappable buttons, through the mapping (port/port_input.c, shared with the
+     *      PS Vita): the buttons as they are outside the game, the mapped actions in it,
+     *      the assists and the diagonal aim. */
     {
-        extern bool Port_AutoBomb_Translate(bool bombHeld, bool bInput, bool* press);
-        bool press = false;
-        if (Port_AutoBomb_Translate(bombHeld, (gbaKeys & (1u << 1)) != 0, &press)) {
-            if (press) gbaKeys |= (1u << 1);
-            else gbaKeys &= ~(1u << 1);
+        uint32_t heldSlots = 0, downSlots = 0;
+        for (int i = 0; i < PORT_INPUT_SLOTS; ++i) {
+            if (held3ds & kSlotMasks[i]) heldSlots |= 1u << i;
+            if (down3ds & kSlotMasks[i]) downSlots |= 1u << i;
         }
-    }
-
-    /* 6. Diagonal aim modifier: inject virtual bit 10 into gbaKeys.
-     *    SamusAimCannon (samus.c) is modified to also check bit 10. */
-    if (hasDiagAim) gbaKeys |= (1u << 10);
-
-    /* Quick Morph toggle handling. The game acts on a *fresh* Down press (gChangedInput), once
-     * to crouch and once more to roll into the ball, so the assist alternates one frame pressed,
-     * one released until the pose reaches the goal. It used to hold each phase for 5 frames, which
-     * made the crouch and the roll two visibly separate movements; QUICK_MORPH_HOLD_FRAMES is the
-     * extra frames each phase lasts (0 = a press every other frame, as fast as the game reads it). */
-#define QUICK_MORPH_HOLD_FRAMES 0
-    static int sQuickMorphGoalClass = -1;
-    static int sQuickMorphPhaseTimer = 0;
-    static bool sQuickMorphPressing = false;
-    static int sQuickMorphSafetyFrames = 0;
-    if (quickMorphPulse && sQuickMorphGoalClass < 0 &&
-        (Port_Samus_GetPoseClass() == 2 || Port_Samus_CanMorph())) {
-        /* Skip entirely when suitless and not already balled: the sequence
-         * could never reach the morph goal and would just spam Down. */
-        sQuickMorphGoalClass = (Port_Samus_GetPoseClass() == 2) ? 0 : 2;
-        sQuickMorphPhaseTimer = 0;
-        sQuickMorphPressing = false;
-        sQuickMorphSafetyFrames = 120;
-    }
-    {
-        /* Hardcore can be turned on while a sequence is mid-flight; drop it
-         * so the assist never touches gameplay that counts. */
-        extern bool Port_RA_IsHardcore(void);
-        /* Likewise when the game leaves gameplay (pause, a banner): the Down pulses would land in
-         * a menu. */
-        if (sQuickMorphGoalClass >= 0 && (Port_RA_IsHardcore() || remapMode != 1)) {
-            sQuickMorphGoalClass = -1;
-        }
-    }
-    if (sQuickMorphGoalClass >= 0) {
-        const uint16_t morphKey = (sQuickMorphGoalClass == 2) ? (1 << 7) : (1 << 6);
-        /* Morphing while running: on the ground a running Samus reads a Down
-         * press as "aim the cannon down", not "crouch -> ball", so the pulse
-         * just bobs her arm until she happens to stop. Releasing left/right
-         * for the handful of frames the sequence lasts brings her to a stand
-         * and the Down pulse balls her up immediately. Unmorph (goal 0) needs
-         * no such help. */
-        if (sQuickMorphGoalClass == 2 && Port_Samus_GetPoseClass() != 2) {
-            gbaKeys &= ~((1u << 4) | (1u << 5)); /* clear KEY_RIGHT | KEY_LEFT */
-        }
-        if (Port_Samus_GetPoseClass() == sQuickMorphGoalClass || --sQuickMorphSafetyFrames <= 0) {
-            sQuickMorphGoalClass = -1;
-        } else if (sQuickMorphPhaseTimer > 0) {
-            --sQuickMorphPhaseTimer;
-            if (sQuickMorphPressing) gbaKeys |= morphKey;
-        } else if (sQuickMorphPressing) {
-            sQuickMorphPressing = false;
-            sQuickMorphPhaseTimer = QUICK_MORPH_HOLD_FRAMES;
-        } else {
-            sQuickMorphPressing = true;
-            sQuickMorphPhaseTimer = QUICK_MORPH_HOLD_FRAMES;
-            gbaKeys |= morphKey;
-        }
-    }
-
-    /* Automatic Space Jump (port_auto_space_jump.c): while JUMP is held in a spin the assist lifts
-     * and presses A on the frames the game accepts the next jump. */
-    {
-        extern bool Port_AutoSpaceJump_Translate(bool jumpHeld, bool aInput, bool* press);
-        bool press = false;
-        if (Port_AutoSpaceJump_Translate(jumpHeld, (gbaKeys & (1u << 0)) != 0, &press)) {
-            if (press) gbaKeys |= (1u << 0);
-            else gbaKeys &= ~(1u << 0);
-        }
+        gbaKeys = PortInput_ApplyMapping(gbaKeys, heldSlots, downSlots);
     }
 
     /* Alternative soft-reset combo: L+R+START+SELECT on the physical pad, on

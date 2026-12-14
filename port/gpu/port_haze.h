@@ -1,5 +1,5 @@
-#ifndef PORT_HAZE_3DS_H
-#define PORT_HAZE_3DS_H
+#ifndef PORT_HAZE_H
+#define PORT_HAZE_H
 
 /*
  * Issue #29: water / lava / acid / heat-haze backgrounds ripple on GBA
@@ -61,4 +61,4 @@ bool PortHaze_Bg3WaveRows(int16_t *rowDelta, int rows, int firstLayerLine, int c
 }
 #endif
 
-#endif /* PORT_HAZE_3DS_H */
+#endif /* PORT_HAZE_H */

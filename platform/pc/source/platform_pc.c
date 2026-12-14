@@ -12,10 +12,48 @@
 #include "virtuappu.h"
 #include "cpu/mode1.h"
 #include "structs/game_state.h"
+#include "constants/game_state.h"
 #include "frontend_pc.h"
 #include "port_bottom_ui.h"
 #include "port_draw2d.h"
 #include "audio_pc.h"
+#ifdef __vita__
+#include "port_gpu_renderer.h"
+#include "port_gpu_vita.h"
+#include "vita_support.h"
+#include <sys/stat.h>
+
+/* VITA_SHOTS_FILE: every N-th GPU frame also from the PPU, both written out. "N" alone, or
+ * "N FIRST LAST" for the frames FIRST..LAST only. */
+static unsigned sShotFirst, sShotLast = 0xFFFFFFFFu;
+/* "door N" in the shots file: every Nth frame of each door transition and of the second after it,
+ * whatever the frame number (to catch one met in play, after loading a state). */
+static bool sShotDoorOnly;
+static unsigned VitaShotInterval(void) {
+    static int sInterval = -1;
+    if (sInterval < 0) {
+        sInterval = 0;
+        FILE* f = fopen(VITA_DATA_DIR "/" VITA_SHOTS_FILE, "r");
+        if (f) {
+            unsigned first, last;
+            char word[8] = "";
+            if (fscanf(f, " %7[a-z]", word) == 1 && strcmp(word, "door") == 0) sShotDoorOnly = true;
+            else rewind(f);
+            const int n = fscanf(f, "%d %u %u", &sInterval, &first, &last);
+            if (n < 1 || sInterval < 0) sInterval = 0;
+            if (n == 3) {
+                sShotFirst = first;
+                sShotLast = last;
+            }
+            fclose(f);
+            fprintf(stderr, "[Vita] shots every %d frames, %u..%u%s\n", sInterval, sShotFirst, sShotLast,
+                    sShotDoorOnly ? ", door transitions only" : "");
+            if (sInterval > 0) mkdir(VITA_DATA_DIR "/shots", 0777);
+        }
+    }
+    return (unsigned)sInterval;
+}
+#endif
 #if defined(__WIIU__) && defined(PORT_WIIU_DEBUG)
 #include "structs/connection.h"
 #include "structs/samus.h"
@@ -25,6 +63,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "port_save_state.h" /* Port_SaveState_IsBusy */
 
 static bool sHeadless = false;
 static bool sQuit = false;
@@ -42,6 +82,15 @@ static void SetupPpu(void) {
     VirtuaPPUMode1GbaMemory memory = { gIoMem, gVram, gBgPltt, gObjPltt, gOamMem };
     virtuappu_mode1_bind_gba_memory(&memory);
     virtuappu_mode1_set_output_buffer(sFramebuffer, 240);
+}
+
+static void RenderFrame(void);
+
+/* The current picture drawn by the software PPU, 240x160 (R in the low byte, 5 bits a channel
+ * shifted up): the save states' screenshot on the Vita (port_state_thumb_soft.c). */
+void PlatformPc_CaptureFrame(uint32_t* out) {
+    RenderFrame();
+    memcpy(out, sFramebuffer, sizeof(sFramebuffer));
 }
 
 static void RenderFrame(void) {
@@ -245,10 +294,67 @@ void Platform_PC_AfterVBlank(void) {
     /* The sound the engine mixed this frame, then the next frame's DMA step. */
     Audio_PC_EndFrame();
     Audio_PC_BeginFrame();
+    /* From here to the overlay's hold nothing touches the sound engine's state (collecting and
+     * drawing the frame, shots, waiting for the display): the Vita's audio thread may tick the
+     * engine meanwhile (audio_pc.c). */
+    Audio_PC_GameUnlock();
 
-    if (sRenderEveryFrame) RenderFrame();
+    /* The Vita draws the frames the GPU renderer can take with it (frontend_vita.c,
+     * docs/gpu-renderer-common.md): collected here, drawn when presented. */
+    bool gpuFrame = false;
+#ifdef __vita__
+    extern void Frontend_Vita_LogicEnd(void);
+    extern void Frontend_Vita_AddDrawUs(unsigned long long us);
+    extern uint64_t PortGpu_Ticks(void);
+    Frontend_Vita_LogicEnd(); /* SHOW FPS: the game's logic for this frame ends here */
+    const uint64_t collectStart = PortGpu_Ticks();
+    if (sWindowOpen && Port_GpuRenderer_IsActive() && Port_GpuRenderer_CanRenderFrame()) {
+        /* The WIDE view reads each OAM slot's true position from the tags that go with the OAM
+         * it draws (port_wide_view.c). The 3DS merges skipped frames' OAM and their tags
+         * (Port_Bios_OamMergeTick); here every frame is drawn from the live OAM, so the live
+         * tags all go through. Without this every sprite looked untagged and far-out parts
+         * wrapped to the wrong side (the ship's wing, enemies off their floors at 1:1). */
+        {
+            extern void Port_Wide_MergeTags(const bool* tookLive);
+            static bool sAllLive[128];
+            if (!sAllLive[0])
+                for (int i = 0; i < 128; ++i) sAllLive[i] = true;
+            Port_Wide_MergeTags(sAllLive);
+        }
+        Port_GpuRenderer_CollectFrame();
+        gpuFrame = true;
+    }
+    Frontend_Vita_AddDrawUs(PortGpu_Ticks() - collectStart);
+#endif
+#ifdef __vita__
+    /* Door shots: from the frame play turns into a door transition (other in-game scenes use
+     * that sub mode too, the ship's landing for one), for a second and a half. */
+    static unsigned sDoorShotUntil;
+    static unsigned sPlayingFrames; /* in play for this long: a file's start is not a door */
+    if (sShotDoorOnly && gMainGameMode == GM_INGAME && sPlayingFrames >= 60 &&
+        ((u16)gSubGameMode1 == SUB_GAME_MODE_DOOR_TRANSITION || (u16)gSubGameMode1 == SUB_GAME_MODE_LOADING_ROOM))
+        sDoorShotUntil = sFrame + 90;
+    sPlayingFrames = (gMainGameMode == GM_INGAME && (u16)gSubGameMode1 == SUB_GAME_MODE_PLAYING) ? sPlayingFrames + 1 : 0;
+    if (!gpuFrame && sShotDoorOnly && VitaShotInterval() > 0 && sFrame < sDoorShotUntil) {
+        /* A transition frame the GPU renderer refused: the PPU's picture is what is shown. */
+        char path[96];
+        RenderFrame();
+        snprintf(path, sizeof(path), VITA_DATA_DIR "/shots/f%06u-ppuonly.ppm", (unsigned)sFrame);
+        Trace_WritePpm(path, sFramebuffer);
+    }
+    if (gpuFrame && VitaShotInterval() > 0 && sFrame % VitaShotInterval() == 0 && sFrame >= sShotFirst &&
+        sFrame <= sShotLast && (!sShotDoorOnly || sFrame < sDoorShotUntil)) {
+        char path[96];
+        RenderFrame(); /* the PPU's picture of the same frame */
+        snprintf(path, sizeof(path), VITA_DATA_DIR "/shots/f%06u-ppu.ppm", (unsigned)sFrame);
+        Trace_WritePpm(path, sFramebuffer);
+        snprintf(path, sizeof(path), VITA_DATA_DIR "/shots/f%06u-gpu.ppm", (unsigned)sFrame);
+        PortGpuVita_RequestShot(path);
+    }
+#endif
+    if (sRenderEveryFrame && !gpuFrame) RenderFrame();
     if (BottomActive()) RenderBottom();
-    Trace_LogFrame(sFrame, sFrameKeys, sRenderEveryFrame ? sFramebuffer : NULL,
+    Trace_LogFrame(sFrame, sFrameKeys, (sRenderEveryFrame && !gpuFrame) ? sFramebuffer : NULL,
                    BottomActive() ? sBottomFramebuffer : NULL);
 #ifdef __WIIU__
     LogStateCrcs();
@@ -295,7 +401,21 @@ void Platform_PC_AfterVBlank(void) {
     if (sQuit) ExitRun();
 
     if (sWindowOpen)
-        Frontend_PresentAndPace(sFramebuffer, Frontend_ShowsBottom() ? sBottomFramebuffer : NULL);
+        Frontend_PresentAndPace(gpuFrame ? NULL : sFramebuffer, Frontend_ShowsBottom() ? sBottomFramebuffer : NULL);
+
+    /* The frontend's overlay stops the game (the Vita's options): the same
+     * frame again, under the bottom-screen UI, until it closes. */
+    /* A save state job (save, load) runs at the top of the game's loop (agbmain.c): the game is let
+     * go while one is pending, the overlay still up. */
+    /* The overlay's UI can play sounds: the game thread holds the engine from here on. */
+    Audio_PC_GameLock();
+    while (sWindowOpen && Frontend_HoldsGame() && !Port_SaveState_IsBusy() && !sQuit) {
+        (void)Frontend_Poll(&sQuit);
+        if (Frontend_TakeLayoutChanged()) sBottomValid = false;
+        Frontend_PumpTouch();
+        if (Frontend_ShowsBottom()) RenderBottom();
+        Frontend_PresentAndPace(gpuFrame ? NULL : sFramebuffer, Frontend_ShowsBottom() ? sBottomFramebuffer : NULL);
+    }
 }
 
 uint32_t Platform_PC_CurrentFrame(void) { return sFrame; }

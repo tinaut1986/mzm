@@ -2,7 +2,10 @@
  * calls. The declarations are the 3DS headers in platform/3ds/source.
  *
  * - Settings (Port_Config_*) are kept in memory so the Options tab responds;
- *   they are not saved, and the 3DS display ones change nothing here.
+ *   the 3DS display ones change nothing here. The PS Vita keeps them in
+ *   VITA_DATA_DIR/mzm-vita.ini (PortServicesPc_LoadConfig at start,
+ *   Port_Config_Save after each change); the PC does not save them, so a
+ *   replay never depends on a settings file.
  * - Save states, RetroAchievements, the updater, FTP and the DSP firmware
  *   prompt do not exist on PC: they report "not available" / idle, so the UI
  *   shows them disabled or empty instead of acting.
@@ -14,6 +17,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -73,6 +77,83 @@ bool PortUi_PollBattery(uint8_t* level, bool* charging) {
 #endif
 
 int PortUi_WifiStrength(void) { return 3; }
+/* The options OPTIONS > DISPLAY offers; the others are left off the page. The PS Vita draws
+ * the game itself (port_gpu_vita.c): no GBA colour, grid, vignette, top-border HUD, GBA frame
+ * or frame pacing there yet; its SHOW FPS box is frontend_vita.c's. The PC keeps them all, so
+ * its bottom screen stays what the 3DS shows. */
+bool PortUi_DisplayOptionUsable(int cell) {
+#ifdef __vita__
+    /* Not AUTO-HIDE HUD (4): it hides the top screen's HUD while the bottom screen shows the
+     * same, and the Vita has one screen (src/hud.c only reads it on the 3DS, so the Vita's HUD
+     * is always on). */
+    return cell <= 5 && cell != 4;
+#else
+    (void)cell;
+    return true;
+#endif
+}
+
+#ifdef __vita__
+#include <psp2/apputil.h>
+#include <psp2/system_param.h>
+/* Which of Circle and Cross accepts in menus (OPTIONS > CONTROLS > CONFIRM): -1 until chosen,
+ * then the system's own setting (the Vita's enter button) until the player swaps it. */
+static int sConfirmCross = -1;
+bool PortServicesPc_ConfirmCross(void) {
+    if (sConfirmCross < 0) {
+        SceAppUtilInitParam init;
+        SceAppUtilBootParam boot;
+        int enter = SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE;
+        memset(&init, 0, sizeof(init));
+        memset(&boot, 0, sizeof(boot));
+        sceAppUtilInit(&init, &boot); /* may already be done: fine either way */
+        if (sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_ENTER_BUTTON, &enter) < 0) enter = SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE;
+        sConfirmCross = enter == SCE_SYSTEM_PARAM_ENTER_BUTTON_CROSS ? 1 : 0;
+    }
+    return sConfirmCross != 0;
+}
+int PortUi_ConfirmGlyph(void) { return PortServicesPc_ConfirmCross() ? 2 : 1; }
+void Port_Config_Save(void); /* below */
+void PortUi_ToggleConfirm(void) {
+    sConfirmCross = PortServicesPc_ConfirmCross() ? 0 : 1;
+    Port_Config_Save();
+}
+#else
+int PortUi_ConfirmGlyph(void) { return 0; }
+void PortUi_ToggleConfirm(void) {}
+#endif
+
+/* The Vita's buttons by slot (frontend_vita.c): the 3DS's by position, no ZL / ZR, the right
+ * stick for the C-stick. */
+const char* PortUi_RemapSlotName(int slot) {
+#ifdef __vita__
+    static const char* const kNames[11] = { "CIRCLE", "CROSS", "TRIANGLE", "SQUARE", "L", "R",
+                                            "(NO ZL)", "(NO ZR)", "START", "SELECT", "RIGHT STICK" };
+    if (slot == 0 || slot == 1) return kNames[slot ^ (PortServicesPc_ConfirmCross() ? 1 : 0)];
+    return (slot >= 0 && slot < 11) ? kNames[slot] : NULL;
+#else
+    (void)slot;
+    return NULL;
+#endif
+}
+bool PortUi_RemapSlotUsable(int slot) {
+#ifdef __vita__
+    return slot != 6 && slot != 7;
+#else
+    (void)slot;
+    return true;
+#endif
+}
+int PortUi_RemapSlotGlyph(int slot) {
+#ifdef __vita__
+    /* Circle, Cross, Triangle, Square; slots A and B are the accept and back buttons */
+    if (slot == 0 || slot == 1) return 1 + (slot ^ (PortServicesPc_ConfirmCross() ? 1 : 0));
+    return (slot >= 0 && slot < 4) ? slot + 1 : 0;
+#else
+    (void)slot;
+    return 0;
+#endif
+}
 
 bool PortUi_LocalTime(time_t t, struct tm* out) {
     if (FrameClock()) {
@@ -96,8 +177,24 @@ bool PortUi_LocalTime(time_t t, struct tm* out) {
 /* ---- System / renderer ---------------------------------------------------------- */
 
 bool Platform3DS_IsNew3DS(void) { return true; }
+#ifdef __vita__
+/* The DEBUG page's FPS and RENDER: the Vita's frames are measured (frontend_vita.c) and all drawn
+ * by the GPU renderer. */
+double Port_PPU_3DS_CurrentFps(void) {
+    extern float Frontend_Vita_Fps(void);
+    return (double)Frontend_Vita_Fps();
+}
+bool Port_PPU_3DS_LastFrameUsedGpu(void) { return true; }
+const char* PortUi_SystemName(void) { return "VITA"; }
+#else
 double Port_PPU_3DS_CurrentFps(void) { return 60.0; }
 bool Port_PPU_3DS_LastFrameUsedGpu(void) { return false; }
+#ifdef __WIIU__
+const char* PortUi_SystemName(void) { return "WII U"; }
+#else
+const char* PortUi_SystemName(void) { return "PC"; }
+#endif
+#endif
 bool PlatformGpu3DS_IsRecording(void) { return false; }
 bool PlatformGpu3DS_IsPerfRecording(void) { return false; }
 uint32_t PlatformGpu3DS_LastRecTickUs(void) { return 0; }
@@ -106,12 +203,107 @@ bool PlatformGpu3DS_RecordingToRam(void) { return false; }
 /* ---- Settings ------------------------------------------------------------------- */
 
 static int sFpsPosition, sGbaFxGrade, sGbaFxGrid, sGbaFxVignette, sFramePacing, sCstickMode;
+#ifdef __vita__
+/* SCALED: the GBA frame at 3.4x fills the Vita's 544 rows (frontend_vita.c). */
+static int sAspectRatio = 1, sDisplayStyle = 1;
+/* The WIDE art question is asked once, the first time WIDE is on, as on the 3DS
+ * (Port_Config_WideAiQuestionDue; frontend_vita.c opens the overlay for it). */
+static bool sWideAiAsked = false;
+#else
 static int sAspectRatio = 1, sDisplayStyle;
-static bool sAutoHideHud, sHideSpoilers, sHudOutside, sGbaBezel, sWideAi, sWideAiAsked = true;
-#define BUTTON_SLOTS 16
-static int sButtonMap[BUTTON_SLOTS];
+static bool sWideAiAsked = true; /* the PC has no one to ask */
+#endif
+static bool sAutoHideHud, sHideSpoilers, sHudOutside, sGbaBezel, sWideAi;
+/* The button mapping (port/port_input.c applies it on the Vita): the 3DS's defaults, by slot. */
+#define BUTTON_SLOTS 10
+static const int kDefaultButtonMap[BUTTON_SLOTS] = { 4, 3, 1, 2, 6, 7, 6, 7, 8, 5 };
+static int sButtonMap[BUTTON_SLOTS] = { 4, 3, 1, 2, 6, 7, 6, 7, 8, 5 };
 
+#ifdef __vita__
+#include "vita_support.h"
+#include "port_lang.h"
+#include "port_bottom_ui.h"
+
+#define VITA_CONFIG_FILE VITA_DATA_DIR "/mzm-vita.ini"
+
+#include "port_auto_bomb.h"
+#include "port_auto_space_jump.h"
+#include "port_charge_pull.h"
+
+static bool sAutoBomb, sAutoSpaceJump, sChargePull; /* copies of the assists' switches, for the file */
+
+/* Every saved setting: its key and where it lives. */
+static int sLanguage = -1, sBottomTab = -1;
+static const struct { const char* key; int* value; } kIntKeys[] = {
+    { "language", &sLanguage },          { "aspect_ratio", &sAspectRatio }, { "display_style", &sDisplayStyle },
+    { "fps_position", &sFpsPosition },   { "bottom_tab", &sBottomTab },     { "cstick_mode", &sCstickMode },
+    { "btn_map_a", &sButtonMap[0] },     { "btn_map_b", &sButtonMap[1] },   { "btn_map_x", &sButtonMap[2] },
+    { "btn_map_y", &sButtonMap[3] },     { "btn_map_l", &sButtonMap[4] },   { "btn_map_r", &sButtonMap[5] },
+    { "btn_map_start", &sButtonMap[8] }, { "btn_map_select", &sButtonMap[9] },
+    { "confirm_cross", &sConfirmCross },
+};
+static const struct { const char* key; bool* value; } kBoolKeys[] = {
+    { "auto_hide_hud", &sAutoHideHud }, { "hide_spoilers", &sHideSpoilers },  { "wide_ai", &sWideAi },
+    { "wide_ai_asked", &sWideAiAsked }, { "auto_bomb_jump", &sAutoBomb },     { "auto_space_jump", &sAutoSpaceJump },
+    { "charge_pull", &sChargePull },
+};
+
+void Port_Config_Save(void) {
+    sLanguage = (int)Port_Lang_Get();
+    sBottomTab = (int)Port_BottomUI_GetTab();
+    sAutoBomb = Port_AutoBomb_Enabled();
+    sAutoSpaceJump = Port_AutoSpaceJump_Enabled();
+    sChargePull = Port_ChargePull_Enabled();
+    FILE* f = fopen(VITA_CONFIG_FILE, "w");
+    if (!f) {
+        fprintf(stderr, "[VITA] cannot write %s\n", VITA_CONFIG_FILE);
+        return;
+    }
+    fprintf(f, "# Metroid Zero Mission (PS Vita) settings, written by the game\n");
+    for (size_t i = 0; i < sizeof(kIntKeys) / sizeof(kIntKeys[0]); ++i) fprintf(f, "%s=%d\n", kIntKeys[i].key, *kIntKeys[i].value);
+    for (size_t i = 0; i < sizeof(kBoolKeys) / sizeof(kBoolKeys[0]); ++i)
+        fprintf(f, "%s=%d\n", kBoolKeys[i].key, *kBoolKeys[i].value ? 1 : 0);
+    fclose(f);
+}
+
+void PortServicesPc_LoadConfig(void) {
+    FILE* f = fopen(VITA_CONFIG_FILE, "r");
+    char line[96];
+    sAutoBomb = Port_AutoBomb_Enabled();
+    sAutoSpaceJump = Port_AutoSpaceJump_Enabled();
+    sChargePull = Port_ChargePull_Enabled();
+    if (!f) return;
+    while (fgets(line, sizeof(line), f)) {
+        char* eq = strchr(line, '=');
+        if (line[0] == '#' || !eq) continue;
+        *eq = '\0';
+        const int v = atoi(eq + 1);
+        for (size_t i = 0; i < sizeof(kIntKeys) / sizeof(kIntKeys[0]); ++i)
+            if (!strcmp(line, kIntKeys[i].key)) *kIntKeys[i].value = v;
+        for (size_t i = 0; i < sizeof(kBoolKeys) / sizeof(kBoolKeys[0]); ++i)
+            if (!strcmp(line, kBoolKeys[i].key)) *kBoolKeys[i].value = v != 0;
+    }
+    fclose(f);
+    if (sAspectRatio != 1 && sAspectRatio != 3) sAspectRatio = 1;
+#ifdef __vita__
+    if (sDisplayStyle < 0 || sDisplayStyle > 4) sDisplayStyle = 1; /* 3, 4: PIXEL PERFECT X2, 1:1 */
+#else
+    if (sDisplayStyle < 0 || sDisplayStyle > 2) sDisplayStyle = 1;
+#endif
+    if (sFpsPosition < 0 || sFpsPosition > 4) sFpsPosition = 0;
+    if (sCstickMode < 0 || sCstickMode > 3) sCstickMode = 0;
+    if (sConfirmCross > 1) sConfirmCross = -1;
+    for (int i = 0; i < BUTTON_SLOTS; ++i)
+        if (sButtonMap[i] < 0 || sButtonMap[i] > 8) sButtonMap[i] = kDefaultButtonMap[i];
+    Port_AutoBomb_SetEnabled(sAutoBomb);
+    Port_AutoSpaceJump_SetEnabled(sAutoSpaceJump);
+    Port_ChargePull_SetEnabled(sChargePull);
+    if (sLanguage >= 0) Port_Lang_Set((PortTextLanguage)sLanguage);
+    if (sBottomTab >= 0 && sBottomTab < BOTTOM_TAB_COUNT) Port_BottomUI_SetTab((PortBottomTab)sBottomTab);
+}
+#else
 void Port_Config_Save(void) {}
+#endif
 bool Port_Config_GetShowFps(void) { return sFpsPosition != 0; }
 int Port_Config_GetFpsPosition(void) { return sFpsPosition; }
 void Port_Config_CycleFpsPosition(void) { sFpsPosition = (sFpsPosition + 1) % 5; }
@@ -132,41 +324,75 @@ void Port_Config_SetGbaFxVignette(int level) { if (level >= 0 && level < 4) sGba
 int Port_Config_GetFramePacing(void) { return sFramePacing; }
 void Port_Config_SetFramePacing(int mode) { if (mode >= 0 && mode < 2) sFramePacing = mode; }
 int Port_Config_GetCstickMode(void) { return sCstickMode; }
-void Port_Config_SetCstickMode(int mode) { if (mode >= 0 && mode < 4) sCstickMode = mode; }
+void Port_Config_SetCstickMode(int mode) {
+    if (mode >= 0 && mode < 4) sCstickMode = mode;
+    Port_Config_Save(); /* the Vita keeps it at once, as the 3DS; nothing elsewhere */
+}
 int Port_Config_Get3DSAspectRatio(void) { return sAspectRatio; }
-void Port_Config_Cycle3DSAspectRatio(void) { sAspectRatio = sAspectRatio == 3 ? 1 : 3; }
+/* ORIGINAL -> WIDE -> WIDE + AI (sWideAi) -> ORIGINAL, as the 3DS (port_ppu_mzm.c). The
+ * generated scene art is compiled in (port_scene_pictures_data.c). */
+void Port_Config_Cycle3DSAspectRatio(void) {
+    if (sAspectRatio == 3 && !sWideAi) {
+        sWideAi = true;
+    } else if (sAspectRatio == 3) {
+        sAspectRatio = 1;
+        sWideAi = false;
+    } else {
+        sAspectRatio = 3;
+        sWideAi = false;
+    }
+}
 int Port_Config_Get3DSDisplayStyle(void) { return sDisplayStyle; }
+#ifdef __vita__
+/* PIXEL PERFECT X3 (0), X2 (3), 1:1 (4), SCALED (1), BLUR (2), and round. */
+void Port_Config_Cycle3DSDisplayStyle(void) {
+    static const int kNext[5] = { 3, 2, 0, 4, 1 };
+    sDisplayStyle = kNext[sDisplayStyle];
+}
+const char* PortUi_DisplayStyleName(int style) {
+    switch (style) {
+        case 0: return "PIXEL PERFECT X3";
+        case 3: return "PIXEL PERFECT X2";
+        case 4: return "PIXEL PERFECT 1:1";
+        default: return NULL;
+    }
+}
+#else
 void Port_Config_Cycle3DSDisplayStyle(void) { sDisplayStyle = (sDisplayStyle + 1) % 3; }
+const char* PortUi_DisplayStyleName(int style) {
+    (void)style;
+    return NULL;
+}
+#endif
 bool Port_Config_GetWideAi(void) { return sAspectRatio == 3 && sWideAi; }
 bool Port_Config_WideAiQuestionDue(void) { return sAspectRatio == 3 && !sWideAiAsked; }
-void Port_Config_AnswerWideAi(bool yes) { sWideAi = yes; sWideAiAsked = true; }
+void Port_Config_AnswerWideAi(bool yes) {
+    sWideAi = yes;
+    sWideAiAsked = true;
+    Port_Config_Save(); /* the Vita keeps the answer at once, as the 3DS */
+}
 
 int Port_Config_GetButtonMapping(int buttonIndex) {
     return (buttonIndex >= 0 && buttonIndex < BUTTON_SLOTS) ? sButtonMap[buttonIndex] : 0;
 }
 void Port_Config_SetButtonMapping(int buttonIndex, int action) {
     if (buttonIndex >= 0 && buttonIndex < BUTTON_SLOTS) sButtonMap[buttonIndex] = action;
+    Port_Config_Save();
 }
-void Port_Config_ResetButtonMappingDefault(void) { memset(sButtonMap, 0, sizeof(sButtonMap)); }
-const char* Port_Config_GetActionName(int action, int lang) {
-    static char name[16];
-    (void)lang;
-    snprintf(name, sizeof(name), "ACTION %d", action);
-    return name;
+void Port_Config_ResetButtonMappingDefault(void) {
+    memcpy(sButtonMap, kDefaultButtonMap, sizeof(sButtonMap));
+    sCstickMode = 0;
+    Port_Config_Save();
 }
+/* Port_Config_GetActionName: port/port_input.c. */
 
 /* ---- Gameplay helpers -------------------------------------------------------------- */
 
-static bool sAutoBomb, sAutoSpaceJump, sChargePull;
-bool Port_AutoBomb_Enabled(void) { return sAutoBomb; }
-void Port_AutoBomb_SetEnabled(bool on) { sAutoBomb = on; }
-bool Port_AutoSpaceJump_Enabled(void) { return sAutoSpaceJump; }
-void Port_AutoSpaceJump_SetEnabled(bool on) { sAutoSpaceJump = on; }
-bool Port_ChargePull_Enabled(void) { return sChargePull; }
-void Port_ChargePull_SetEnabled(bool on) { sChargePull = on; }
+/* The assists' switches: port/port_auto_bomb.c, port_auto_space_jump.c, port_charge_pull.c. */
 
-/* ---- Save states: not available -------------------------------------------------- */
+/* ---- Save states: the PS Vita has them (platform/3ds/source/port_save_state.c); not elsewhere -- */
 
+#ifndef __vita__
 bool Port_SaveState_Available(void) { return false; }
 void Port_SaveState_RequestScan(void) {}
 void Port_SaveState_RequestSaveNew(void) {}
@@ -188,6 +414,7 @@ void PortStateThumb_Set(const uint16_t* pixels) { (void)pixels; }
 void PortStateThumb_Draw(float x, float y, float w, float h, float depth) {
     (void)x; (void)y; (void)w; (void)h; (void)depth;
 }
+#endif
 
 /* ---- RetroAchievements: disabled ----------------------------------------------------- */
 
@@ -200,7 +427,14 @@ void Port_RA_SetEnabled(bool enabled) { (void)enabled; }
 bool Port_RA_IsHardcore(void) { return false; }
 void Port_RA_SetHardcore(bool hardcore) { (void)hardcore; }
 RetroAchievementsStatus Port_RA_GetStatus(void) { return RA_STATUS_DISABLED; }
-const char* Port_RA_GetStatusString(int lang) { (void)lang; return "NOT AVAILABLE ON PC"; }
+const char* Port_RA_GetStatusString(int lang) {
+    (void)lang;
+#ifdef __vita__
+    return "NOT AVAILABLE ON VITA";
+#else
+    return "NOT AVAILABLE ON PC";
+#endif
+}
 const char* Port_RA_GetUsername(void) { return ""; }
 const char* Port_RA_GetLastDebugLog(void) { return ""; }
 void Port_RA_PromptLogin(void) {}
@@ -226,9 +460,9 @@ void Port_RA_SetNotificationSound(bool sound) { sRaSound = sound; }
 bool Port_RA_GetNotifyOnTopScreen(void) { return sRaOnTop; }
 void Port_RA_SetNotifyOnTopScreen(bool onTop) { sRaOnTop = onTop; }
 
-/* ---- Updater: idle (the Wii U has its own, port_updater_wiiu.c) ------------------------ */
+/* ---- Updater: idle (the Wii U and the Vita have their own, port_updater_console.c) ------- */
 
-#ifndef __WIIU__
+#if !defined(__WIIU__) && !defined(__vita__)
 
 UpdaterPrompt Port_Updater_GetPrompt(void) { return UPDATER_PROMPT_NONE; }
 bool Port_Updater_KeptCia(void) { return false; }
@@ -248,7 +482,7 @@ bool Port_Updater_GetAuto(void) { return false; }
 void Port_Updater_SetAuto(bool enabled) { (void)enabled; }
 bool Port_Updater_GetBeta(void) { return false; }
 void Port_Updater_SetBeta(bool enabled) { (void)enabled; }
-#endif /* __WIIU__ */
+#endif /* !__WIIU__ && !__vita__ */
 
 /* ---- FTP install server and DSP firmware prompt: not on PC ----------------------------- */
 
@@ -261,6 +495,63 @@ int FtpServer_Progress(unsigned long long* done, unsigned long long* total) {
     if (total) *total = 0;
     return 0;
 }
+
+/* ---- DEBUG > DEBUG TOOLS (the Vita's debug build) -------------------------------------
+ * The 3DS's scene and perf recorders and its FTP server have no counterpart here: those cells
+ * are left off (PortUi_DebugToolUsable). SCREEN DUMP writes the GPU's picture of the next frame. */
+bool PortUi_DebugToolUsable(int tool) {
+    (void)tool;
+    return false; /* the scene recorder, the perf recorder and the FTP server are the 3DS's */
+}
+
+#ifdef __vita__
+#include <psp2/kernel/sysmem.h>
+#endif
+void PortUi_DebugMemoryLine(char* out, int cap) {
+    if (cap <= 0) return;
+#ifdef __vita__
+    SceKernelFreeMemorySizeInfo info;
+    memset(&info, 0, sizeof(info));
+    info.size = sizeof(info);
+    if (sceKernelGetFreeMemorySize(&info) >= 0) {
+        snprintf(out, (size_t)cap, "RAM %u.%u / CDRAM %u.%u MB FREE", (unsigned)(info.size_user >> 20),
+                 (unsigned)((info.size_user & 0xFFFFF) * 10u >> 20), (unsigned)(info.size_cdram >> 20),
+                 (unsigned)((info.size_cdram & 0xFFFFF) * 10u >> 20));
+        return;
+    }
+#endif
+    out[0] = '\0';
+}
+
+#ifdef PORT_DEBUG_TOOLS
+#include "platform_gpu_3ds.h"
+#include "port_paths.h"
+void PlatformGpu3DS_ToggleRecording(void) {}
+void PlatformGpu3DS_TogglePerfRecording(void) {}
+unsigned PlatformGpu3DS_CycleRecordPreset(void) { return 0; }
+const char* PlatformGpu3DS_RecordPresetLabel(void) { return ""; }
+const char* PlatformGpu3DS_RecordLastFile(void) { return ""; }
+void PlatformGpu3DS_GetStats(PlatformGpu3DSStats* stats) { memset(stats, 0, sizeof(*stats)); }
+void PlatformGpu3DS_DumpScreens(void) {
+#ifdef __vita__
+    extern void PortGpuVita_RequestShot(const char* path);
+    PortGpuVita_RequestShot(PORT_DEBUG_DIR "/mzm-screen-gpu.ppm");
+#endif
+}
+bool FtpServer_Start(void) { return false; }
+void FtpServer_Stop(void) {}
+bool FtpServer_Running(void) { return false; }
+void FtpServer_Stats(unsigned* sent, unsigned* received, bool* connected) {
+    *sent = *received = 0;
+    *connected = false;
+}
+bool Port_Config_DebugFtpOn(void) { return false; }
+void Port_Config_SetDebugFtpOn(bool on) { (void)on; }
+/* SOUND TEST's RetroAchievements unlock sting: the 3DS's own mixer plays it. */
+void Port_MzmAudio_PlayRaUnlockSound(void) {}
+void Port_MzmAudio_StopRaUnlockSound(void) {}
+bool Port_MzmAudio_IsRaUnlockSoundPlaying(void) { return false; }
+#endif
 
 int Port_DspFirm_State(void) { return DSPFIRM_PROMPT_NONE; }
 bool Port_DspFirm_Missing(void) { return false; }

@@ -42,6 +42,8 @@ platform/pc/mzm-linux-ppc
 platform/pc/mzm-wiiu.elf
 platform/pc/mzm-wiiu.rpx
 platform/pc/mzm-wiiu.wuhb
+platform/pc/mzm-vita.elf
+platform/pc/mzm-vita.vpk
 platform/pc/SDL2.dll
 platform/pc/*.sav.bak
 scratch/

@@ -4,7 +4,7 @@ BG3 = Chozo wall (256x256 map, tiles at char 0); at scroll 96 the game loads the
 Grey Voice tiles over char 0 and turns BG2 on (map 0x1E, same Y scroll). Rows 0..255: wall with
 its own tiles; rows 256..319: BG2 over the wrapped wall, both with the new tiles.
 
-The same as RuinsWallArt in platform/3ds/source/port_scene_game_art.c. EXTRACTED_DIR is the
+The same as RuinsWallArt in port/gpu/port_scene_game_art.c. EXTRACTED_DIR is the
 decomp's include/extracted (default: this checkout's). OUT.png is the game's art: keep it out of
 the repo (make_package.py reads it from DUMPS_DIR as ruins-wall-rise's `original`)."""
 import os

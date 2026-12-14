@@ -64,7 +64,13 @@ static uint16_t KeyForScancode(SDL_Scancode sc) {
 
 static uint16_t ControllerKeys(void) {
     static const struct { SDL_GameControllerButton button; uint16_t key; } kMap[] = {
+#ifdef __vita__
+        /* By position, as on the GBA: Circle (right) is A, Cross (below) is B. SDL names
+         * Cross A and Circle B. */
+        { SDL_CONTROLLER_BUTTON_B, KEY_A },          { SDL_CONTROLLER_BUTTON_A, KEY_B },
+#else
         { SDL_CONTROLLER_BUTTON_A, KEY_A },          { SDL_CONTROLLER_BUTTON_B, KEY_B },
+#endif
         { SDL_CONTROLLER_BUTTON_BACK, KEY_SELECT },  { SDL_CONTROLLER_BUTTON_START, KEY_START },
         { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, KEY_RIGHT }, { SDL_CONTROLLER_BUTTON_DPAD_LEFT, KEY_LEFT },
         { SDL_CONTROLLER_BUTTON_DPAD_UP, KEY_UP },   { SDL_CONTROLLER_BUTTON_DPAD_DOWN, KEY_DOWN },
@@ -141,6 +147,8 @@ bool Frontend_TakeLayoutChanged(void) {
     sLayoutChanged = false;
     return changed;
 }
+
+bool Frontend_HoldsGame(void) { return false; }
 
 bool Frontend_ShowsBottom(void) { return sOpen && Screens_ShowsBottom(); }
 

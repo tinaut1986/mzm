@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host model of the automatic bomb jump (platform/3ds/source/port_auto_bomb.c).
+"""Host model of the automatic bomb jump (port/port_auto_bomb.c).
 
 Same physics as SamusUpdateVelocityPosition and the bomb's fuse (33 frames from the lay frame to
 the frame it looks for Samus), same planner: each frame a bomb can be laid, the next LOOK frames

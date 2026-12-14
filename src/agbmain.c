@@ -65,7 +65,7 @@ void agbmain(void)
 #if defined(MZM_3DS) && defined(PORT_VERBOSE_FRAME_LOG)
         Port_DebugLog("agbmain: before UpdateAudio()");
 #endif
-#if defined(MZM_3DS) && defined(__3DS__)
+#if defined(MZM_3DS) && (defined(__3DS__) || defined(__vita__))
         /* Audio production (the unk_10/unk_C/unk_E DMA2-IRQ-cadence
          * approximation, the SoundCodeC hook install, and UpdateAudio()
          * itself) no longer runs here. On real GBA hardware this is all
@@ -75,7 +75,8 @@ void agbmain(void)
          * loop instead tied audio production to however fast this loop
          * iterates, i.e. to render FPS. It's now on its own thread, ticked
          * by the real NDSP hardware playback cadence instead -- see
-         * platform/3ds/source/port_mzm_audio_3ds.c's AudioThreadMain. */
+         * platform/3ds/source/port_mzm_audio_3ds.c's AudioThreadMain. The
+         * Vita does the same (platform/pc/source/audio_pc.c). */
 #else
         UpdateAudio();
 #endif

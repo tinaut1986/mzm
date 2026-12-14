@@ -16,7 +16,7 @@ cargar una grabación te dejaba encerrado en ella hasta cerrar y reabrir).
   y sus registros. Sirve para ver un caso que sólo se da jugando.
 - **Sprites** — el catálogo de tipos `PSPRITE_*` / `SSPRITE_*`, para decir a
   qué plano de profundidad va *forzado* cada uno. Escribe
-  `platform/3ds/source/port_sprite_depth.inc`. Ver más abajo.
+  `port/gpu/port_sprite_depth.inc`. Ver más abajo.
 
 ## Uso
 
@@ -250,7 +250,7 @@ porque una sala pequeña no daría la vuelta y no probaría nada.
 
 ## Dónde va el .inc
 
-En `platform/3ds/source/port_layer_fixes.inc`, y **no hay que moverlo a mano**.
+En `port/gpu/port_layer_fixes.inc`, y **no hay que moverlo a mano**.
 Arrancando con `serve.py`, el visor lo lee de ahí al abrir, y `CARGAR` y
 `GUARDAR` trabajan contra esa misma ruta: `CARGAR` lo relee —útil si lo has
 tocado por fuera— y `GUARDAR` lo escribe. No se guarda solo; la insignia de la
@@ -329,7 +329,7 @@ asignarlo.
   **BG_COPLANAR** (`-2`: al plano del BG cuya prioridad coincide con la
   prioridad OAM que el propio sprite fija — lo que quieren las estatuas
   Kraid/Ridley), o un `PORT_TIER_*` explícito que lo clava ahí.
-- `GUARDAR` escribe `platform/3ds/source/port_sprite_depth.inc` (endpoint
+- `GUARDAR` escribe `port/gpu/port_sprite_depth.inc` (endpoint
   `/sprite-fixes` del `serve.py`, escritura atómica). `CARGAR` lo relee.
   Sobre `file://`, los dos botones caen al diálogo de archivos.
 - El formato es un X-macro,
@@ -364,7 +364,7 @@ En Windows, `run_workbench.bat` detecta que falta `emcc` y ofrece correr
 `use_local_emsdk()`), sin tener que hacer `emsdk_env` a mano. El árbol
 `wasm/emsdk/` está en `.gitignore`.
 
-`build.sh` compila `platform/3ds/source/port_stereo_depth.c`,
+`build.sh` compila `port/gpu/port_stereo_depth.c`,
 `port_cutscene_depth.c`, `port_layer_fixes.c` y el puente
 `tools/layer-workbench/wasm/depth_bridge.c` (que sólo aplana el `struct` de
 estado a parámetros escalares y da al workbench un buffer para subir la lista
@@ -467,7 +467,7 @@ decodificarlas como las salas. Para verlas y ajustarlas se usa una
    filas BG conmutan entre `PORT_CUT_PRIO(n)` (por prioridad BGCNT, lo que
    sobrevive a que la escena reasigne capas) y `PORT_CUT_BG(n)` (por índice
    físico).
-4. `GUARDAR` escribe `platform/3ds/source/port_cutscene_depth.inc` (por
+4. `GUARDAR` escribe `port/gpu/port_cutscene_depth.inc` (por
    `serve.py`; sin servidor sólo queda en memoria).
 
 **Sub-escenas.** Una `GM_CUTSCENE` (p. ej. el montaje de la huida de Tourian)
