@@ -2395,6 +2395,17 @@ static void CollectHazeBg3(void) {
      * of lag. The strips reach HAZE_MARGIN past the view on each side. */
     sHazeFromMap = sLmReady[bgIndex] && sHazeRippleReady;
     if (sHazeFromMap) {
+        /* Where the layer map keeps the layer: the scroll followed step by step, modulo the
+         * map's own size, not the 9-bit scroll register. A map larger than the register's
+         * 512 (the Vita's LM_W / LM_H) would put the layer somewhere else whenever the
+         * register wraps -- a camera bobbing one pixel at the room's top edge flips BG3VOFS
+         * between 0 and 511 -- and the ripple then read cells nothing drew: the background
+         * blinked out in blocks. Where the map is no larger than the register (the 3DS) this
+         * is the register's own value. VRAM is still read from the register's tiles. */
+        static int sLmAbsX, sLmAbsY;
+        sLmAbsX = (sLmAbsX + ((((scrollX - sLmAbsX) & 0x1FF) + 256) & 0x1FF) - 256) & (LM_W - 1);
+        sLmAbsY = (sLmAbsY + ((((scrollY - sLmAbsY) & 0x1FF) + 256) & 0x1FF) - 256) & (LM_H - 1);
+        const int lmTileX = sLmAbsX / 8, lmTileY = sLmAbsY / 8;
         LayerMapPass pass = LayerMapBegin(bgIndex, charBase, bpp8);
         const uint32_t now = pass.stampNow;
         const int xLo = -eL - HAZE_MARGIN, xHi = 240 + eR + HAZE_MARGIN; /* layer px, [lo, hi) */
@@ -2408,8 +2419,8 @@ static void CollectHazeBg3(void) {
             const uint32_t mapAddr_ = screenBase +                                              \
                 (uint32_t)(tileCol_ / 32 + (tileRow_ / 32) * blocksPerRow) * 0x800u +           \
                 (uint32_t)((tileRow_ % 32) * 32 + tileCol_ % 32) * 2u;                          \
-            LayerMapCheckCell(bgIndex, &pass, (startTileX + (TX)) & (LM_COLS - 1),              \
-                              (startTileY + (TY)) & (LM_ROWS - 1),                              \
+            LayerMapCheckCell(bgIndex, &pass, (lmTileX + (TX)) & (LM_COLS - 1),                 \
+                              (lmTileY + (TY)) & (LM_ROWS - 1),                                 \
                               (uint16_t)(gVram[mapAddr_] | (gVram[mapAddr_ + 1] << 8)),         \
                               charBase, bpp8, false);                                           \
         } while (0)
@@ -2420,8 +2431,8 @@ static void CollectHazeBg3(void) {
         HZ_KEY(0x4A2Eu); HZ_KEY(screenBase); HZ_KEY(mapWidthTiles); HZ_KEY(mapHeightTiles); HZ_KEY(bpp8);
 #undef HZ_KEY
         LayerMapScan* sc = &sLmScan[bgIndex];
-        int dX = ((startTileX - sc->startTileX) + 32) & 63; dX -= 32;
-        int dY = ((startTileY - sc->startTileY) + 32) & 63; dY -= 32;
+        int dX = ((lmTileX - sc->startTileX) + LM_COLS / 2) & (LM_COLS - 1); dX -= LM_COLS / 2;
+        int dY = ((lmTileY - sc->startTileY) + LM_ROWS / 2) & (LM_ROWS - 1); dY -= LM_ROWS / 2;
         const bool full = !sc->valid || sc->key != key || sLmStateStamp[bgIndex] == now ||
                           sc->frame + 1 != now || dX > 16 || dX < -16 || dY > 16 || dY < -16;
         if (full) {
@@ -2472,9 +2483,9 @@ static void CollectHazeBg3(void) {
                 for (int b = 0; b < 17; ++b) anyBank |= (sLmBankStamp[bgIndex][b] == now);
                 if (anyTile || anyBank) {
                     for (int ty = tyLo; ty <= tyHi; ++ty) {
-                        const int cellRow = (startTileY + ty) & (LM_ROWS - 1);
+                        const int cellRow = (lmTileY + ty) & (LM_ROWS - 1);
                         for (int tx = txLo; tx <= txHi; ++tx) {
-                            const int cellCol = (startTileX + tx) & (LM_COLS - 1);
+                            const int cellCol = (lmTileX + tx) & (LM_COLS - 1);
                             const LayerMapCell* cell = &sLmCells[bgIndex][cellRow][cellCol];
                             const unsigned t = cell->entry & 0x3FFu;
                             const int bank = bpp8 ? 16 : (cell->entry >> 12) & 0x0F;
@@ -2498,12 +2509,12 @@ static void CollectHazeBg3(void) {
         sc->valid = true;
         sc->frame = now;
         sc->key = key;
-        sc->startTileX = startTileX;
-        sc->startTileY = startTileY;
+        sc->startTileX = lmTileX;
+        sc->startTileY = lmTileY;
         sc->txLo = txLo; sc->txHi = txHi; sc->tyLo = tyLo; sc->tyHi = tyHi;
         sLmOpCount[bgIndex] = pass.ops;
-        sHazeMapScrollX = scrollX;
-        sHazeMapScrollY = scrollY;
+        sHazeMapScrollX = sLmAbsX;
+        sHazeMapScrollY = sLmAbsY;
         sHazeMapEL = eL;
         sHazeMapET = eT;
         return;
