@@ -110,7 +110,10 @@ else ifeq ($(OS_TARGET),vita)
   ARCH_FLAGS := -march=armv7-a -mtune=cortex-a9 -mfpu=neon -mfloat-abi=hard
   OPT_FLAGS := -O2
   SDL_CFLAGS := -I$(VITASDK)/arm-vita-eabi/include/SDL2
-  SDL_LIBS := -lSDL2 -lSceGxm_stub -lSceDisplay_stub -lSceCtrl_stub -lSceAppMgr_stub -lSceAppUtil_stub \
+  # Newer VitaSDK builds of SDL2 (the CI's vitasdk image) carry a vitaGL video backend: its
+  # libraries follow SDL2. Only the audio subsystem is started, so none of it runs; an SDL2
+  # without that backend leaves them unlinked.
+  SDL_LIBS := -lSDL2 -lvitaGL -lvitashark -lSceShaccCgExt -lmathneon -ltaihen_stub -lSceIme_stub -lstdc++ -lSceGxm_stub -lSceDisplay_stub -lSceCtrl_stub -lSceAppMgr_stub -lSceAppUtil_stub \
 	-lSceAudio_stub -lSceAudioIn_stub -lSceSysmodule_stub -lSceIofilemgr_stub -lSceCommonDialog_stub \
 	-lSceTouch_stub -lSceHid_stub -lSceMotion_stub -lScePower_stub -lSceProcessmgr_stub \
 	-lSceKernelDmacMgr_stub -lSceShaccCg_stub_weak \
