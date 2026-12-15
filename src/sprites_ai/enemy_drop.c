@@ -105,9 +105,9 @@ static void EnemyDropIdle(void)
 
         return;
     }
-#if defined(MZM_3DS) && !defined(PLATFORM_PC)
+#if defined(MZM_3DS) && (!defined(PLATFORM_PC) || defined(__vita__))
     {
-        // CHARGE PULLS DROPS (platform/3ds/source/port_charge_pull.c): a step towards Samus while
+        // CHARGE PULLS DROPS (port/port_charge_pull.c): a step towards Samus while
         // the charge beam charges; the collision below picks the drop up as always.
         extern void Port_ChargePull_Apply(unsigned short* yPosition, unsigned short* xPosition);
         Port_ChargePull_Apply(&gCurrentSprite.yPosition, &gCurrentSprite.xPosition);

@@ -220,8 +220,8 @@ An in-browser visual inspection and tuning tool for the port's stereoscopic 3D l
 - **Windows**: `run_workbench.bat`
 
 Runs a local web server at `http://127.0.0.1:8731/` and opens your browser. It includes three modes:
-- **MAP**: Inspect any of the game's 315 rooms layer-by-layer (BG0–BG3) and adjust block depths, syncing automatically to `platform/3ds/source/port_layer_fixes.inc`.
-- **SPRITES**: Visual catalogue of all primary and secondary sprites with thumbnails to configure forced 3D depth tiers (`platform/3ds/source/port_sprite_depth.inc`).
+- **MAP**: Inspect any of the game's 315 rooms layer-by-layer (BG0–BG3) and adjust block depths, syncing automatically to `port/gpu/port_layer_fixes.inc`.
+- **SPRITES**: Visual catalogue of all primary and secondary sprites with thumbnails to configure forced 3D depth tiers (`port/gpu/port_sprite_depth.inc`).
 - **REC**: Inspect on-device scene recording dumps (`mzm-rec.bin`) frame-by-frame.
 
 See [tools/layer-workbench/README.md](tools/layer-workbench/README.md) for full usage instructions and shortcuts.

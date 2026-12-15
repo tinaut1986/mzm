@@ -471,10 +471,10 @@ def parse_default_spriteset(room_id, entry_fields, room_c_text):
 
 
 def load_sprite_depth_overrides():
-    """spriteId -> override code, from platform/3ds/source/port_sprite_depth.inc
+    """spriteId -> override code, from port/gpu/port_sprite_depth.inc
     (PORT_SPRITE_DEPTH(spriteId, isSecondary, code)). Absent file or absent
     entry both mean "no override" -- the default world-sprite plane."""
-    path = os.path.join(ROOT, "platform", "3ds", "source", "port_sprite_depth.inc")
+    path = os.path.join(ROOT, "port", "gpu", "port_sprite_depth.inc")
     if not os.path.isfile(path):
         return {}
     text = open(path, encoding="utf-8", errors="replace").read()

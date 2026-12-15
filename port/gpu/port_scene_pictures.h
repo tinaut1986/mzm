@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <citro3d.h>
+#include "port_gpu_types.h"
 
 /*
  * WIDE scene pictures: the part of a scene's background the game does not have, drawn by an
@@ -74,7 +74,7 @@ int PortScenePic_SceneKey(int gameMode);
 /* The texture of `def` painted with `bgPalette` (the GBA's 256 BG colours, BGR555). Loaded
  * on first use (up to four at once); repainted only when a colour it uses changed. NULL if it
  * could not be made. */
-C3D_Tex* PortScenePic_Texture(const PortScenePictureDef* def, const uint16_t* bgPalette);
+const PortGpuTex* PortScenePic_Texture(const PortScenePictureDef* def, const uint16_t* bgPalette);
 
 /* Unpacks a standard LZ4 block of exactly dstLen bytes (the pictures' and the scene sprites'
  * data). */

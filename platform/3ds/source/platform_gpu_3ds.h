@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "port_gpu_platform.h"
+
 /* Forward-declared instead of pulling in <citro3d.h> here -- only the tile
  * GPU renderer needs the real type, and it already includes citro3d.h
  * itself. Keeps this header includable from files that don't want the full
@@ -61,42 +63,11 @@ bool PlatformGpu3DS_EndBottom(const uint32_t* pixels, bool changed);
  * screen. */
 bool PlatformGpu3DS_BeginTopSceneGpu(void);
 
-/* Per-phase CPU time for the perf recorder (mzm-perf-NN.bin, 'MZP6'): each
- * phase accumulates over one presented frame -- game logic over every logic
- * tick since the last one, so a frame-skipped pair counts both. Ticks come
- * from svcGetSystemTick. Cheap enough to leave on; only the recorder reads it. */
-typedef enum {
-    PERF_PHASE_LOGIC = 0,     /* game code between two Port_Bios_Halt calls */
-    PERF_PHASE_VRAM_DIFF,     /* renderer: VRAM change-stamp pass */
-    PERF_PHASE_SPRITES,       /* renderer: OAM walk */
-    PERF_PHASE_BG,            /* renderer: BG layers (and the haze BG3) */
-    PERF_PHASE_COLLECT_REST,  /* renderer: sort, diagnostics, atlas flush */
-    PERF_PHASE_BOTTOM_UI,     /* bottom screen tick + (throttled) redraw */
-    PERF_PHASE_FRAME_END,     /* screen FX + C3D_FrameEnd submission */
-    PERF_PHASE_VSYNC,         /* C3D_FrameSync: waiting for the display */
-    /* Slots 8-9 held the 32x32 / 16x16 block passes (a breakdown of
-     * PERF_PHASE_BG) until those were removed; now a breakdown of the draw
-     * submission (cpuDrawX100), not of any phase above: */
-    PERF_PHASE_DRAW_ITEMS,    /* the eyes' item loops (quads + state changes) */
-    PERF_PHASE_DRAW_MAPS,     /* redrawing stale layer-map cells */
-    PERF_PHASE_BG_TILES,      /* the per-tile pass (a breakdown of PERF_PHASE_BG) */
-    PERF_PHASE_COUNT
-} PerfPhase;
+/* The perf phases and counters (PerfPhase, PerfCounter) are in port_gpu_platform.h:
+ * the common renderer half reports them too. */
 void PlatformGpu3DS_PerfPhaseAdd(PerfPhase phase, unsigned long long ticks);
 
-/* Work counts over the same frame, 'MZP7'. */
-typedef enum {
-    /* Slots 0-3 counted the block passes until they were removed. */
-    PERF_COUNT_LM_WALK_US = 0, /* layer maps: finding and re-checking the cells
-                                * whose tile pixels or palette changed, us */
-    PERF_COUNT_LM_US,          /* layer maps: everything (the above included), us */
-    PERF_COUNT_BG_LAYERS_US,   /* CollectBgLayer, all layers (the above included), us */
-    PERF_COUNT_HAZE_US,        /* the haze BG3 collection, us */
-    PERF_COUNT_TILE_LOOKUPS, PERF_COUNT_TILE_DECODES,
-    PERF_COUNT_TILE_POSITIONS, /* positions the per-tile pass examined */
-    PERF_COUNT_WIDE_REBUILT,   /* tilemap entries rebuilt from the room's block map */
-    PERF_COUNT_COUNT
-} PerfCounter;
+
 void PlatformGpu3DS_PerfCountAdd(PerfCounter counter, unsigned count);
 struct C3D_RenderTarget_tag* PlatformGpu3DS_GetTopLeftTarget(void);
 struct C3D_RenderTarget_tag* PlatformGpu3DS_GetTopRightTarget(void);

@@ -19,5 +19,35 @@ bool PortUi_PollBattery(uint8_t* level, bool* charging) {
 }
 
 int PortUi_WifiStrength(void) { return (int)osGetWifiStrength(); }
+bool PortUi_DisplayOptionUsable(int cell) {
+    (void)cell;
+    return true;
+}
+const char* PortUi_SystemName(void) { return NULL; }
+bool PortUi_DebugToolUsable(int tool) {
+    (void)tool;
+    return true;
+}
+void PortUi_DebugMemoryLine(char* out, int cap) {
+    if (cap > 0) out[0] = '\0'; /* the 3DS shows its linear heap instead */
+}
+const char* PortUi_RemapSlotName(int slot) {
+    (void)slot;
+    return NULL;
+}
+bool PortUi_RemapSlotUsable(int slot) {
+    (void)slot;
+    return true;
+}
+int PortUi_RemapSlotGlyph(int slot) {
+    (void)slot;
+    return 0;
+}
+int PortUi_ConfirmGlyph(void) { return 0; }
+const char* PortUi_DisplayStyleName(int style) {
+    (void)style;
+    return NULL;
+}
+void PortUi_ToggleConfirm(void) {}
 
 bool PortUi_LocalTime(time_t t, struct tm* out) { return localtime_r(&t, out) != NULL; }

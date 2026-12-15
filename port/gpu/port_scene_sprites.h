@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <citro3d.h>
+#include "port_gpu_types.h"
 
 /*
  * WIDE scene sprites: a scene's sprite that the GBA screen cut off (its OAM pieces stop where
@@ -49,7 +49,7 @@ bool PortSceneSprite_Match(const PortSceneSpriteDef* def, const uint16_t* oam, b
  * BGR555). Loaded on first use, with the game's pieces taken from OBJ VRAM (`obj1D`: the
  * DISPCNT mapping); repainted only when a colour it uses changed. NULL if it could not be
  * made. */
-C3D_Tex* PortSceneSprite_Texture(const PortSceneSpriteDef* def, int frame, const uint16_t* objPalette, bool obj1D);
+const PortGpuTex* PortSceneSprite_Texture(const PortSceneSpriteDef* def, int frame, const uint16_t* objPalette, bool obj1D);
 
 /* Frees the loaded sprite, if any (the scene is over). */
 void PortSceneSprite_Release(void);

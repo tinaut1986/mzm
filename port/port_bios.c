@@ -378,7 +378,7 @@ static inline bool Port_Bios_OamSlotVisible(const u16* oam, int i) {
     if (((a0 >> 9) & 1u) && !affine) return false;   /* non-affine hidden bit */
     if (((a0 >> 10) & 3u) == 2u) return false;        /* OBJ window, not drawn */
     if (a0 == 0x00FFu && a1 == 0x00FFu && oam[i * 4 + 2] == 0u) return false; /* ResetFreeOam's parked slot */
-    /* The WIDE view (platform/3ds/source/port_wide_view.h) shows past the GBA
+    /* The WIDE view (port/gpu/port_wide_view.h) shows past the GBA
      * frame, so "on screen" reaches that far too. Otherwise a sprite out in
      * the extra area counts as blinked off, and the merge draws whatever that
      * slot held a frame earlier in its place. */

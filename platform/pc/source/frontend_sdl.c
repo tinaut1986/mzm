@@ -16,6 +16,14 @@
 
 #include <stdio.h>
 
+#ifdef __WIIU__
+#include "port_gpu_renderer.h"
+#include "port_gpu_wiiu.h"
+extern void PortServicesPc_LoadConfig(void); /* port_services_pc.c */
+extern void Port_Config_Save(void);
+extern void PortServicesPc_SaveConfigIfChanged(void);
+#endif
+
 static bool sOpen;
 static uint16_t sKeyboardKeys;
 static SDL_GameController* sController;
@@ -29,7 +37,16 @@ bool Frontend_Open(int scale, int layout) {
         fprintf(stderr, "[PC] SDL_Init failed: %s\n", SDL_GetError());
         return false;
     }
+#ifdef __WIIU__
+    /* mzm-wiiu.ini, before the windows: the display style places the TV frame. */
+    PortServicesPc_LoadConfig();
+#endif
     if (!Screens_Open(scale, (ScreensLayout)layout)) return false;
+#ifdef __WIIU__
+    /* The GPU renderer (port_gpu_wiiu.c): frames it can draw go through it, the rest through
+     * the PPU. */
+    if (!PortGpuWiiu_Start()) fprintf(stderr, "[Wii U] The GPU renderer did not start; every frame comes from the PPU\n");
+#endif
     sOpen = true;
     sNextFrameDeadline = SDL_GetPerformanceCounter();
     return true;
@@ -39,6 +56,10 @@ void Frontend_Close(void) {
     if (sController) SDL_GameControllerClose(sController);
     sController = NULL;
     if (sOpen) {
+#ifdef __WIIU__
+        Port_Config_Save(); /* anything the UI did not save itself */
+        Port_GpuRenderer_Shutdown();
+#endif
         Screens_Close();
         SDL_Quit();
         sOpen = false;
@@ -64,7 +85,13 @@ static uint16_t KeyForScancode(SDL_Scancode sc) {
 
 static uint16_t ControllerKeys(void) {
     static const struct { SDL_GameControllerButton button; uint16_t key; } kMap[] = {
+#ifdef __vita__
+        /* By position, as on the GBA: Circle (right) is A, Cross (below) is B. SDL names
+         * Cross A and Circle B. */
+        { SDL_CONTROLLER_BUTTON_B, KEY_A },          { SDL_CONTROLLER_BUTTON_A, KEY_B },
+#else
         { SDL_CONTROLLER_BUTTON_A, KEY_A },          { SDL_CONTROLLER_BUTTON_B, KEY_B },
+#endif
         { SDL_CONTROLLER_BUTTON_BACK, KEY_SELECT },  { SDL_CONTROLLER_BUTTON_START, KEY_START },
         { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, KEY_RIGHT }, { SDL_CONTROLLER_BUTTON_DPAD_LEFT, KEY_LEFT },
         { SDL_CONTROLLER_BUTTON_DPAD_UP, KEY_UP },   { SDL_CONTROLLER_BUTTON_DPAD_DOWN, KEY_DOWN },
@@ -142,6 +169,8 @@ bool Frontend_TakeLayoutChanged(void) {
     return changed;
 }
 
+bool Frontend_HoldsGame(void) { return false; }
+
 bool Frontend_ShowsBottom(void) { return sOpen && Screens_ShowsBottom(); }
 
 void Frontend_PumpTouch(void) {
@@ -169,6 +198,24 @@ static void PaceFrame(void) {
 
 void Frontend_PresentAndPace(const uint32_t* top, const uint32_t* bottom) {
     if (!sOpen) return;
+#ifdef __WIIU__
+    {
+        /* A changed setting reaches mzm-wiiu.ini within a second. */
+        static unsigned sFramesToConfigCheck;
+        if (++sFramesToConfigCheck >= 60) {
+            sFramesToConfigCheck = 0;
+            PortServicesPc_SaveConfigIfChanged();
+        }
+    }
+    /* No picture: the GPU renderer collected this frame (platform_pc.c) and draws it now. */
+    if (!top) {
+        Port_GpuRenderer_DrawFrame();
+        if (!PortGpuWiiu_Present(bottom)) Screens_Present(NULL, bottom);
+        PortGpuWiiu_TakeShot();
+        PaceFrame();
+        return;
+    }
+#endif
     Screens_Present(top, bottom);
     PaceFrame();
 }

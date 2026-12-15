@@ -7,9 +7,9 @@ Es sólo el catálogo de TIPOS de sprite: el nombre y el id de cada
 gráficos: un tipo de sprite no se dibuja sin correr su IA (fija pose,
 bgPriority y posición en runtime), así que la vista previa real sale de una
 grabación. El catálogo sirve para decidir a qué profundidad va cada tipo y
-escribir platform/3ds/source/port_sprite_depth.inc.
+escribir port/gpu/port_sprite_depth.inc.
 
-Los tiers salen de platform/3ds/source/port_stereo_depth.h y los códigos
+Los tiers salen de port/gpu/port_stereo_depth.h y los códigos
 especiales de port_sprite_depth_oam.h, para no repetir la lista aquí.
 """
 import json
@@ -21,8 +21,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 
 SPRITE_H = os.path.join(ROOT, "include", "constants", "sprite.h")
-STEREO_H = os.path.join(ROOT, "platform", "3ds", "source", "port_stereo_depth.h")
-DEPTH_H = os.path.join(ROOT, "platform", "3ds", "source", "port_sprite_depth_oam.h")
+STEREO_H = os.path.join(ROOT, "port", "gpu", "port_stereo_depth.h")
+DEPTH_H = os.path.join(ROOT, "port", "gpu", "port_sprite_depth_oam.h")
 OUT = os.path.join(HERE, "sprites.json")
 
 

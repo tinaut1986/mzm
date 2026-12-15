@@ -1,9 +1,10 @@
 name: Build Release
 
 # Release tags (one version counter for all of them, docs/release-notes/README.md):
-#   vX.Y.Z       every platform: the 3DS CIA and the Wii U WUHB on one release page
+#   vX.Y.Z       every platform: the 3DS CIA, the Wii U WUHB and the PS Vita VPK on one page
 #   3ds-vX.Y.Z   the 3DS only
 #   wiiu-vX.Y.Z  the Wii U only
+#   vita-vX.Y.Z  the PS Vita only
 # Each console's updater takes the general releases and its own, never the other's
 # (platform/3ds/source/port_updater_parse.c, Updater_TagVersion).
 on:
@@ -12,6 +13,7 @@ on:
       - 'v*'
       - '3ds-v*'
       - 'wiiu-v*'
+      - 'vita-v*'
   workflow_dispatch:
 
 permissions:
@@ -27,6 +29,7 @@ jobs:
       channel: ${{ steps.vars.outputs.channel }}
       build_3ds: ${{ steps.vars.outputs.build_3ds }}
       build_wiiu: ${{ steps.vars.outputs.build_wiiu }}
+      build_vita: ${{ steps.vars.outputs.build_vita }}
       platforms: ${{ steps.vars.outputs.platforms }}
     steps:
       - name: Checkout repository
@@ -42,11 +45,12 @@ jobs:
             *)           TAG=$(git describe --tags --always) ;;
           esac
           case "$TAG" in
-            3ds-v*)  B3DS=true;  BWIIU=false; PLATFORMS="3DS" ;;
-            wiiu-v*) B3DS=false; BWIIU=true;  PLATFORMS="Wii U" ;;
-            *)       B3DS=true;  BWIIU=true;  PLATFORMS="3DS + Wii U" ;;
+            3ds-v*)  B3DS=true;  BWIIU=false; BVITA=false; PLATFORMS="3DS" ;;
+            wiiu-v*) B3DS=false; BWIIU=true;  BVITA=false; PLATFORMS="Wii U" ;;
+            vita-v*) B3DS=false; BWIIU=false; BVITA=true;  PLATFORMS="PS Vita" ;;
+            *)       B3DS=true;  BWIIU=true;  BVITA=true;  PLATFORMS="3DS + Wii U + PS Vita" ;;
           esac
-          VERSION="${TAG#3ds-}"; VERSION="${VERSION#wiiu-}"
+          VERSION="${TAG#3ds-}"; VERSION="${VERSION#wiiu-}"; VERSION="${VERSION#vita-}"
 
           # Stable vs beta is decided by whether main can reach this commit,
           # NOT by "was this a tag push". A release/* branch collects work and
@@ -78,6 +82,7 @@ jobs:
             echo "channel=$CHANNEL"
             echo "build_3ds=$B3DS"
             echo "build_wiiu=$BWIIU"
+            echo "build_vita=$BVITA"
             echo "platforms=$PLATFORMS"
           } >> "$GITHUB_OUTPUT"
 
@@ -131,7 +136,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      # wiiu-curl and wiiu-mbedtls: the updater (platform/pc/source/port_updater_wiiu.c).
+      # wiiu-curl and wiiu-mbedtls: the updater (platform/pc/source/port_updater_console.c).
       - name: Install Wii U libraries
         run: dkp-pacman -S --noconfirm --needed wut wut-tools wiiu-sdl2 wiiu-pkg-config wiiu-curl wiiu-mbedtls
 
@@ -150,8 +155,40 @@ jobs:
           name: mzm-wiiu
           path: mzm-wiiu-${{ needs.vars.outputs.version }}.wuhb
 
+  build-vita:
+    needs: vars
+    if: needs.vars.outputs.build_vita == 'true'
+    runs-on: ubuntu-latest
+    container:
+      # Ubuntu, root, VitaSDK with every package (SDL2, curl over OpenSSL, zlib, zstd) already
+      # in. Pinned, as the 3DS image is, so a new series cannot change a release build (or the
+      # layout save states depend on) behind our back. Same image as the owner's RSDKv5-vita.
+      image: vitasdk/vitasdk:2026.08
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # The version comes from the tag (platform/pc/Makefile drops "vita-"). The shader programs
+      # ship precompiled from platform/pc/vita/shaders (see its README.md). python3 lists the
+      # save states' variables (tools/gen_state_vars.py).
+      - name: Build PS Vita Port (Release)
+        shell: bash
+        run: |
+          command -v python3 >/dev/null || { apt-get update -qq && apt-get install -y -qq python3 >/dev/null; }
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          make -C platform/pc OS_TARGET=vita -j$(nproc) CHANNEL=${{ needs.vars.outputs.prerelease == 'true' && 'beta' || 'release' }}
+          cp platform/pc/mzm-vita.vpk "mzm-vita-${{ needs.vars.outputs.version }}.vpk"
+
+      - name: Upload the VPK
+        uses: actions/upload-artifact@v4
+        with:
+          name: mzm-vita
+          path: mzm-vita-${{ needs.vars.outputs.version }}.vpk
+
   release:
-    needs: [vars, build-3ds, build-wiiu]
+    needs: [vars, build-3ds, build-wiiu, build-vita]
     # Runs when the builds this tag asked for succeeded (a skipped one is fine).
     if: >-
       always() && needs.vars.result == 'success' &&
@@ -181,6 +218,7 @@ jobs:
           PRERELEASE: ${{ needs.vars.outputs.prerelease }}
           B3DS: ${{ needs.vars.outputs.build_3ds }}
           BWIIU: ${{ needs.vars.outputs.build_wiiu }}
+          BVITA: ${{ needs.vars.outputs.build_vita }}
           REPO: ${{ github.repository }}
         run: |
           BASE="https://github.com/${REPO}/releases/download/${TAG}"
@@ -231,6 +269,17 @@ jobs:
               echo
               echo "Copy it to \`sd:/wiiu/apps/mzm/mzm-wiiu.wuhb\` (Aroma), next to the ROM"
               echo "(\`mzm_eu.gba\`, \`mzm_us.gba\`, \`mzm_jp.gba\` or \`mzm.gba\`). Later versions update themselves from the game."
+              echo
+            fi
+            if [ "$BVITA" = "true" ]; then
+              echo "### PS Vita"
+              echo
+              echo "- [mzm-vita-${VERSION}.vpk](${BASE}/mzm-vita-${VERSION}.vpk)"
+              echo
+              echo "Install the VPK with VitaShell and put the ROM in \`ux0:data/mzm/\`"
+              echo "(\`mzm_eu.gba\`, \`mzm_us.gba\`, \`mzm_jp.gba\` or \`mzm.gba\`). Later versions download from the game; with HENkaku's"
+              echo "\"Enable unsafe homebrew\" on they install themselves, otherwise install"
+              echo "\`ux0:data/mzm/update/mzm-vita.vpk\` with VitaShell."
               echo
             fi
             echo "## Changelog"

@@ -1,5 +1,5 @@
 /*
- * Issue #29 / #28 bridge -- see port_haze_3ds.h for the full rationale.
+ * Issue #29 / #28 bridge -- see port_haze.h for the full rationale.
  *
  * This file is "game-aware" (it pulls in include/structs/haze.h and the
  * gHazeValues EWRAM window) the same way port_ppu_mzm.c is, so like that
@@ -7,7 +7,7 @@
  * with this project's include/types.h.
  */
 
-#include "port_haze_3ds.h"
+#include "port_haze.h"
 
 #include <stdint.h>
 #include <string.h>

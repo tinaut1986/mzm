@@ -10,7 +10,7 @@ Genera maps.json si no está o si los datos del juego son más nuevos.
 
 También hace de puente con el archivo de correcciones: el visor lo carga solo
 al abrir y lo guarda solo al cambiar, en la ruta donde el port lo compila
-(platform/3ds/source/port_layer_fixes.inc). Sobre file:// eso no es posible --
+(port/gpu/port_layer_fixes.inc). Sobre file:// eso no es posible --
 el navegador no escribe en disco sin diálogo -- y hay que usar los botones de
 CARGAR y GUARDAR.
 """
@@ -71,7 +71,7 @@ def ensure_maps():
     sources = newest(os.path.join(ROOT, "src", "data", "rooms_data.c"),
                      os.path.join(ROOT, "src", "data", "rooms"),
                      os.path.join(ROOT, "src", "data", "spriteset.c"),
-                     os.path.join(ROOT, "platform", "3ds", "source", "port_sprite_depth.inc"),
+                     os.path.join(ROOT, "port", "gpu", "port_sprite_depth.inc"),
                      os.path.join(ROOT, "data", "rooms"),
                      os.path.join(ROOT, "data", "tilesets"),
                      os.path.join(HERE, "build_maps.py"))
@@ -84,8 +84,8 @@ def ensure_maps():
 def ensure_sprites():
     sprites = os.path.join(HERE, "sprites.json")
     sources = newest(os.path.join(ROOT, "include", "constants", "sprite.h"),
-                     os.path.join(ROOT, "platform", "3ds", "source", "port_stereo_depth.h"),
-                     os.path.join(ROOT, "platform", "3ds", "source", "port_sprite_depth_oam.h"),
+                     os.path.join(ROOT, "port", "gpu", "port_stereo_depth.h"),
+                     os.path.join(ROOT, "port", "gpu", "port_sprite_depth_oam.h"),
                      os.path.join(HERE, "build_sprites.py"))
     stale = not os.path.isfile(sprites) or os.path.getmtime(sprites) < sources
     if stale:
@@ -181,13 +181,13 @@ def ensure_wasm():
     use_local_emsdk()
     engine = os.path.join(HERE, "depth_engine.js")
     sources = newest(
-        os.path.join(ROOT, "platform", "3ds", "source", "port_stereo_depth.c"),
-        os.path.join(ROOT, "platform", "3ds", "source", "port_stereo_depth.h"),
-        os.path.join(ROOT, "platform", "3ds", "source", "port_cutscene_depth.c"),
-        os.path.join(ROOT, "platform", "3ds", "source", "port_cutscene_depth.h"),
-        os.path.join(ROOT, "platform", "3ds", "source", "port_cutscene_depth.inc"),
-        os.path.join(ROOT, "platform", "3ds", "source", "port_layer_fixes.c"),
-        os.path.join(ROOT, "platform", "3ds", "source", "port_layer_fixes.h"),
+        os.path.join(ROOT, "port", "gpu", "port_stereo_depth.c"),
+        os.path.join(ROOT, "port", "gpu", "port_stereo_depth.h"),
+        os.path.join(ROOT, "port", "gpu", "port_cutscene_depth.c"),
+        os.path.join(ROOT, "port", "gpu", "port_cutscene_depth.h"),
+        os.path.join(ROOT, "port", "gpu", "port_cutscene_depth.inc"),
+        os.path.join(ROOT, "port", "gpu", "port_layer_fixes.c"),
+        os.path.join(ROOT, "port", "gpu", "port_layer_fixes.h"),
         os.path.join(HERE, "wasm", "depth_bridge.c"),
         os.path.join(HERE, "wasm", "build.sh"),
     )
@@ -211,9 +211,9 @@ def ensure_wasm():
         print("  (fallo compilando el motor wasm, sigo sin él: %s)" % e)
 
 
-FIXES = os.path.join(ROOT, "platform", "3ds", "source", "port_layer_fixes.inc")
-SPRITE_FIXES = os.path.join(ROOT, "platform", "3ds", "source", "port_sprite_depth.inc")
-CUTSCENE_FIXES = os.path.join(ROOT, "platform", "3ds", "source", "port_cutscene_depth.inc")
+FIXES = os.path.join(ROOT, "port", "gpu", "port_layer_fixes.inc")
+SPRITE_FIXES = os.path.join(ROOT, "port", "gpu", "port_sprite_depth.inc")
+CUTSCENE_FIXES = os.path.join(ROOT, "port", "gpu", "port_cutscene_depth.inc")
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):

@@ -73,6 +73,7 @@ SRCS_ROOT := \
 	$(ROOT)/port/port_gba_timing.c \
 	$(ROOT)/port/port_debug_log.c \
 	$(ROOT)/port/port_debug_files.c \
+	$(ROOT)/port/port_debug_cheats.c \
 	$(ROOT)/port/port_constructor_init.c \
 	$(ROOT)/port/port_lang.c \
 	$(ROOT)/port/port_lang_gfx.c \
@@ -109,15 +110,6 @@ SRCS_3DS := \
 	$(CURDIR)/source/port_ppu_mzm.c \
 	$(CURDIR)/source/port_gpu_renderer.c \
 	$(CURDIR)/source/port_save_state.c \
-	$(CURDIR)/source/port_auto_bomb.c \
-	$(CURDIR)/source/port_auto_space_jump.c \
-	$(CURDIR)/source/port_charge_pull.c \
-	$(CURDIR)/source/port_stereo_depth.c \
-	$(CURDIR)/source/port_cutscene_depth.c \
-	$(CURDIR)/source/port_layer_fixes.c \
-	$(CURDIR)/source/port_hud_oam.c \
-	$(CURDIR)/source/port_overlay_text_oam.c \
-	$(CURDIR)/source/port_sprite_depth_oam.c \
 	$(CURDIR)/source/port_mzm_audio_3ds.c \
 	$(CURDIR)/source/port_retroachievements_3ds.c \
 	$(CURDIR)/source/port_updater_3ds.c \
@@ -129,20 +121,13 @@ SRCS_3DS := \
 	$(CURDIR)/source/port_ra_iwram_map.c \
 	$(CURDIR)/source/port_ra_badges_data.c \
 	$(CURDIR)/source/port_ra_unlock_sound_data.c \
-	$(CURDIR)/source/port_haze_3ds.c \
 	$(CURDIR)/source/port_gba_screen_fx.c \
 	$(CURDIR)/source/port_gba_bezel.c \
 	$(CURDIR)/source/port_gba_bezel_data.c \
-	$(CURDIR)/source/port_scene_pictures.c \
-	$(CURDIR)/source/port_scene_pictures_data.c \
-	$(CURDIR)/source/port_scene_game_art.c \
-	$(CURDIR)/source/port_scene_sprites.c \
-	$(CURDIR)/source/port_scene_sprites_data.c \
 	$(CURDIR)/source/port_state_thumb.c \
 	$(CURDIR)/source/port_state_blob.c \
 	$(CURDIR)/source/port_state_vars.c \
-	$(CURDIR)/source/port_state_ptrs.c \
-	$(CURDIR)/source/port_wide_view.c
+	$(CURDIR)/source/port_state_ptrs.c
 
 # rcheevos: the official RetroAchievements library, vendored under
 # third_party/rcheevos (see its VERSION.txt for the commit, and for which of
@@ -163,9 +148,17 @@ OBJS_RC   := $(patsubst $(RCHEEVOS)/%.c, $(BUILD)/rcheevos/%.o, $(SRCS_RCHEEVOS)
 # Port code shared with the other platforms (port/ui: the bottom-screen UI).
 # Hand-written like platform/3ds/source, so it gets CFLAGS, not CFLAGS_DECOMP.
 SRCS_UI := $(ROOT)/port/ui/port_bottom_ui.c $(ROOT)/port/ui/port_ui_game.c
+# The GPU renderer's common half and what it draws from (port/gpu,
+# docs/gpu-renderer-common.md).
+SRCS_UI += $(addprefix $(ROOT)/port/gpu/, port_gpu_collect.c port_stereo_depth.c \
+	port_cutscene_depth.c port_layer_fixes.c port_sprite_depth_oam.c port_haze.c port_wide_view.c \
+	port_scene_pictures.c port_scene_pictures_data.c port_scene_game_art.c port_scene_sprites.c \
+	port_scene_sprites_data.c port_gpu_game.c port_hud_oam.c port_overlay_text_oam.c)
 ifeq ($(AUDIO_LOCKSTEP),1)
 SRCS_UI += $(ROOT)/port/audio/port_audio_engine.c $(ROOT)/port/audio/port_audio_lockstep.c
 endif
+# The remappable buttons and the gameplay assists (port/port_input.c), shared with the PS Vita.
+SRCS_UI += $(addprefix $(ROOT)/port/, port_input.c port_auto_bomb.c port_auto_space_jump.c port_charge_pull.c)
 OBJS_UI := $(patsubst $(ROOT)/%.c, $(BUILD)/ui/%.o, $(SRCS_UI))
 
 # PICA200 vertex shaders: picasso assembles each into a .shbin, bin2s turns
@@ -370,6 +363,7 @@ INCLUDES := \
 	-I$(ROOT)/port/generated \
 	-I$(ROOT)/port/ppu/include \
 	-I$(ROOT)/port/ui \
+	-I$(ROOT)/port/gpu \
 	-I$(CURDIR)/source \
 	-I$(BUILD)/shaders \
 	-I$(ROOT)/third_party/rcheevos/include \
@@ -435,9 +429,9 @@ all: check-portlibs $(TARGET).cia
 # La lista de correcciones es un include opcional, y cuando port_layer_fixes.c
 # se compiló por primera vez todavía no existía: su .d no la menciona y make no
 # reconstruye al añadirla. Explícito, entonces. La ruta es la del patrón
-# $(BUILD)/3ds/%.o (ver más abajo), no $(BUILD)/%.o.
-$(BUILD)/3ds/source/port_layer_fixes.o: $(wildcard $(CURDIR)/source/port_layer_fixes.inc)
-$(BUILD)/3ds/source/port_cutscene_depth.o: $(wildcard $(CURDIR)/source/port_cutscene_depth.inc)
+# $(BUILD)/ui/%.o (ver más abajo), no $(BUILD)/%.o.
+$(BUILD)/ui/port/gpu/port_layer_fixes.o: $(wildcard $(ROOT)/port/gpu/port_layer_fixes.inc)
+$(BUILD)/ui/port/gpu/port_cutscene_depth.o: $(wildcard $(ROOT)/port/gpu/port_cutscene_depth.inc)
 # Generated shader header, same reason: it does not exist before the first build.
 $(BUILD)/3ds/source/port_gpu_renderer.o: $(BUILD)/shaders/tilequad_shbin.h
 
@@ -469,18 +463,18 @@ print-cia-version:
 #   make -C platform/3ds test
 TEST_CC ?= cc
 test: test-state
-	@$(TEST_CC) -std=c11 -O1 -Wall -Wextra -Werror -I$(CURDIR)/source \
+	@$(TEST_CC) -std=c11 -O1 -Wall -Wextra -Werror -I$(CURDIR)/source -I$(ROOT)/port/gpu \
 		-o $(BUILD)/stereo_depth_test \
-		$(CURDIR)/tests/stereo_depth_test.c $(CURDIR)/source/port_stereo_depth.c \
-		$(CURDIR)/source/port_cutscene_depth.c
+		$(CURDIR)/tests/stereo_depth_test.c $(ROOT)/port/gpu/port_stereo_depth.c \
+		$(ROOT)/port/gpu/port_cutscene_depth.c
 	@$(BUILD)/stereo_depth_test
-	@$(TEST_CC) -std=c11 -O1 -Wall -Wextra -Werror -I$(CURDIR)/source \
+	@$(TEST_CC) -std=c11 -O1 -Wall -Wextra -Werror -I$(CURDIR)/source -I$(ROOT)/port/gpu \
 		-o $(BUILD)/cutscene_depth_test \
-		$(CURDIR)/tests/cutscene_depth_test.c $(CURDIR)/source/port_cutscene_depth.c
+		$(CURDIR)/tests/cutscene_depth_test.c $(ROOT)/port/gpu/port_cutscene_depth.c
 	@$(BUILD)/cutscene_depth_test
-	@$(TEST_CC) -std=c11 -O1 -Wall -Wextra -Werror -I$(CURDIR)/source \
+	@$(TEST_CC) -std=c11 -O1 -Wall -Wextra -Werror -I$(CURDIR)/source -I$(ROOT)/port/gpu \
 		-o $(BUILD)/layer_fixes_test \
-		$(CURDIR)/tests/layer_fixes_test.c $(CURDIR)/source/port_layer_fixes.c
+		$(CURDIR)/tests/layer_fixes_test.c $(ROOT)/port/gpu/port_layer_fixes.c
 	@$(BUILD)/layer_fixes_test
 	@$(TEST_CC) -std=c11 -O1 -Wall -Wextra -Werror -I$(CURDIR)/source 		-o $(BUILD)/oam_census_test 		$(CURDIR)/tests/oam_census_test.c $(CURDIR)/source/port_oam_census.c
 	@$(BUILD)/oam_census_test

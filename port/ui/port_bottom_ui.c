@@ -1,6 +1,7 @@
 #include "port_bottom_ui.h"
 
 #include <stdio.h>
+#include <math.h>
 #include <string.h>
 #include <time.h>
 
@@ -625,6 +626,19 @@ static bool sConfirmIsRestart = false;
 
 /* Remap modal scroll state */
 static float sRemapScrollY = 0.0f;
+/* OPTIONS > CONTROLS lists 14 rows: the 10 button slots (port/port_input.h), the C-stick, the 3
+ * assists. A slot the console has no button for (PortUi_RemapSlotUsable) reads N/A. */
+#define REMAP_ROWS (14 + (PortUi_ConfirmGlyph() ? 1 : 0)) /* + CONFIRM, where there is a choice */
+#define REMAP_MAX_SCROLL ((float)REMAP_ROWS * 26.0f - 158.0f)
+static bool RemapRowUsable(int row) { return row > 10 || PortUi_RemapSlotUsable(row); }
+/* The button control's focus across the action picker: on the current action when it opens,
+ * back on the row when it closes. Nothing on the 3DS. */
+static void RemapPickerOpened(void);
+static void RemapPickerClosed(void);
+/* A page opened over another: the button control starts on its top-left control, and goes
+ * back to the button that opened it when it closes (NavPageClosed). */
+static void NavNewPage(void);
+static void NavPageClosed(void);
 /* The map touch has moved past the tap radius and is panning (Port_BottomUI_HandleTouchDrag). */
 static bool sMapPanStarted = false;
 
@@ -1193,6 +1207,44 @@ static void DrawTextCenteredClipped(float cx, float y, float scale, const char* 
     DrawTextClipped(cx - (length / 2.0f), y, scale, text, color, clipY0, clipY1);
 }
 
+/* A PlayStation face-button symbol (PortUi_RemapSlotGlyph: 1 circle, 2 cross, 3 triangle, 4
+ * square), `size` pixels square from (x, y), in its usual colour. The outlines are a filled shape
+ * with a smaller one in the background colour `bg` on top. */
+static void DrawPadGlyph(int glyph, float x, float y, float size, uint32_t bg) {
+    const float s = size, t = size * 0.12f + 0.4f; /* stroke: about 1.5 px at 12 */
+    const float d = 0.99f;
+    switch (glyph) {
+        case 1: {
+            const uint32_t c = Draw2D_Color32(255, 110, 110, 255);
+            Draw2D_Circle(x + s * 0.5f, y + s * 0.5f, d, s * 0.5f, c);
+            Draw2D_Circle(x + s * 0.5f, y + s * 0.5f, d, s * 0.5f - t, bg);
+            break;
+        }
+        case 2: {
+            const uint32_t c = Draw2D_Color32(130, 180, 240, 255);
+            const float h = t * 0.75f;
+            Draw2D_Triangle(x + h, y, c, x + s, y + s - h, c, x + s - h, y + s, c, d);
+            Draw2D_Triangle(x + h, y, c, x, y + h, c, x + s - h, y + s, c, d);
+            Draw2D_Triangle(x + s - h, y, c, x + s, y + h, c, x + h, y + s, c, d);
+            Draw2D_Triangle(x + s - h, y, c, x, y + s - h, c, x + h, y + s, c, d);
+            break;
+        }
+        case 3: {
+            const uint32_t c = Draw2D_Color32(80, 220, 160, 255);
+            Draw2D_Triangle(x + s * 0.5f, y, c, x, y + s, c, x + s, y + s, c, d);
+            Draw2D_Triangle(x + s * 0.5f, y + t * 2.0f, bg, x + t * 1.75f, y + s - t, bg, x + s - t * 1.75f, y + s - t, bg, d);
+            break;
+        }
+        case 4: {
+            const uint32_t c = Draw2D_Color32(240, 130, 230, 255);
+            Draw2D_Rect(x, y, d, s, s, c);
+            Draw2D_Rect(x + t, y + t, d, s - 2.0f * t, s - 2.0f * t, bg);
+            break;
+        }
+        default: break;
+    }
+}
+
 /* --- Shared button chrome ------------------------------------------------
  * One look for every tappable box on the bottom screen: a 1px border, a
  * filled body, a 1px top bevel, and a short press flash keyed on where the
@@ -1209,6 +1261,105 @@ static void Port_BottomUI_NoteTap(int x, int y) {
 }
 
 /* True for a few frames after a tap that landed inside this rect. */
+/* Button control (Port_BottomUI_Nav*, not on the 3DS): every box DrawButtonBox
+ * draws is a control, kept from the last render with its border colour, so the
+ * ones a modal covers can be told apart afterwards (NavPrune). */
+#ifndef __3DS__
+#define NAV_MAX 96
+typedef struct { float x, y, w, h; uint32_t border; bool back; } NavControl;
+static NavControl sNav[NAV_MAX];
+static int sNavCount;
+static bool sNavShown;          /* the focus frame is up */
+static float sNavFocusX = -1.0f, sNavFocusY = -1.0f; /* the focused control's centre */
+static const char* sNavPendingLabel; /* DrawButton's label, for the box it is drawing */
+
+static void NavAdd(float x, float y, float w, float h, uint32_t border) {
+    if (sNavCount >= NAV_MAX || w < 4.0f || h < 4.0f) return;
+    bool back = false;
+    if (sNavPendingLabel) {
+        static const char* const kBack[] = { "CLOSE", "BACK", "SCHLIESSEN", "FERMER", "CHIUDI", "CERRAR",
+                                             "FECHAR", "ZURUECK", "RETOUR", "INDIETRO", "VOLVER", "VOLTAR",
+                                             "CANCEL", "NEIN", "ANNULER", "ANNULLA", "CANCELAR", "ABBRECHEN" };
+        for (size_t i = 0; i < sizeof(kBack) / sizeof(kBack[0]); ++i)
+            if (!strcmp(sNavPendingLabel, kBack[i])) back = true;
+    }
+    sNav[sNavCount++] = (NavControl){ x, y, w, h, border, back };
+}
+
+/* Drops the controls something was drawn over: their top-left border pixel
+ * is no longer the colour it was drawn in, or a control drawn later covers it.
+ * The pixel test alone is fooled by the press flash: a tap on a modal's control
+ * also lands on the page button under it, both flash in the same colour, and
+ * the covered button's corner sits on the top control's border (DISPLAY over
+ * OPTIONS' PANTALLA and CONTROLES), so it would pass for visible and take the
+ * focus. */
+static bool NavCoveredByLater(int i) {
+    const NavControl* c = &sNav[i];
+    for (int j = i + 1; j < sNavCount; ++j) {
+        const NavControl* o = &sNav[j];
+        if (c->x >= o->x && c->x < o->x + o->w && c->y >= o->y && c->y < o->y + o->h) return true;
+    }
+    return false;
+}
+
+static void NavPrune(void) {
+    int n = 0;
+    for (int i = 0; i < sNavCount; ++i) {
+        const NavControl* c = &sNav[i];
+        const uint32_t px = Draw2D_SoftPixel((int)ceilf(c->x - 0.5f), (int)ceilf(c->y - 0.5f));
+        if ((px & 0x00FFFFFFu) == (c->border & 0x00FFFFFFu) && !NavCoveredByLater(i)) sNav[n++] = *c;
+    }
+    sNavCount = n;
+}
+
+/* The focused control: the one under the focus point. With none there, a new
+ * page (no focus point) starts on its top-left control, a confirmation that
+ * has just appeared (three controls at most) on its CANCEL / CLOSE / BACK, so
+ * Circle pressed twice does not accept it, anything else on the control
+ * nearest to where the focus was. */
+static int NavFocused(void) {
+    int best = -1;
+    float bestD = 1e9f;
+    for (int i = 0; i < sNavCount; ++i)
+        if (sNavFocusX >= sNav[i].x && sNavFocusX < sNav[i].x + sNav[i].w && sNavFocusY >= sNav[i].y &&
+            sNavFocusY < sNav[i].y + sNav[i].h)
+            return i;
+    if (sNavFocusX < 0.0f) {
+        for (int i = 0; i < sNavCount; ++i)
+            if (best < 0 || sNav[i].y < sNav[best].y - 1.0f ||
+                (sNav[i].y < sNav[best].y + 1.0f && sNav[i].x < sNav[best].x))
+                best = i;
+        return best;
+    }
+    if (sNavCount <= 3)
+        for (int i = sNavCount - 1; i >= 0; --i)
+            if (sNav[i].back) return i;
+    for (int i = 0; i < sNavCount; ++i) {
+        const float dx = sNav[i].x + sNav[i].w * 0.5f - sNavFocusX, dy = sNav[i].y + sNav[i].h * 0.5f - sNavFocusY;
+        const float d = dx * dx + dy * dy;
+        if (d < bestD) {
+            bestD = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+static void NavDrawFocus(void) {
+    if (!sNavShown) return;
+    const int i = NavFocused();
+    if (i < 0) return;
+    const NavControl* c = &sNav[i];
+    sNavFocusX = c->x + c->w * 0.5f;
+    sNavFocusY = c->y + c->h * 0.5f;
+    const uint32_t col = Draw2D_Color32(255, 220, 60, 255);
+    Draw2D_Rect(c->x - 2.0f, c->y - 2.0f, 0.99f, c->w + 4.0f, 2.0f, col);
+    Draw2D_Rect(c->x - 2.0f, c->y + c->h, 0.99f, c->w + 4.0f, 2.0f, col);
+    Draw2D_Rect(c->x - 2.0f, c->y, 0.99f, 2.0f, c->h, col);
+    Draw2D_Rect(c->x + c->w, c->y, 0.99f, 2.0f, c->h, col);
+}
+#endif
+
 static bool BtnTapFlash(float x, float y, float w, float h) {
     return (uint32_t)(sFrameCounter - sTapFxFrame) < BTN_FX_FRAMES &&
            (float)sTapFxX >= x && (float)sTapFxX < x + w &&
@@ -1219,6 +1370,10 @@ static bool DrawButtonBox(float x, float y, float w, float h,
                           uint32_t bodyCol, uint32_t borderCol) {
     bool pressed = BtnTapFlash(x, y, w, h);
     uint32_t body = bodyCol, border = borderCol, bevel;
+#ifndef __3DS__
+    NavAdd(x, y, w, h, pressed ? Draw2D_Color32(210, 235, 255, 255) : borderCol);
+    sNavPendingLabel = NULL;
+#endif
     if (pressed) {
         body   = Draw2D_Color32(90, 150, 220, 255);
         border = Draw2D_Color32(210, 235, 255, 255);
@@ -1234,6 +1389,9 @@ static bool DrawButtonBox(float x, float y, float w, float h,
 
 static void DrawButton(float x, float y, float w, float h, const char* label,
                        uint32_t textCol, uint32_t bodyCol, uint32_t borderCol) {
+#ifndef __3DS__
+    sNavPendingLabel = label;
+#endif
     bool pressed = DrawButtonBox(x, y, w, h, bodyCol, borderCol);
     if (!label || !*label) return;
     float scale = 1.0f;
@@ -1490,8 +1648,13 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
     /* The WIDE art question, modal like the update prompt (which goes first). */
     if (Port_Config_WideAiQuestionDue()) {
         if (isNewTap && y >= WAI_BTN_Y0 && y <= WAI_BTN_Y1) {
+            bool answered = true;
             if (x >= UPD_YES_X0 && x <= UPD_YES_X1) Port_Config_AnswerWideAi(true);
             else if (x >= UPD_NO_X0 && x <= UPD_NO_X1) Port_Config_AnswerWideAi(false);
+            else answered = false;
+            /* The buttons' focus starts again at the top of the page below, not on whatever
+             * sits where YES / NO were (a second press would act on it). */
+            if (answered) NavNewPage();
             Port_BottomUI_MarkDirty();
         }
         return;
@@ -1975,13 +2138,13 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
                         float by = 48.0f + (float)row * 28.0f;
                         if (x >= (int)bx && x <= (int)(bx + 140.0f) && y >= (int)by && y <= (int)(by + 24.0f)) {
                             Port_Config_SetButtonMapping(sRemapSelectButtonIdx, act);
-                            sRemapSelectButtonIdx = -1;
+                            RemapPickerClosed();
                             return;
                         }
                     }
                     /* Check Cancel button in col 1, row 4 */
                     if (x >= 162 && x <= 302 && y >= (int)(48.0f + 4.0f * 28.0f) && y <= (int)(48.0f + 4.0f * 28.0f + 24.0f)) {
-                        sRemapSelectButtonIdx = -1;
+                        RemapPickerClosed();
                         return;
                     }
                 }
@@ -1991,7 +2154,7 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
             /* Remap modal main view: scrollable list of 10 buttons + C-Stick mode */
             const float viewY0 = 44.0f;
             const float viewY1 = 202.0f;
-            const float maxScroll = 206.0f; /* (14 items * 26px = 364px) - 158px */
+            const float maxScroll = REMAP_MAX_SCROLL;
 
             if (isNewTap) {
                 /* Check Bottom Buttons (Y: 204 to 230): RESTABLECER (16..156) and CERRAR (164..304) */
@@ -2003,6 +2166,7 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
                     } else if (x >= 164 && x <= 304) {
                         /* Close */
                         sShowRemapModal = false;
+                        NavPageClosed();
                         sRemapScrollY = 0.0f;
                         sRemapSelectButtonIdx = -1;
                         return;
@@ -2098,11 +2262,14 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
             if (isNewTap) {
                 if (x >= 100 && x <= 220 && y >= 206 && y <= 230) {
                     sShowDisplayModal = false;
+                    NavPageClosed();
                     return;
                 }
                 /* Two-column grid: 0..2 cycle a display setting, 3..5 toggle,
                  * 6..8 cycle a GBA effect through OFF/LOW/MED/HIGH. */
-                switch (DispCellHit(x, y)) {
+                int cell = DispCellHit(x, y);
+                if (cell >= 0 && !PortUi_DisplayOptionUsable(cell)) cell = -1;
+                switch (cell) {
                     case 0: Port_Config_CycleLanguage(); break;
                     case 1: Port_Config_Cycle3DSAspectRatio(); break;
                     case 2: Port_Config_Cycle3DSDisplayStyle(); break;
@@ -2135,10 +2302,12 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
         if (isNewTap) {
             if (x >= 16 && x <= 304 && y >= 48 && y <= 76) {
                 sShowDisplayModal = true;
+                NavNewPage();
             } else if (x >= 16 && x <= 304 && y >= 82 && y <= 114) {
                 sShowRemapModal = true;
                 sRemapScrollY = 0.0f;
                 sRemapSelectButtonIdx = -1;
+                NavNewPage();
             } else if (x >= 16 && x <= 156 && y >= 122 && y <= 150) {
                 sConfirmIsRestart = true;
                 sShowConfirmModal = true;
@@ -2223,9 +2392,12 @@ void Port_BottomUI_TouchReleased(void) {
                 float contentY = viewY0 - sRemapScrollY;
                 float relY = (float)sTouchStartY - contentY;
                 int tapIdx = (int)(relY / 26.0f);
-                if (tapIdx >= 0 && tapIdx < 10) {
+                if (tapIdx >= 0 && tapIdx <= 10 && !PortUi_RemapSlotUsable(tapIdx)) {
+                    /* No such button on this console: N/A. */
+                } else if (tapIdx >= 0 && tapIdx < 10) {
                     /* Open action picker popup */
                     sRemapSelectButtonIdx = tapIdx;
+                    RemapPickerOpened();
                 } else if (tapIdx == 10) {
                     /* Cycle C-Stick mode directly: 0=OFF, 1=AIM, 2=MOVEMENT, 3=ALL */
                     int mode = Port_Config_GetCstickMode();
@@ -2248,6 +2420,9 @@ void Port_BottomUI_TouchReleased(void) {
                     extern void Port_ChargePull_SetEnabled(bool on);
                     Port_ChargePull_SetEnabled(!Port_ChargePull_Enabled());
                     Port_Config_Save();
+                } else if (tapIdx == 14 && PortUi_ConfirmGlyph()) {
+                    /* CONFIRM: Circle or Cross accepts */
+                    PortUi_ToggleConfirm();
                 }
             }
         }
@@ -2631,11 +2806,14 @@ static const char* GetAspectRatioDisplayName(int lang) {
     if (lang < 0 || lang > 7) lang = 0;
     int ar = Port_Config_Get3DSAspectRatio();
     if (ar == 3) return Port_Config_GetWideAi() ? wideAiL[lang] : wideL[lang];
-    return Port_Config_Get3DSDisplayStyle() == 0 ? originalPixelL[lang] : originalL[lang];
+    const int ds = Port_Config_Get3DSDisplayStyle();
+    return (ds == 0 || ds == 3 || ds == 4) ? originalPixelL[lang] : originalL[lang]; /* 3, 4: the Vita's X2, 1:1 */
 }
 
 static const char* GetDisplayStyleDisplayName(int lang) {
     int ds = Port_Config_Get3DSDisplayStyle();
+    const char* own = PortUi_DisplayStyleName(ds);
+    if (own) return own;
     switch (lang) {
         case 0:
         case 1:
@@ -3456,10 +3634,22 @@ static void RenderConfirmModal(int lang) {
 #define DISP_GRID_ROWS  6
 #define DISP_CELL_COUNT 12
 
+/* Where option `index` sits in the grid: the options this console does not have
+ * (PortUi_DisplayOptionUsable) are left out and the rest move up. -1 when left out. */
+static int DispSlot(int index) {
+    if (!PortUi_DisplayOptionUsable(index)) return -1;
+    int slot = 0;
+    for (int i = 0; i < index; ++i)
+        if (PortUi_DisplayOptionUsable(i)) ++slot;
+    return slot;
+}
+
 /* One label line plus a value/state line under it, tinted by `valueCol`. */
 static void DispCell(int index, const char* label, const char* value, uint32_t valueCol) {
-    float x = (index & 1) ? (float)DISP_COL_R_X : (float)DISP_COL_L_X;
-    float y = (float)(DISP_GRID_Y0 + (index >> 1) * DISP_GRID_PITCH);
+    const int slot = DispSlot(index);
+    if (slot < 0) return;
+    float x = (slot & 1) ? (float)DISP_COL_R_X : (float)DISP_COL_L_X;
+    float y = (float)(DISP_GRID_Y0 + (slot >> 1) * DISP_GRID_PITCH);
     DrawButtonBox(x, y, (float)DISP_COL_W, (float)DISP_CELL_H,
                   Draw2D_Color32(24, 32, 50, 255), Draw2D_Color32(50, 80, 130, 255));
     DrawTextMaxWClipped(x + 6.0f, y + 4.0f, 1.0f, label, Draw2D_Color32(255, 255, 255, 255),
@@ -3477,8 +3667,10 @@ static int DispCellHit(int x, int y) {
     for (int r = 0; r < DISP_GRID_ROWS; ++r) {
         int cy = DISP_GRID_Y0 + r * DISP_GRID_PITCH;
         if (y < cy || y > cy + DISP_CELL_H) continue;
-        int idx = r * 2 + col;
-        return (idx < DISP_CELL_COUNT) ? idx : -1;
+        const int slot = r * 2 + col;
+        for (int idx = 0; idx < DISP_CELL_COUNT; ++idx)
+            if (DispSlot(idx) == slot) return idx;
+        return -1;
     }
     return -1;
 }
@@ -4000,8 +4192,18 @@ static void RenderRemapSelectModal(int lang) {
         "SELECT ACTION (%s)", "SELECT ACTION (%s)", "SELECT ACTION (%s)",
         "AKTION WAEHLEN (%s)", "CHOISIR ACTION (%s)", "SELEZIONA AZIONE (%s)", "SELECCIONAR ACCION (%s)", "ESCOLHER AÇÃO (%s)"
     };
-    snprintf(header, sizeof(header), selectActionTitles[lang], btnNames[lang][sRemapSelectButtonIdx]);
+    const char* slotName = PortUi_RemapSlotName(sRemapSelectButtonIdx);
+    const int glyph = PortUi_RemapSlotGlyph(sRemapSelectButtonIdx);
+    /* A symbol goes in the place of two spaces, drawn over them. */
+    snprintf(header, sizeof(header), selectActionTitles[lang],
+             glyph ? "  " : slotName ? slotName : btnNames[lang][sRemapSelectButtonIdx]);
     DrawTextCentered(160.0f, 32.0f, 1.0f, header, Draw2D_Color32(255, 215, 0, 255));
+    if (glyph) {
+        const char* gap = strstr(header, "(  )");
+        const float x0 = 160.0f - (float)Utf8CharCount(header) * 3.0f;
+        if (gap) DrawPadGlyph(glyph, x0 + (float)(gap - header + 1) * 6.0f + 0.5f,
+                              31.0f, 9.0f, Draw2D_Color32(40, 80, 140, 255));
+    }
 
     int currentAct = Port_Config_GetButtonMapping(sRemapSelectButtonIdx);
 
@@ -4040,6 +4242,9 @@ static void RenderRemapSelectModal(int lang) {
         Draw2D_Rect(bx, by, 0.97f, bw, bh, bdrCol);
         Draw2D_Rect(bx + 1.0f, by + 1.0f, 0.98f, bw - 2.0f, bh - 2.0f, bgCol);
         DrawTextCentered(bx + bw / 2.0f, by + 9.0f, 1.0f, Port_Config_GetActionName(act, lang), textCol);
+#ifndef __3DS__
+        if (!isDisabled) NavAdd(bx, by, bw, bh, bdrCol);
+#endif
     }
 
     /* Cancel button in col 1, row 4 */
@@ -4052,6 +4257,11 @@ static void RenderRemapSelectModal(int lang) {
         "ABBRECHEN", "ANNULER", "ANNULLA", "CANCELAR", "CANCELAR"
     };
     DrawTextCentered(cx + 70.0f, cy + 9.0f, 1.0f, cancelLabels[lang], Draw2D_Color32(255, 140, 140, 255));
+#ifndef __3DS__
+    sNavPendingLabel = cancelLabels[lang];
+    NavAdd(cx, cy, 140.0f, 24.0f, Draw2D_Color32(100, 30, 30, 255));
+    sNavPendingLabel = NULL;
+#endif
 }
 
 static void RenderRemapModal(int lang) {
@@ -4069,7 +4279,7 @@ static void RenderRemapModal(int lang) {
     /* Viewable / scrollable region: Y 44 to 202 (158px) */
     const float viewY0 = 44.0f;
     const float viewY1 = 202.0f;
-    const float maxScroll = 206.0f; /* 14 items * 26px = 364px; 364 - 158 = 206px */
+    const float maxScroll = REMAP_MAX_SCROLL;
 
     /* 10 remappable buttons + 1 C-Stick row = 11 items, each 26px tall */
     static const char* const btnRowNames[8][10] = {
@@ -4098,15 +4308,27 @@ static void RenderRemapModal(int lang) {
             Draw2D_Rect(16.0f, rY0, 0.89f, 284.0f, 1.0f, Draw2D_Color32(45, 60, 90, 255));
         }
 
-        DrawTextClipped(24.0f, py + 9.0f, 1.0f,
-            btnRowNames[lang][i],
-            Draw2D_Color32(255, 255, 255, 255), viewY0, viewY1);
+        const char* slotName = PortUi_RemapSlotName(i);
+        char slotLabel[24];
+        const bool usable = PortUi_RemapSlotUsable(i);
+        if (slotName) snprintf(slotLabel, sizeof(slotLabel), usable ? "%s:" : "%s", slotName);
+        const int glyph = PortUi_RemapSlotGlyph(i);
+        if (glyph) {
+            if (py + 6.0f >= viewY0 && py + 18.0f <= viewY1) DrawPadGlyph(glyph, 24.0f, py + 6.0f, 12.0f, Draw2D_Color32(24, 32, 50, 255));
+        } else {
+            DrawTextClipped(24.0f, py + 9.0f, 1.0f,
+                slotName ? slotLabel : btnRowNames[lang][i],
+                usable ? Draw2D_Color32(255, 255, 255, 255) : Draw2D_Color32(110, 120, 140, 255), viewY0, viewY1);
+        }
         int act = Port_Config_GetButtonMapping(i);
         bool actDisabled = ((act == 1 || act == 2) && hcActive);
-        uint32_t actCol = actDisabled ? Draw2D_Color32(110, 120, 140, 255) : Draw2D_Color32(255, 215, 0, 255);
+        uint32_t actCol = (actDisabled || !usable) ? Draw2D_Color32(110, 120, 140, 255) : Draw2D_Color32(255, 215, 0, 255);
         DrawTextClipped(150.0f, py + 9.0f, 1.0f,
-            Port_Config_GetActionName(act, lang),
+            usable ? Port_Config_GetActionName(act, lang) : "N/A",
             actCol, viewY0, viewY1);
+#ifndef __3DS__
+        if (usable && py >= viewY0 && py + 24.0f <= viewY1) NavAdd(16.0f, py, 284.0f, 24.0f, Draw2D_Color32(45, 60, 90, 255));
+#endif
     }
 
     /* C-Stick mode row (item 11) */
@@ -4119,8 +4341,11 @@ static void RenderRemapModal(int lang) {
             Draw2D_Rect(16.0f, rY0, 0.89f, 284.0f, 1.0f, Draw2D_Color32(50, 80, 120, 255));
         }
 
+        const char* stickName = PortUi_RemapSlotName(10);
+        char stickLabel[24];
+        if (stickName) snprintf(stickLabel, sizeof(stickLabel), "%s:", stickName);
         DrawTextClipped(24.0f, cstickY + 9.0f, 1.0f,
-            "C-STICK:",
+            stickName ? stickLabel : "C-STICK:",
             Draw2D_Color32(255, 255, 255, 255), viewY0, viewY1);
         int cmode = Port_Config_GetCstickMode();
         static const char* const cstickModeNames[8][4] = {
@@ -4135,6 +4360,9 @@ static void RenderRemapModal(int lang) {
         DrawTextClipped(150.0f, cstickY + 9.0f, 1.0f,
             cstickModeNames[lang][cmode],
             Draw2D_Color32(255, 215, 0, 255), viewY0, viewY1);
+#ifndef __3DS__
+        if (cstickY >= viewY0 && cstickY + 24.0f <= viewY1) NavAdd(16.0f, cstickY, 284.0f, 24.0f, Draw2D_Color32(50, 80, 120, 255));
+#endif
     }
 
     /* Items 12 to 14: AUTO BOMB JUMP (port_auto_bomb.c), AUTO SPACE JUMP (port_auto_space_jump.c)
@@ -4166,6 +4394,32 @@ static void RenderRemapModal(int lang) {
                             hcActive ? Draw2D_Color32(110, 120, 140, 255)
                                      : (on ? Draw2D_Color32(80, 255, 120, 255) : Draw2D_Color32(255, 100, 100, 255)),
                             viewY0, viewY1);
+#ifndef __3DS__
+            if (rowY >= viewY0 && rowY + 24.0f <= viewY1) NavAdd(16.0f, rowY, 284.0f, 24.0f, Draw2D_Color32(45, 60, 90, 255));
+#endif
+        }
+    }
+
+    /* Item 15, where the console has the choice (the Vita): which button accepts. */
+    if (PortUi_ConfirmGlyph()) {
+        const float rowY = contentY + 14.0f * 26.0f;
+        if (rowY + 24.0f > viewY0 && rowY < viewY1) {
+            float rY0 = (rowY < viewY0) ? viewY0 : rowY;
+            float rY1 = (rowY + 24.0f > viewY1) ? viewY1 : (rowY + 24.0f);
+            if (rY1 > rY0) {
+                Draw2D_Rect(16.0f, rY0, 0.88f, 284.0f, rY1 - rY0, Draw2D_Color32(24, 32, 50, 255));
+                Draw2D_Rect(16.0f, rY0, 0.89f, 284.0f, 1.0f, Draw2D_Color32(45, 60, 90, 255));
+            }
+            DrawTextClipped(24.0f, rowY + 9.0f, 1.0f, (lang == 7) ? "CONFIRMAR:" : (lang == 6) ? "ACEPTAR:" : "CONFIRM:",
+                            Draw2D_Color32(255, 255, 255, 255), viewY0, viewY1);
+            if (rowY + 6.0f >= viewY0 && rowY + 18.0f <= viewY1) {
+                DrawPadGlyph(PortUi_ConfirmGlyph(), 150.0f, rowY + 6.0f, 12.0f, Draw2D_Color32(24, 32, 50, 255));
+                DrawText(170.0f, rowY + 9.0f, 1.0f, (lang == 7) ? "(TOQUE PARA MUDAR)" : (lang == 6) ? "(TOCA PARA CAMBIAR)" : "(TAP TO SWAP)",
+                         Draw2D_Color32(140, 150, 170, 255));
+            }
+#ifndef __3DS__
+            if (rowY >= viewY0 && rowY + 24.0f <= viewY1) NavAdd(16.0f, rowY, 284.0f, 24.0f, Draw2D_Color32(45, 60, 90, 255));
+#endif
         }
     }
 
@@ -4808,7 +5062,14 @@ static void RenderOptionsView(void) {
         "SPRACHE, BILD, STIL, FPS", "LANGUE, FORMAT, STYLE, FPS", "LINGUA, FORMATO, STILE, FPS", "IDIOMA, ASPECTO, ESTILO, FPS", "IDIOMA, PROPORÇÃO, ESTILO, FPS"
     };
     DrawTextCentered(160.0f, 53.0f + (p1 ? 1.0f : 0.0f), 1.0f, displayBtnTitles[lang], Draw2D_Color32(120, 210, 255, 255));
-    DrawTextCentered(160.0f, 64.0f + (p1 ? 1.0f : 0.0f), 1.0f, displayBtnSubs[lang], Draw2D_Color32(150, 170, 200, 255));
+    /* Without SHOW FPS on this console, the list ends before its last item (", FPS"). */
+    char displaySub[48];
+    snprintf(displaySub, sizeof(displaySub), "%s", displayBtnSubs[lang]);
+    if (!PortUi_DisplayOptionUsable(3)) {
+        char* lastComma = strrchr(displaySub, ',');
+        if (lastComma) *lastComma = '\0';
+    }
+    DrawTextCentered(160.0f, 64.0f + (p1 ? 1.0f : 0.0f), 1.0f, displaySub, Draw2D_Color32(150, 170, 200, 255));
 
     /* Controls remapping (Y: 82 to 114, H: 32) */
     bool p4 = DrawButtonBox(16.0f, 82.0f, 288.0f, 32.0f,
@@ -4979,6 +5240,37 @@ static int DebugCellHit(int x, int y, int count) {
     return -1;
 }
 
+/* DEBUG TOOLS cells by tool (the index the switch below uses): a tool this console does not have
+ * (PortUi_DebugToolUsable) is left out and the ones after it move up, as OPTIONS > DISPLAY does. */
+static bool DbgToolShown(int tool) {
+    if (tool == 2) return PortUi_DebugToolUsable(PORT_UI_DEBUG_SCENE_RECORDER);
+    if (tool == 3) return PortUi_DebugToolUsable(PORT_UI_DEBUG_PERF_RECORDER);
+    if (tool == DBGTOOL_FTP_CELL) return PortUi_DebugToolUsable(PORT_UI_DEBUG_FTP_SERVER);
+    return true;
+}
+/* The grid position of `tool`, or -1 when it is left out. */
+static int DbgToolPos(int tool) {
+    if (!DbgToolShown(tool)) return -1;
+    int pos = 0;
+    for (int t = 0; t < tool; ++t) pos += DbgToolShown(t) ? 1 : 0;
+    return pos;
+}
+/* The tool at grid position `pos`, or -1. */
+static int DbgToolAt(int pos) {
+    if (pos < 0) return -1;
+    for (int t = 0; t < DBGTOOL_COUNT; ++t)
+        if (DbgToolShown(t) && pos-- == 0) return t;
+    return -1;
+}
+static void DrawDebugToolCell(int tool, const char* label, const char* state, uint32_t accent) {
+    const int pos = DbgToolPos(tool);
+    if (pos >= 0) DrawDebugCell(pos, label, state, accent);
+}
+static void DrawDebugToolSideButton(int tool, bool running) {
+    const int pos = DbgToolPos(tool);
+    if (pos >= 0) DrawDebugCellSideButton(pos, running);
+}
+
 /* Single-row helper, still used by the warp submenu's spinner rows. */
 #define DBGTOOL_ROW_X0    16
 #define DBGTOOL_ROW_X1    304
@@ -5028,23 +5320,23 @@ static void RenderDebugToolsModal(int lang) {
     const uint32_t colOn = Draw2D_Color32(80, 255, 120, 255);
     const uint32_t colMenu = Draw2D_Color32(255, 215, 0, 255);
 
-    DrawDebugCell(0, (lang == 7) ? "CAPTURA DE TELA" : (lang == 6) ? "VOLCADO PANTALLA" : "SCREEN DUMP",
+    DrawDebugToolCell(0, (lang == 7) ? "CAPTURA DE TELA" : (lang == 6) ? "VOLCADO PANTALLA" : "SCREEN DUMP",
                   (lang == 7) ? "CAPTURAR" : (lang == 6) ? "VOLCAR" : "DUMP", colAct);
-    DrawDebugCell(1, (lang == 7) ? "MARCA NO LOG" : (lang == 6) ? "MARCA EN EL LOG" : "LOG MARKER",
+    DrawDebugToolCell(1, (lang == 7) ? "MARCA NO LOG" : (lang == 6) ? "MARCA EN EL LOG" : "LOG MARKER",
                   (lang == 7) ? "MARCAR" : (lang == 6) ? "MARCAR" : "MARK", colAct);
     /* Middle taps the state line to cycle the capture preset (always shown
      * in yellow); the side button starts/stops -- its colour is the running
      * indicator, so the cell text never changes. */
-    DrawDebugCell(2, (lang == 7) ? "GRAV. CENA" : (lang == 6) ? "GRAB. ESCENA" : "SCENE RECORDER",
+    DrawDebugToolCell(2, (lang == 7) ? "GRAV. CENA" : (lang == 6) ? "GRAB. ESCENA" : "SCENE RECORDER",
                   PlatformGpu3DS_RecordPresetLabel(), colMenu);
-    DrawDebugCellSideButton(2, rec);
-    DrawDebugCell(3, (lang == 7) ? "GRAV. DESEMPENHO" : (lang == 6) ? "GRAB. RENDIMIENTO" : "PERF RECORDER",
+    DrawDebugToolSideButton(2, rec);
+    DrawDebugToolCell(3, (lang == 7) ? "GRAV. DESEMPENHO" : (lang == 6) ? "GRAB. RENDIMIENTO" : "PERF RECORDER",
                   perf ? onTxt : offTxt, perf ? colOn : colAct);
-    DrawDebugCell(4, (lang == 7) ? "ATLAS GPU" : (lang == 6) ? "ATLAS GPU" : "GPU ATLAS",
+    DrawDebugToolCell(4, (lang == 7) ? "ATLAS GPU" : (lang == 6) ? "ATLAS GPU" : "GPU ATLAS",
                   (lang == 7) ? "CAPTURAR" : (lang == 6) ? "VOLCAR" : "DUMP", colAct);
-    DrawDebugCell(5, (lang == 7) ? "MATAR A SAMUS" : (lang == 6) ? "MATAR A SAMUS" : "KILL SAMUS",
+    DrawDebugToolCell(5, (lang == 7) ? "MATAR A SAMUS" : (lang == 6) ? "MATAR A SAMUS" : "KILL SAMUS",
                   (lang == 7) ? "MATAR" : (lang == 6) ? "MATAR" : "KILL", Draw2D_Color32(255, 130, 130, 255));
-    DrawDebugCell(6, (lang == 7) ? "TELETRANSPORTE" : (lang == 6) ? "TELETRANSPORTE" : "WARP", ">", colMenu);
+    DrawDebugToolCell(6, (lang == 7) ? "TELETRANSPORTE" : (lang == 6) ? "TELETRANSPORTE" : "WARP", ">", colMenu);
 
     /* Nothing is written to the SD card while LOG is stopped even in a debug
      * build (see port_debug_log.h). Tapping the middle of LOG A SD cycles
@@ -5054,10 +5346,10 @@ static void RenderDebugToolsModal(int lang) {
      * RAM" for a hang. */
     const bool logOn = Port_DebugLog_IsEnabled();
     const bool logBuf = Port_DebugLog_IsBuffered();
-    DrawDebugCell(7, (lang == 7) ? "LOG NO SD" : (lang == 6) ? "LOG A SD" : "SD LOGGING",
+    DrawDebugToolCell(7, (lang == 7) ? "LOG NO SD" : (lang == 6) ? "LOG A SD" : "SD LOGGING",
                   DebugLogSelName(), colMenu);
-    DrawDebugCellSideButton(7, logOn);
-    DrawDebugCell(8, (lang == 7) ? "LOG NO BUFFER" : (lang == 6) ? "LOG EN BUFFER" : "LOG BUFFERING",
+    DrawDebugToolSideButton(7, logOn);
+    DrawDebugToolCell(8, (lang == 7) ? "LOG NO BUFFER" : (lang == 6) ? "LOG EN BUFFER" : "LOG BUFFERING",
                   logBuf ? onTxt : offTxt, logBuf ? colOn : colAct);
 
 #ifdef PORT_GPU_TILE_RENDERER
@@ -5071,7 +5363,7 @@ static void RenderDebugToolsModal(int lang) {
         const bool skipOn = Port_Bios_AdaptiveFrameSkipEnabled();
         /* Left: GPU/CPU renderer. Right: adaptive render-skip (game speed
          * stays correct when frames overrun -- judder, not slow motion). */
-        DrawDebugCellSplit(9, "RENDERER", gpuOn ? "GPU" : "CPU", gpuOn ? colAct : colOn,
+        DrawDebugCellSplit(DbgToolPos(9), "RENDERER", gpuOn ? "GPU" : "CPU", gpuOn ? colAct : colOn,
                            skipOn ? "SKIP" : "skip",
                            skipOn ? Draw2D_Color32(140, 235, 150, 255) : Draw2D_Color32(120, 135, 160, 255));
     }
@@ -5084,7 +5376,7 @@ static void RenderDebugToolsModal(int lang) {
             const bool hwNew = Platform3DS_HardwareIsNew3DS();
             const bool forced = Platform3DS_ForcedOld3DSProfile();
             const char* st = !hwNew ? "OLD (hw)" : (forced ? "OLD (forz.)" : "NEW");
-            DrawDebugCell(10, "PERFIL 3DS", st,
+            DrawDebugToolCell(10, "PERFIL 3DS", st,
                           !hwNew ? Draw2D_Color32(120, 135, 160, 255)
                                  : (forced ? Draw2D_Color32(230, 200, 120, 255)
                                            : Draw2D_Color32(120, 230, 140, 255)));
@@ -5093,7 +5385,7 @@ static void RenderDebugToolsModal(int lang) {
          * wrongly-placed cutscene layer stands out at a glance. */
         {
             const bool dt = Port_GpuRenderer_DepthTintEnabled();
-            DrawDebugCell(11, (lang == 7) ? "PROFUNDIDADE" : (lang == 6) ? "PROFUNDIDAD" : "DEPTH TINT",
+            DrawDebugToolCell(11, (lang == 7) ? "PROFUNDIDADE" : (lang == 6) ? "PROFUNDIDAD" : "DEPTH TINT",
                           dt ? onTxt : offTxt,
                           dt ? colOn : colAct);
         }
@@ -5112,13 +5404,13 @@ static void RenderDebugToolsModal(int lang) {
         if (port) *port = 0;
         const bool running = FtpServer_Running();
         const bool waiting = !running && Port_Config_DebugFtpOn();
-        DrawDebugCell(DBGTOOL_FTP_CELL, connected ? "FTP  CLIENT ON" : "FTP SERVER",
+        DrawDebugToolCell(DBGTOOL_FTP_CELL, connected ? "FTP  CLIENT ON" : "FTP SERVER",
                       waiting ? "WAITING WI-FI" : address,
                       running ? colOn : waiting ? Draw2D_Color32(240, 200, 80, 255) : colAct);
-        DrawDebugCellSideButton(DBGTOOL_FTP_CELL, running || waiting);
+        DrawDebugToolSideButton(DBGTOOL_FTP_CELL, running || waiting);
     }
 
-    DrawDebugCell(DBGTOOL_SOUNDTEST_CELL, (lang == 7) ? "TESTE DE SOM" : (lang == 6) ? "SOUND TEST" : "SOUND TEST", ">", colMenu);
+    DrawDebugToolCell(DBGTOOL_SOUNDTEST_CELL, (lang == 7) ? "TESTE DE SOM" : (lang == 6) ? "SOUND TEST" : "SOUND TEST", ">", colMenu);
 
     if (sDebugToolsMsg[0] && sFrameCounter < sDebugToolsMsgUntil) {
         DrawTextCentered(160.0f, 204.0f, 1.0f, sDebugToolsMsg, Draw2D_Color32(120, 255, 160, 255));
@@ -5132,6 +5424,7 @@ static void RenderDebugToolsModal(int lang) {
          * leftovers, which is why the same build can run installed and run
          * out of memory launched as homebrew. Read it here before blaming
          * anything else for an allocation failure. */
+#ifdef __3DS__
         PlatformGpu3DSStats st;
         PlatformGpu3DS_GetStats(&st);
         /* Plain unsigned, not u32/uint32_t: those are unsigned long on
@@ -5142,6 +5435,10 @@ static void RenderDebugToolsModal(int lang) {
         snprintf(mem, sizeof(mem), "LINEAR %u.%01u / %u.%01u MB FREE",
                  freeKb / 1024u, (freeKb % 1024u) * 10u / 1024u,
                  totalKb / 1024u, (totalKb % 1024u) * 10u / 1024u);
+#else
+        char mem[48];
+        PortUi_DebugMemoryLine(mem, sizeof(mem));
+#endif
         DrawTextCentered(160.0f, 204.0f, 1.0f, mem, Draw2D_Color32(140, 170, 210, 255));
     }
 }
@@ -5159,17 +5456,17 @@ static bool HandleDebugToolsModalTouch(int x, int y) {
         sShowDebugToolsModal = false;
         return true;
     }
-    int cell = DebugCellHit(x, y, DBGTOOL_COUNT);
+    int cell = DbgToolAt(DebugCellHit(x, y, DBGTOOL_COUNT));
     /* SCENE RECORDER / SD LOGGING: the side button starts/stops; the rest of
      * the cell cycles the option. */
-    if (cell == 2 && DebugCellRightZoneHit(x, 2)) {
+    if (cell == 2 && DebugCellRightZoneHit(x, DbgToolPos(2))) {
         PlatformGpu3DS_ToggleRecording();
         const char* last = PlatformGpu3DS_RecordLastFile();
         DebugToolsSetMsg(PlatformGpu3DS_IsRecording() ? "REC ON"
                          : (last && last[0]) ? last : "REC OFF");
         return true;
     }
-    if (cell == 7 && DebugCellRightZoneHit(x, 7)) {
+    if (cell == 7 && DebugCellRightZoneHit(x, DbgToolPos(7))) {
         /* Side button: start/stop logging on the selected stream. */
         if (Port_DebugLog_IsEnabled()) {
             Port_DebugLog_SetMode(PORT_LOG_MODE_NONE);
@@ -5235,7 +5532,7 @@ static bool HandleDebugToolsModalTouch(int x, int y) {
         case 9: {
             extern void Port_Bios_SetAdaptiveFrameSkip(bool on);
             extern bool Port_Bios_AdaptiveFrameSkipEnabled(void);
-            if (DebugCellRightZoneHit(x, 9)) {
+            if (DebugCellRightZoneHit(x, DbgToolPos(9))) {
                 const bool on = !Port_Bios_AdaptiveFrameSkipEnabled();
                 Port_Bios_SetAdaptiveFrameSkip(on);
                 DebugToolsSetMsg(on ? "FRAME-SKIP ADAPTATIVO: ON"
@@ -5275,7 +5572,7 @@ static bool HandleDebugToolsModalTouch(int x, int y) {
             /* Side button: start / stop (also cancels a start still waiting for Wi-Fi). The rest
              * of the cell says the address again. */
             char msg[48], address[40];
-            if (DebugCellRightZoneHit(x, DBGTOOL_FTP_CELL)) {
+            if (DebugCellRightZoneHit(x, DbgToolPos(DBGTOOL_FTP_CELL))) {
                 if (FtpServer_Running() || Port_Config_DebugFtpOn()) {
                     FtpServer_Stop();
                     Port_Config_SetDebugFtpOn(false);
@@ -5305,7 +5602,7 @@ static bool HandleDebugToolsModalTouch(int x, int y) {
 }
 
 /* Warp submenu. Jumps are addressed by (area, door id) -- see the long
- * comment on the warp block in port_ppu_mzm.c for why a door and not a room
+ * comment on the warp block in port/port_debug_cheats.c for why a door and not a room
  * number plus coordinates. The door spinner shows which room each door
  * leads into, so a room can be found by stepping doors without knowing any
  * door ids beforehand. */
@@ -5672,8 +5969,9 @@ static void RenderDebugView(void) {
     const bool usedGpu = Port_PPU_3DS_LastFrameUsedGpu();
     const bool isNew3ds = Platform3DS_IsNew3DS();
 
+    const char* sysName = PortUi_SystemName();
     snprintf(buf, sizeof(buf), "FPS: %u   RENDER: %s   SYS: %s",
-             roundedFps, usedGpu ? "GPU" : "CPU", isNew3ds ? "N3DS" : "O3DS");
+             roundedFps, usedGpu ? "GPU" : "CPU", sysName ? sysName : isNew3ds ? "N3DS" : "O3DS");
     DrawText(16.0f, 46.0f, 1.0f, buf, Draw2D_Color32(255, 255, 255, 255));
 
     snprintf(buf, sizeof(buf), "GAME STATE: AREA=%s (%u) ROOM=%u",
@@ -5835,6 +6133,7 @@ static void CloseStateModal(void) {
     sStateModalId = 0;
     sStateArmAction = 0;
     PortStateThumb_Set(NULL);
+    NavPageClosed();
 }
 
 static void OpenStateModal(const PortSaveStateInfo* info, unsigned number) {
@@ -5843,6 +6142,7 @@ static void OpenStateModal(const PortSaveStateInfo* info, unsigned number) {
     sStateModalId = info->id;
     sStateArmAction = 0;
     PortStateThumb_Set(NULL);
+    NavNewPage();
     if (info->hasThumb) Port_SaveState_RequestThumb(info->id);
 }
 
@@ -6057,6 +6357,10 @@ static void RenderStateView(void) {
         if (y >= STATE_LIST_Y1) break;
         PortSaveStateInfo info;
         if (Port_SaveState_GetInfoAt(i, &info)) RenderStateRow(y, &info, (unsigned)i + 1u, es);
+#ifndef __3DS__
+        if (y >= STATE_LIST_Y0 && y + STATE_ROW_H <= STATE_LIST_Y1)
+            NavAdd(8.0f, y, 296.0f, STATE_ROW_H, Draw2D_Color32(60, 80, 110, 255));
+#endif
     }
     if (maxScroll > 0.0f) {
         const float trackH = STATE_LIST_Y1 - STATE_LIST_Y0;
@@ -6291,6 +6595,9 @@ static void RenderBusyOverlay(void) {
 }
 
 void Port_BottomUI_Render(void) {
+#ifndef __3DS__
+    sNavCount = 0;
+#endif
     /* sFrameCounter is advanced by Port_BottomUI_FrameTick every frame, not
      * here -- this function is throttled (see Port_BottomUI_WantsRedraw). */
 
@@ -6384,4 +6691,145 @@ void Port_BottomUI_Render(void) {
         Draw2D_Rect(8.0f, 20.0f, 0.95f, 10.0f, 10.0f, Draw2D_Color32(30, 120, 230, 255));
         DrawText(24.0f, 21.0f, 0.95f, "PERF", Draw2D_Color32(30, 120, 230, 255));
     }
+#ifndef __3DS__
+    NavPrune();
+    NavDrawFocus();
+#endif
 }
+
+#ifndef __3DS__
+static void NavTap(float x, float y) {
+    Port_BottomUI_HandleTouchDrag((int)x, (int)y, true);
+    Port_BottomUI_TouchReleased();
+    Port_BottomUI_MarkDirty();
+}
+
+static float sNavOpenerX = -1.0f, sNavOpenerY = -1.0f; /* the button that opened the page */
+static void NavNewPage(void) {
+    sNavOpenerX = sNavFocusX;
+    sNavOpenerY = sNavFocusY;
+    sNavFocusX = sNavFocusY = -1.0f;
+}
+static void NavPageClosed(void) {
+    sNavFocusX = sNavOpenerX;
+    sNavFocusY = sNavOpenerY;
+}
+
+static float sNavRowX = -1.0f, sNavRowY = -1.0f; /* the row the picker was opened from */
+static void RemapPickerOpened(void) {
+    const int act = Port_Config_GetButtonMapping(sRemapSelectButtonIdx);
+    sNavRowX = sNavFocusX;
+    sNavRowY = sNavFocusY;
+    if (act < 0 || act > 8) return;
+    sNavFocusX = ((act / 5) == 0 ? 18.0f : 162.0f) + 70.0f;
+    sNavFocusY = 48.0f + (float)(act % 5) * 28.0f + 12.0f;
+}
+static void RemapPickerClosed(void) {
+    sRemapSelectButtonIdx = -1;
+    sNavFocusX = sNavRowX;
+    sNavFocusY = sNavRowY;
+}
+
+/* OPTIONS > CONTROLS scrolls: up / down from a row of its list goes to the next row that has a
+ * button, scrolling it into view, instead of only among the rows on screen. False at either end
+ * of the list (down from the last row reaches the buttons under it). */
+static bool NavRemapListMove(const NavControl* cur, int dy) {
+    const float viewY0 = 44.0f, viewY1 = 202.0f, maxScroll = REMAP_MAX_SCROLL;
+    if (!sShowRemapModal || sRemapSelectButtonIdx >= 0 || cur->x != 16.0f || cur->w != 284.0f) return false;
+    int row = (int)floorf((cur->y - (viewY0 - sRemapScrollY)) / 26.0f + 0.5f);
+    do row += dy;
+    while (row >= 0 && row < REMAP_ROWS && !RemapRowUsable(row));
+    if (row < 0 || row >= REMAP_ROWS) return false;
+    const float top = (float)row * 26.0f;
+    if (top < sRemapScrollY) sRemapScrollY = top;
+    if (top + 24.0f > sRemapScrollY + (viewY1 - viewY0)) sRemapScrollY = top + 24.0f - (viewY1 - viewY0);
+    if (sRemapScrollY < 0.0f) sRemapScrollY = 0.0f;
+    if (sRemapScrollY > maxScroll) sRemapScrollY = maxScroll;
+    sNavFocusX = 16.0f + 142.0f;
+    sNavFocusY = viewY0 - sRemapScrollY + top + 12.0f;
+    return true;
+}
+
+/* The save states' list scrolls the same way: up / down from a row goes to the next state,
+ * scrolling it into view. */
+static bool NavStateListMove(const NavControl* cur, int dy) {
+    if (sCurrentTab != BOTTOM_TAB_STATE || sStateModalId != 0 || cur->x != 8.0f || cur->w != 296.0f) return false;
+    const int row = (int)floorf((cur->y - STATE_LIST_Y0 + sStateScrollY) / STATE_ROW_PITCH + 0.5f) + dy;
+    if (row < 0 || row >= Port_SaveState_Count()) return false;
+    const float top = (float)row * STATE_ROW_PITCH, view = STATE_LIST_Y1 - STATE_LIST_Y0;
+    if (top < sStateScrollY) sStateScrollY = top;
+    if (top + STATE_ROW_H > sStateScrollY + view) sStateScrollY = top + STATE_ROW_H - view;
+    if (sStateScrollY > StateMaxScroll()) sStateScrollY = StateMaxScroll();
+    if (sStateScrollY < 0.0f) sStateScrollY = 0.0f;
+    sNavFocusX = 8.0f + 148.0f;
+    sNavFocusY = STATE_LIST_Y0 - sStateScrollY + top + STATE_ROW_H * 0.5f;
+    return true;
+}
+
+void Port_BottomUI_NavMove(int dx, int dy) {
+    Port_BottomUI_MarkDirty();
+    if (!sNavShown || NavFocused() < 0) { /* the first press only shows where the focus is */
+        sNavShown = true;
+        return;
+    }
+    const NavControl* cur = &sNav[NavFocused()];
+    if (dy && NavRemapListMove(cur, dy)) return;
+    if (dy && NavStateListMove(cur, dy)) return;
+    const float cx = cur->x + cur->w * 0.5f, cy = cur->y + cur->h * 0.5f;
+    int best = -1;
+    float bestScore = 1e9f;
+    for (int i = 0; i < sNavCount; ++i) {
+        const float ox = sNav[i].x + sNav[i].w * 0.5f - cx, oy = sNav[i].y + sNav[i].h * 0.5f - cy;
+        const float along = ox * (float)dx + oy * (float)dy;  /* how far that way */
+        const float across = dx ? oy : ox;                   /* how far off the line */
+        if (along < 2.0f) continue;
+        const float score = along + 2.0f * (across < 0.0f ? -across : across);
+        if (score < bestScore) {
+            bestScore = score;
+            best = i;
+        }
+    }
+    if (best < 0) return;
+    sNavFocusX = sNav[best].x + sNav[best].w * 0.5f;
+    sNavFocusY = sNav[best].y + sNav[best].h * 0.5f;
+}
+
+bool Port_BottomUI_NavFocus(int* x, int* y) {
+    const int i = NavFocused();
+    if (i < 0) return false;
+    *x = (int)(sNav[i].x + sNav[i].w * 0.5f);
+    *y = (int)(sNav[i].y + sNav[i].h * 0.5f);
+    return true;
+}
+
+void Port_BottomUI_NavTab(int delta) {
+    BottomTabSlot slots[BOTTOM_TAB_SLOT_MAX];
+    const int n = BottomTabLayout(slots);
+    int cur = 0;
+    for (int i = 0; i < n; ++i)
+        if (slots[i].tab == sCurrentTab) cur = i;
+    const int next = ((cur + delta) % n + n) % n;
+    NavTap(slots[next].x + slots[next].w * 0.5f, 13.0f);
+    sNavFocusX = sNavFocusY = -1.0f; /* the new page's first control */
+}
+
+bool Port_BottomUI_NavBack(void) {
+    for (int i = sNavCount - 1; i >= 0; --i) {
+        if (!sNav[i].back) continue;
+        NavTap(sNav[i].x + sNav[i].w * 0.5f, sNav[i].y + sNav[i].h * 0.5f);
+        return true;
+    }
+    return false;
+}
+
+void Port_BottomUI_NavHide(void) {
+    if (!sNavShown) return;
+    sNavShown = false;
+    Port_BottomUI_MarkDirty();
+}
+#else
+static void RemapPickerOpened(void) {}
+static void RemapPickerClosed(void) {}
+static void NavNewPage(void) {}
+static void NavPageClosed(void) {}
+#endif

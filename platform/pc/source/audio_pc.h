@@ -22,4 +22,9 @@ void Audio_PC_BeginFrame(void);
 /* After the game's frame: queue what the engine produced. */
 void Audio_PC_EndFrame(void);
 
+/* The Vita runs the engine on its own thread (audio_pc.c): the game thread lets it at the engine's
+ * state while it presents a frame, between these two. Nothing elsewhere. */
+void Audio_PC_GameUnlock(void);
+void Audio_PC_GameLock(void);
+
 #endif /* AUDIO_PC_H */

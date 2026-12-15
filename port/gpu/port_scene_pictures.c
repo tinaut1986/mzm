@@ -1,6 +1,7 @@
 #include "port_scene_pictures.h"
 
-#include <3ds.h>
+#include "port_gpu_platform.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -9,7 +10,8 @@
 enum { SLOTS = 4 };
 typedef struct Slot {
     const PortScenePictureDef* def;
-    C3D_Tex tex;
+    const PortGpuTex* tex;
+    uint16_t* data; /* its texels, PICA order (port_gpu_platform.h) */
     uint16_t lut[256]; /* code -> RGBA5551, as painted last */
     bool lutValid;
     bool gameArt;
@@ -98,7 +100,7 @@ bool PortScenePic_Lz4Decompress(const uint8_t* src, size_t srcLen, uint8_t* dst,
 }
 
 static void Free(Slot* s) {
-    if (s->def) C3D_TexDelete(&s->tex);
+    if (s->tex) PortGpu_PaintTexDelete(s->tex);
     free(s->texels);
     memset(s, 0, sizeof(*s));
 }
@@ -129,7 +131,7 @@ static Slot* Load(const PortScenePictureDef* def, bool withAi) {
     if (!codes) return NULL;
     const bool unpacked = def->packed ? PortScenePic_Lz4Decompress(def->packed, def->packedSize, codes, n)
                                       : (memset(codes, 0, n), true);
-    if (!unpacked || !C3D_TexInit(&s->tex, (u16)def->texWidth, (u16)def->texHeight, GPU_RGBA5551)) {
+    if (!unpacked || !(s->tex = PortGpu_PaintTexCreate(def->texWidth, def->texHeight, &s->data))) {
         free(codes);
         return NULL;
     }
@@ -143,7 +145,7 @@ static Slot* Load(const PortScenePictureDef* def, bool withAi) {
     for (int c = 1; c < 256; ++c) s->first[c + 1] = s->first[c] + count[c];
     s->texels = (uint32_t*)malloc((s->first[256] ? s->first[256] : 1) * sizeof(uint32_t));
     if (!s->texels) {
-        C3D_TexDelete(&s->tex);
+        PortGpu_PaintTexDelete(s->tex);
         free(codes);
         memset(s, 0, sizeof(*s));
         return NULL;
@@ -152,17 +154,15 @@ static Slot* Load(const PortScenePictureDef* def, bool withAi) {
     memcpy(fill, s->first, sizeof(fill));
     for (size_t i = 0; i < n; ++i)
         if (codes[i]) s->texels[fill[codes[i]]++] = (uint32_t)i;
-    /* Nothing of the codes is needed past this: transparent texels stay 0. */
-    memset(s->tex.data, 0, n * sizeof(uint16_t));
+    /* Nothing of the codes is needed past this: transparent texels stay 0 (the texture
+     * comes zeroed). NEAREST, at 1:1 or the scaled style's 1.5x, keeps the pixels hard,
+     * like the tiles. */
     free(codes);
-    /* 1:1 or the scaled style's 1.5x: NEAREST keeps the pixels hard, like the tiles. */
-    C3D_TexSetFilter(&s->tex, GPU_NEAREST, GPU_NEAREST);
-    C3D_TexSetWrap(&s->tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     s->def = def;
     return s;
 }
 
-C3D_Tex* PortScenePic_Texture(const PortScenePictureDef* def, const uint16_t* bgPalette) {
+const PortGpuTex* PortScenePic_Texture(const PortScenePictureDef* def, const uint16_t* bgPalette) {
     if (!def) return NULL;
     const bool withAi = Port_Config_GetWideAi();
     Slot* s = SlotOf(def);
@@ -176,7 +176,7 @@ C3D_Tex* PortScenePic_Texture(const PortScenePictureDef* def, const uint16_t* bg
         const uint16_t c = bgPalette[(i & 15) ? i : 0];
         lut[i] = (uint16_t)(((c & 31u) << 11) | (((c >> 5) & 31u) << 6) | (((c >> 10) & 31u) << 1) | 1u);
     }
-    uint16_t* texels = (uint16_t*)s->tex.data;
+    uint16_t* texels = s->data;
     /* The texels repainted, lowest and highest (each code's list is in texture order), so
      * only that range is flushed: a palette cycle (the red alert's lights) moves a few colours
      * of a 512 KB texture every few frames. */
@@ -191,6 +191,6 @@ C3D_Tex* PortScenePic_Texture(const PortScenePictureDef* def, const uint16_t* bg
     }
     memcpy(s->lut, lut, sizeof(lut));
     s->lutValid = true;
-    if (lo <= hi) GSPGPU_FlushDataCache(texels + lo, (size_t)(hi - lo + 1) * sizeof(uint16_t));
-    return &s->tex;
+    if (lo <= hi) PortGpu_PaintTexUpdate(s->tex, lo, hi);
+    return s->tex;
 }

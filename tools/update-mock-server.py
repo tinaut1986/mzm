@@ -13,7 +13,8 @@ themselves, so the console can be pointed at this machine instead of GitHub.
   #    then UPDATES > CHECK NOW (or relaunch with auto update on).
 
 For the Wii U, --wuhb platform/pc/mzm-wiiu.wuhb (with or without --cia) and, in
-updater.ini next to the ROM, the same update_url line. A tag can be a platform's
+updater.ini next to the ROM, the same update_url line. For the PS Vita, --vpk
+platform/pc/mzm-vita.vpk and the same line in ux0:data/mzm/updater.ini. A tag can be a platform's
 own (--tag wiiu-v9.9.9, --tag 3ds-v9.9.9; docs/release-notes/README.md) to check
 that the other console ignores it.
 
@@ -61,11 +62,14 @@ def release_body(tag, notes):
 
 
 def make_handler(base, files, releases, notes):
-    """files: asset name -> local path (mzm-3ds.cia, mzm-wiiu.wuhb). A release lists the
-    assets of its platform: a 3ds- tag only the CIA, a wiiu- tag only the WUHB."""
+    """files: asset name -> local path (mzm-3ds.cia, mzm-wiiu.wuhb, mzm-vita.vpk). A release
+    lists the assets of its platform: a 3ds- tag only the CIA, a wiiu- tag only the WUHB, a
+    vita- tag only the VPK; a plain vX.Y.Z tag all of them."""
+    own = {"3ds-": ".cia", "wiiu-": ".wuhb", "vita-": ".vpk"}
+
     def assets(tag):
-        names = [n for n in files if not (tag.startswith("3ds-") and n.endswith(".wuhb"))
-                 and not (tag.startswith("wiiu-") and n.endswith(".cia"))]
+        prefix = next((p for p in own if tag.startswith(p)), None)
+        names = [n for n in files if prefix is None or n.endswith(own[prefix])]
         return [{"name": n, "browser_download_url": f"{base}/{tag}/{n}"} for n in names]
 
     body = json.dumps(
@@ -115,6 +119,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--cia", help="CIA to serve (3DS)")
     ap.add_argument("--wuhb", help="WUHB to serve (Wii U)")
+    ap.add_argument("--vpk", help="VPK to serve (PS Vita)")
     ap.add_argument("--tag", default="v9.9.9", help="stable release tag to publish")
     ap.add_argument("--beta-tag", help="also publish this tag as a prerelease (listed first)")
     ap.add_argument("--notes-file", help="text for the notes block of every release (default: a sample)")
@@ -125,8 +130,10 @@ def main():
         files["mzm-3ds.cia"] = args.cia
     if args.wuhb:
         files["mzm-wiiu.wuhb"] = args.wuhb
+    if args.vpk:
+        files["mzm-vita.vpk"] = args.vpk
     if not files:
-        ap.error("give --cia and/or --wuhb")
+        ap.error("give --cia, --wuhb and/or --vpk")
 
     notes = SAMPLE_NOTES
     if args.notes_file:

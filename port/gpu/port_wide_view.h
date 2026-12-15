@@ -34,6 +34,13 @@ bool PortWide_SceneActive(void);
 int PortWide_MarginX(void);
 int PortWide_MarginY(void);
 
+#if defined(__vita__) || defined(__WIIU__)
+/* The display style this frame draws with: the setting, except that the two smaller PIXEL
+ * PERFECT steps (3 and 4: the Vita's X2 and 1:1, the Wii U's X3 and X2) become the largest
+ * (style 0) outside play (menus, scenes, cutscenes). */
+int PortWide_DisplayStyle(void);
+#endif
+
 /* Whether the frame that was just drawn actually shows the widened view. The
  * GPU renderer sets it every frame; the CPU fallback clears it. Screen-space
  * effects read it to know how big the picture is. */

@@ -18,6 +18,42 @@ enum {
     GM_TOURIAN_ESCAPE = 9, GM_CUTSCENE = 10, GM_DEMO = 11,
 };
 
+#if defined(__vita__)
+/* The PS Vita's 960x544 (platform/pc/source/port_gpu_vita.c): SCALED draws at
+ * 544 / 160 = 3.4x, so the screen holds 960 / 3.4 = 282.4 GBA px, 21.2 more on
+ * each side: 22, the last column cut by the screen's edge. The PIXEL PERFECT
+ * styles draw at 3x (style 0: 320x181 GBA px), 2x (style 3: 480x272) and 1x
+ * (style 4: the whole 960x544). */
+#define PORT_WIDE_PLAY_STYLES 1
+enum {
+    MARGIN_X_SCALED = 22,
+    MARGIN_Y_SCALED = 0,
+    MARGIN_X_PIXEL_PERFECT = 40,
+    MARGIN_Y_PIXEL_PERFECT = 10,
+    STYLE_PIXEL_PERFECT_SMALLER = 3,
+    MARGIN_X_PIXEL_PERFECT_SMALLER = 120,
+    MARGIN_Y_PIXEL_PERFECT_SMALLER = 56,
+    STYLE_PIXEL_PERFECT_SMALLEST = 4,
+    MARGIN_X_PIXEL_PERFECT_SMALLEST = 360,
+    MARGIN_Y_PIXEL_PERFECT_SMALLEST = 192,
+#elif defined(__WIIU__)
+/* The Wii U's TV, 1280x720 (platform/pc/source/port_gpu_wiiu.c): SCALED draws at
+ * 720 / 160 = 4.5x, so the TV holds 1280 / 4.5 = 284.4 GBA px, 22.2 more on each
+ * side: 23. The PIXEL PERFECT styles draw at 4x (style 0: 320x180 GBA px), 3x
+ * (style 3: 426x240, the 1280 px rounded down) and 2x (style 4: 640x360). */
+#define PORT_WIDE_PLAY_STYLES 1
+enum {
+    MARGIN_X_SCALED = 23,
+    MARGIN_Y_SCALED = 0,
+    MARGIN_X_PIXEL_PERFECT = 40,
+    MARGIN_Y_PIXEL_PERFECT = 10,
+    STYLE_PIXEL_PERFECT_SMALLER = 3,
+    MARGIN_X_PIXEL_PERFECT_SMALLER = 93,
+    MARGIN_Y_PIXEL_PERFECT_SMALLER = 40,
+    STYLE_PIXEL_PERFECT_SMALLEST = 4,
+    MARGIN_X_PIXEL_PERFECT_SMALLEST = 200,
+    MARGIN_Y_PIXEL_PERFECT_SMALLEST = 100,
+#else
 /* SCALED draws at 1.5x, so the 400px screen holds 400 / 1.5 = 266.7 GBA px:
  * 13.3 more on each side, rounded up. PIXEL PERFECT holds 400x240 outright. */
 enum {
@@ -25,6 +61,7 @@ enum {
     MARGIN_Y_SCALED = 0,
     MARGIN_X_PIXEL_PERFECT = 80,
     MARGIN_Y_PIXEL_PERFECT = 40,
+#endif
     SUB_PIXELS_PER_PIXEL = 4, /* SUB_PIXEL_RATIO in include/types.h */
 };
 
@@ -71,16 +108,41 @@ bool PortWide_SceneActive(void) {
 
 static bool ViewActive(void) { return PortWide_GameActive() || PortWide_SceneActive(); }
 
+#ifdef PORT_WIDE_PLAY_STYLES
+/* The two smaller PIXEL PERFECT steps (the Vita's X2 and 1:1, the Wii U's X3 and X2) apply to
+ * play only (GM_INGAME and the title screen's demos, which run the same handler). Everything
+ * else -- the intro, title, file select, the map and pause screens, game over, cutscenes,
+ * escapes, credits -- is drawn at the largest step: those are made for the GBA's frame, and
+ * smaller they sit small in the middle of the screen. */
+int PortWide_DisplayStyle(void) {
+    const int style = Port_Config_Get3DSDisplayStyle();
+    if (style != STYLE_PIXEL_PERFECT_SMALLER && style != STYLE_PIXEL_PERFECT_SMALLEST) return style;
+    return gMainGameMode == GM_INGAME || gMainGameMode == GM_DEMO ? style : STYLE_PIXEL_PERFECT;
+}
+#endif
+
 int PortWide_MarginX(void) {
     if (!ViewActive()) return 0;
-    return Port_Config_Get3DSDisplayStyle() == STYLE_PIXEL_PERFECT ? MARGIN_X_PIXEL_PERFECT
-                                                                   : MARGIN_X_SCALED;
+#ifdef PORT_WIDE_PLAY_STYLES
+    const int style = PortWide_DisplayStyle();
+    if (style == STYLE_PIXEL_PERFECT_SMALLER) return MARGIN_X_PIXEL_PERFECT_SMALLER;
+    if (style == STYLE_PIXEL_PERFECT_SMALLEST) return MARGIN_X_PIXEL_PERFECT_SMALLEST;
+#else
+    const int style = Port_Config_Get3DSDisplayStyle();
+#endif
+    return style == STYLE_PIXEL_PERFECT ? MARGIN_X_PIXEL_PERFECT : MARGIN_X_SCALED;
 }
 
 int PortWide_MarginY(void) {
     if (!ViewActive()) return 0;
-    return Port_Config_Get3DSDisplayStyle() == STYLE_PIXEL_PERFECT ? MARGIN_Y_PIXEL_PERFECT
-                                                                   : MARGIN_Y_SCALED;
+#ifdef PORT_WIDE_PLAY_STYLES
+    const int style = PortWide_DisplayStyle();
+    if (style == STYLE_PIXEL_PERFECT_SMALLER) return MARGIN_Y_PIXEL_PERFECT_SMALLER;
+    if (style == STYLE_PIXEL_PERFECT_SMALLEST) return MARGIN_Y_PIXEL_PERFECT_SMALLEST;
+#else
+    const int style = Port_Config_Get3DSDisplayStyle();
+#endif
+    return style == STYLE_PIXEL_PERFECT ? MARGIN_Y_PIXEL_PERFECT : MARGIN_Y_SCALED;
 }
 
 void PortWide_SetFrameDrawn(bool drawn) { sFrameDrawn = drawn; }

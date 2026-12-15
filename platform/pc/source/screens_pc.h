@@ -42,6 +42,19 @@ void Screens_PumpTouch(void);
 /* bottom may be NULL when the layout does not show it. */
 void Screens_Present(const uint32_t* top, const uint32_t* bottom);
 
+#ifdef __WIIU__
+/* The GPU renderer's canvas (port_gpu_wiiu.c): an RGBA8888 texture of the TV's window, linear,
+ * that the renderer draws into with GX2. `generation` changes when the window (and so the
+ * texture) is made again. False when there is none. */
+bool Screens_GpuCanvas(void** image, int* width, int* height, int* pitchBytes, unsigned* generation);
+/* Presents as Screens_Present does, the TV showing the canvas rectangle src (x, y, w, h, in
+ * canvas pixels) on the TV rectangle dst (1280x720 pixels), smoothed or not. In a layout that
+ * puts the game in a part of a window (stacked, side by side), the GBA frame alone (`frame`, in
+ * canvas pixels) goes where the software frame would. */
+void Screens_PresentCanvas(const float src[4], const float dst[4], const float frame[4], bool smooth,
+                           const uint32_t* bottom);
+#endif
+
 /* What a window really shows: its whole picture as composed for the display
  * (scaled, both screens placed), read back from the renderer just before the
  * next present. window 0 is the main one (the TV on the Wii U), 1 the second

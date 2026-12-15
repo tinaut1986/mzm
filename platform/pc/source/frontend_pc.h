@@ -28,6 +28,11 @@ bool Frontend_TakeLayoutChanged(void);
 /* True when the current layout shows the bottom-screen UI. */
 bool Frontend_ShowsBottom(void);
 
+/* True while the frontend shows something over the game that stops it (the
+ * PS Vita's options overlay): platform_pc.c keeps presenting the last frame and
+ * the bottom-screen UI, without advancing the game, until it is false. */
+bool Frontend_HoldsGame(void);
+
 /* Once per frame: the mouse on the bottom screen, as the stylus. */
 void Frontend_PumpTouch(void);
 
