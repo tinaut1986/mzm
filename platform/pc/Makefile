@@ -115,13 +115,13 @@ else ifeq ($(OS_TARGET),vita)
 	-lSceTouch_stub -lSceHid_stub -lSceMotion_stub -lScePower_stub -lSceProcessmgr_stub \
 	-lSceKernelDmacMgr_stub -lSceShaccCg_stub_weak \
 	-lcurl -lssl -lcrypto -lz -lzstd -lSceNet_stub -lSceNetCtl_stub -lSceRtc_stub -lSceSysmem_stub \
-	-lSceKernelModulemgr_stub -lSceLibKernel_stub -lpthread
+	-lSceKernelModulemgr_stub -lSceLibKernel_stub -lScePromoterUtil_stub -lpthread
   SYM_PREFIX :=
   # -q keeps the relocations vita-elf-create needs.
   # mzm-vita.ld: VitaSDK's script with the save states' brackets around the decomp's globals.
   OS_LDFLAGS := -Wl,-q -Wl,-T,$(CURDIR)/vita/mzm-vita.ld
   OS_SRCS := $(CURDIR)/source/vita_support.c $(CURDIR)/source/port_state_thumb_soft.c \
-	$(CURDIR)/source/port_updater_console.c
+	$(CURDIR)/source/port_updater_console.c $(CURDIR)/vita/pkg/pkg.c $(CURDIR)/vita/pkg/sha1.c
   OS_UI_SRCS := $(ROOT)/platform/3ds/source/port_updater_parse.c
   VITA_TITLE_ID := MZMV00001
   VITA_TITLE := Metroid: Zero Mission
@@ -373,21 +373,46 @@ $(BUILD)/eboot.bin: $(ELF)
 	@abs=$$($(VITASDK)/bin/arm-vita-eabi-readelf -sW $< | awk '$$4=="OBJECT" && $$7=="ABS" {print $$8}'); \
 	  if [ -n "$$abs" ]; then echo "Absolute data symbols, not relocated on the console:" $$abs; exit 1; fi
 	@$(VITASDK)/bin/vita-elf-create $< $(BUILD)/mzm-vita.velf >/dev/null
-	# -s: an unsafe homebrew (HENkaku's "enable unsafe homebrew"), so the updater can write over
-	# ux0:app/$(VITA_TITLE_ID) (port_updater_console.c).
+	# -s: an unsafe homebrew (HENkaku's "enable unsafe homebrew"), so the updater can use the
+	# system installer for its helper (port_updater_console.c).
 	@$(VITASDK)/bin/vita-make-fself -s -c $(BUILD)/mzm-vita.velf $@ >/dev/null
 
 $(BUILD)/param.sfo: FORCE
 	@$(VITASDK)/bin/vita-mksfoex -s TITLE_ID=$(VITA_TITLE_ID) -d PARENTAL_LEVEL=1 -d ATTRIBUTE2=12 \
 	  "$(VITA_TITLE)" $@
 
+# The updater's helper (Metroid Zero Mission Updater, MZMU00001; vita/helper/main.c): the game
+# cannot replace its own eboot.bin while it runs, so it installs this small app, which installs
+# the new version from scratch once the game is closed (port_updater_console.c). Shipped in the
+# VPK as app0:helper/; the game installs it when needed and removes it afterwards.
+HELPER_ID := MZMU00001
+HELPER_SRCS := $(CURDIR)/vita/helper/main.c $(CURDIR)/vita/pkg/pkg.c $(CURDIR)/vita/pkg/sha1.c
+$(BUILD)/helper/helper.elf: $(HELPER_SRCS) $(wildcard $(CURDIR)/vita/pkg/*.h)
+	@mkdir -p $(dir $@)
+	@echo "Linking the updater's helper"
+	@$(CC) $(ARCH_FLAGS) -O2 -Wall -Wl,-q -I$(CURDIR)/vita/pkg -o $@ $(HELPER_SRCS) \
+	  -lvita2d -lSceDisplay_stub -lSceGxm_stub -lScePgf_stub -lScePvf_stub -lSceCommonDialog_stub \
+	  -lSceLibKernel_stub -lSceKernelThreadMgr_stub -lSceProcessmgr_stub -lSceIofilemgr_stub \
+	  -lSceSysmodule_stub -lSceAppMgr_stub -lScePromoterUtil_stub -lSceAppUtil_stub \
+	  -lfreetype -lpng -lbz2 -lz -lm -lc
+
+$(BUILD)/helper/eboot.bin: $(BUILD)/helper/helper.elf
+	@$(VITASDK)/bin/vita-elf-create $< $(BUILD)/helper/helper.velf >/dev/null
+	# -s: unsafe, for the system installer (ScePromoterUtil).
+	@$(VITASDK)/bin/vita-make-fself -s -c $(BUILD)/helper/helper.velf $@ >/dev/null
+
+$(BUILD)/helper/param.sfo:
+	@mkdir -p $(dir $@)
+	@$(VITASDK)/bin/vita-mksfoex -s TITLE_ID=$(HELPER_ID) -s APP_VER=01.00 "Metroid Zero Mission Updater" $@
+
 # vita/shaders: the shader programs, compiled on a Vita (vita_gxm.c loads app0:shaders/<hash>.gxp
 # first; a player's console may not have the compiler). See vita/shaders/README.md.
 VITA_ASSETS := $(wildcard $(CURDIR)/vita/sce_sys/*.png $(CURDIR)/vita/sce_sys/livearea/contents/*) \
 	$(wildcard $(CURDIR)/vita/shaders/*.gxp)
-$(TARGET): $(BUILD)/eboot.bin $(BUILD)/param.sfo $(VITA_ASSETS)
+$(TARGET): $(BUILD)/eboot.bin $(BUILD)/param.sfo $(VITA_ASSETS) $(BUILD)/helper/eboot.bin $(BUILD)/helper/param.sfo
 	@$(VITASDK)/bin/vita-pack-vpk -s $(BUILD)/param.sfo -b $(BUILD)/eboot.bin \
-	  $(foreach f,$(VITA_ASSETS),-a $(f)=$(patsubst $(CURDIR)/vita/%,%,$(f))) $@ >/dev/null
+	  $(foreach f,$(VITA_ASSETS),-a $(f)=$(patsubst $(CURDIR)/vita/%,%,$(f))) \
+	  -a $(BUILD)/helper/eboot.bin=helper/eboot.bin -a $(BUILD)/helper/param.sfo=helper/param.sfo $@ >/dev/null
 	@echo "Build successful: $(CURDIR)/$@"
 else
 all: $(TARGET)
@@ -449,6 +474,12 @@ $(VERSION_STAMP):
 	@rm -f $(BUILD)/version-*.stamp
 	@touch $@
 $(BUILD)/ui/port/ui/port_bottom_ui.o: $(VERSION_STAMP)
+# The updater compares MZM_PORT_VERSION with the releases' and main_pc.c logs it: they follow it too.
+$(BUILD)/pc/source/port_updater_console.o $(BUILD)/pc/source/main_pc.o: $(VERSION_STAMP)
+ifeq ($(OS_TARGET),vita)
+# The system installer's code (vita/pkg, shared with the helper).
+$(BUILD)/pc/source/port_updater_console.o: CPPFLAGS += -I$(CURDIR)/vita/pkg
+endif
 
 # Rewritten only when DEBUG_TOOLS changes, so the files that look at it rebuild then.
 $(BUILD)/debug-flag: FORCE

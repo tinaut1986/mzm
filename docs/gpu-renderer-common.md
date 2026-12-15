@@ -184,17 +184,21 @@ picture identical.
      save in play with a thumbnail, load from the title, the player's mzm.sav untouched.
      UPDATES (2026-12-11): `platform/pc/source/port_updater_console.c` (was
      `port_updater_wiiu.c`) serves both consoles: `vita-vX.Y.Z` and `vX.Y.Z` tags, the `.vpk`
-     asset, libcurl + OpenSSL over SceNet. The VPK is unpacked (zlib) over
-     `ux0:app/MZMV00001`, each file beside its old one first, then the app restarts
-     (`sceAppMgrLoadExec`). That write needs HENkaku's "Enable unsafe homebrew": the eboot is
-     built unsafe (`vita-make-fself -s`); with the setting off, `ux0:app` answers 0x8001000D
-     and the message says to install `ux0:data/mzm/update/mzm-vita.vpk` with VitaShell.
-     The overlay opens by itself when the updater asks something. Checked on the console:
-     the check against GitHub (HTTPS; "NO RELEASE FOUND", no Vita release yet), and against
-     `tools/update-mock-server.py --vpk` (use a Python the firewall lets in: the owner's
-     `Python310`, not `C:\Python314`): prompt, download, then the fallback message, because
-     the owner's Vita has unsafe homebrew off. The unpack and the restart have NOT run on a
-     console yet. The version: the tag or `<release>-dev+<hash>`, as the Wii U; WSL's git
+     asset, libcurl + OpenSSL over SceNet. 2026-12-15: the running app cannot replace its own
+     eboot.bin (0x8001000D, Sonic Mania's v0.5.0/v0.5.1 failure), so the VPK is unpacked into
+     `ux0:data/mzm/update/pkg`, the game installs its helper (Metroid Zero Mission Updater,
+     MZMU00001, `platform/pc/vita/helper/main.c`, in the VPK as `app0:helper/`; the system
+     installer code is VSA's, `platform/pc/vita/pkg/`), opens it and closes; the helper installs
+     the package over the game with the promoter and opens it; the game removes the helper at its
+     next start. Not an uninstall plus a fresh install as Sonic Mania's helper does: when the game
+     opened the helper, `scePromoterUtilityDeletePkg` on the game kills the helper too (seen on the
+     owner's 3.60; launched by hand, the same helper did it fine), so the LiveArea is NOT refreshed
+     by an update (VitaShell's "Refresh LiveArea" does it). If the helper cannot be installed, the
+     message says to install `ux0:data/mzm/update/mzm-vita.vpk` with VitaShell. Checked on the
+     console against `tools/update-mock-server.py --vpk` (use a Python the firewall lets in: the
+     owner's `Python310`, not `C:\Python314`): v0.9.0-dev -> v9.9.9, prompt, download, helper,
+     install, game back with the new version, helper uninstalled, `ux0:data/mzm` intact. Logs:
+     `mzm-log.txt` and the helper's `update-log.txt` in `ux0:data/mzm`. The version: the tag or `<release>-dev+<hash>`, as the Wii U; WSL's git
      cannot read this worktree, so a local build says `PC-unknown` unless given
      `PORT_VERSION=...`. Not done: a Vita job in `build-release.yml` and the `vita-` tag kind
      in `docs/release-notes/README.md`, so no release carries a VPK yet.
@@ -399,8 +403,7 @@ picture identical.
 Step 6 on the Vita, what is left: 1:1 demos run at 36-44 fps (60 at X3), not looked into
 yet. Also replays that reach the Tourian escape, a power bomb and
 a WIDE + AI scene picture (record them on the PC with `--record`, or warp a save with
-`tools/mzm_save.py`), then run them through the shot pairs. Then the updater's unpack and
-restart on a Vita with unsafe homebrew on, try a remapped button in play.
+`tools/mzm_save.py`), then run them through the shot pairs. Then try a remapped button in play.
 
 Step 7: run the Wii U build on the console (see its "Left for the console" list).
 

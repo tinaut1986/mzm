@@ -6,12 +6,16 @@
  * Wii U: the WUHB is downloaded next to the one Aroma runs (WIIU_DATA_DIR, the folder of the
  * ROM and the save) and put in its place once whole; the new version runs from the next launch.
  *
- * PS Vita: the VPK (a zip) is downloaded to ux0:data/mzm/update/ and unpacked over the
- * installed app (ux0:app/<title id>/: eboot.bin, sce_sys/...), each file written beside the
- * old one first and swapped in only once every file is whole. The app then restarts itself.
- * Writing to ux0:app needs an unsafe homebrew (vita-make-fself -s, platform/pc/Makefile). If
- * it cannot write there (HENkaku's "Enable unsafe homebrew" off), the VPK stays in the update
- * folder and the message says to install it with VitaShell. */
+ * PS Vita: the system does not let a running app replace its own eboot.bin (0x8001000D, what
+ * broke Sonic Mania's v0.5.0 and v0.5.1 updaters), so the game does not touch ux0:app. The VPK
+ * (a zip) is downloaded to ux0:data/mzm/update/ and unpacked into update/pkg; the game writes
+ * update/install.txt, installs its helper (Metroid Zero Mission Updater, MZMU00001: the new
+ * package's app0:helper/ if it has one, else this one's; platform/pc/vita/helper/main.c), opens
+ * it and closes. The helper installs the new version over the old one with the system
+ * installer (a failure leaves the old one) and opens the game, which uninstalls the helper at
+ * its next start. The same scheme as VSA's updater. If the helper cannot be
+ * installed (the system installer needs an unsafe homebrew: vita-make-fself -s), the VPK stays
+ * in the update folder and the message says to install it with VitaShell. */
 #if defined(__WIIU__) || defined(__vita__)
 
 #include <SDL.h>
@@ -23,10 +27,15 @@
 #include <psp2/appmgr.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
 #include <psp2/net/net.h>
 #include <psp2/net/netctl.h>
 #include <psp2/sysmodule.h>
+#include <stdarg.h>
 #include <zlib.h>
+
+#include "pkg.h"
 #endif
 
 #include <stdint.h>
@@ -62,6 +71,10 @@
 #define UPDATER_VPK_PATH PORT_UPDATE_DIR "/mzm-vita.vpk"
 #define UPDATER_PART_PATH PORT_UPDATE_DIR "/mzm-vita.vpk.part"
 #define UPDATER_APP_DIR "ux0:app/" VITA_TITLE_ID
+#define UPDATER_PKG_DIR PORT_UPDATE_DIR "/pkg"      /* the unpacked new version */
+#define UPDATER_MARK PORT_UPDATE_DIR "/install.txt" /* tells the helper to install it */
+#define HELPER_ID "MZMU00001"                       /* platform/pc/vita/helper/main.c */
+#define HELPER_STAGE PORT_APP_DIR "/helper"
 #define UPDATER_SETTINGS_PATH PORT_APP_DIR "/updater.ini"
 #endif
 #define UPDATER_JSON_MAX (192 * 1024)
@@ -378,13 +391,24 @@ static bool DoCheck(void) {
 }
 
 #ifdef __vita__
-/* ---- VPK install (PS Vita) ---------------------------------------------------------------
- * A VPK is a plain zip. Each file is inflated (zlib, raw deflate) to "<app dir>/<name>.new";
- * once every one is whole, each takes its old file's place. A running eboot.bin can be
- * replaced: the system has it in memory. */
+/* ---- VPK staging (PS Vita) ---------------------------------------------------------------
+ * A VPK is a plain zip. Each file is inflated (zlib, raw deflate) into UPDATER_PKG_DIR; the
+ * helper installs that folder once the game is closed (see the top of this file). */
 
 #define VPK_MAX_FILES 64
 #define VPK_NAME_MAX 160
+
+static bool sViaHelper; /* an update is staged for the helper: Port_Updater_Restart opens it */
+
+/* pkg.c's log (PkgLog.h): this app's log, through stderr. */
+void log_line(const char* fmt, ...) {
+    char line[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    fprintf(stderr, "[UPDATER] pkg: %s\n", line);
+}
 
 typedef struct {
     char name[VPK_NAME_MAX];
@@ -430,19 +454,21 @@ static int VpkList(FILE* f, VpkEntry* out, int cap) {
         out[n].packedSize = Le32(h + 20);
         out[n].size = Le32(h + 24);
         out[n].offset = Le32(h + 42);
-        /* No path that climbs out of the app folder. */
-        if (out[n].name[0] == '/' || strstr(out[n].name, "..") || (out[n].method != 0 && out[n].method != 8)) return -1;
+        /* No path that climbs out of the folder. */
+        if (out[n].name[0] == '/' || strstr(out[n].name, "..") || strchr(out[n].name, ':') || strchr(out[n].name, '\\') ||
+            (out[n].method != 0 && out[n].method != 8))
+            return -1;
         ++n;
         at += 46 + nameLen + extraLen + commentLen;
     }
     return n;
 }
 
-/* Makes every folder on the way to `path` (a file's path). */
+/* Makes every folder on the way to `path` (a file's path under UPDATER_PKG_DIR). */
 static void MakeParents(const char* path) {
     char dir[VPK_NAME_MAX + 64];
     snprintf(dir, sizeof(dir), "%s", path);
-    for (char* p = dir + strlen(UPDATER_APP_DIR) + 1; *p; ++p) {
+    for (char* p = dir + strlen(UPDATER_PKG_DIR) + 1; *p; ++p) {
         if (*p != '/') continue;
         *p = '\0';
         sceIoMkdir(dir, 0777);
@@ -497,73 +523,124 @@ static bool VpkExtract(FILE* f, const VpkEntry* e, const char* dest, uint8_t* in
     return ok && written == e->size;
 }
 
-static bool InstallVpk(const char* vpkPath) {
+static bool Exists(const char* path) {
+    SceIoStat st;
+    return sceIoGetstat(path, &st) >= 0;
+}
+
+/* The helper's install: its eboot.bin and param.sfo from `dir` (app0:helper, or the new
+ * package's), the game's icon, a package header made from the game's own. A few seconds. */
+static int InstallHelperFrom(const char* dir) {
+    char from[96];
+    int ret;
+
+    pkg_remove_tree(HELPER_STAGE);
+    sceIoMkdir(HELPER_STAGE, 0777);
+    sceIoMkdir(HELPER_STAGE "/sce_sys", 0777);
+    snprintf(from, sizeof(from), "%s/eboot.bin", dir);
+    ret = pkg_copy_file(from, HELPER_STAGE "/eboot.bin");
+    if (ret >= 0) {
+        snprintf(from, sizeof(from), "%s/param.sfo", dir);
+        ret = pkg_copy_file(from, HELPER_STAGE "/sce_sys/param.sfo");
+    }
+    pkg_copy_file("app0:sce_sys/icon0.png", HELPER_STAGE "/sce_sys/icon0.png");
+    if (ret >= 0) ret = pkg_make_head_bin(HELPER_STAGE, UPDATER_APP_DIR "/sce_sys/package/head.bin");
+    if (ret >= 0) ret = pkg_promote(HELPER_STAGE);
+    if (ret < 0) pkg_remove_tree(HELPER_STAGE);
+    return ret;
+}
+
+/* Unpacks the VPK into UPDATER_PKG_DIR and hands it to the helper. */
+static bool StageVpk(const char* vpkPath) {
     static VpkEntry entries[VPK_MAX_FILES];
-    char dest[VPK_NAME_MAX + 64], old[VPK_NAME_MAX + 64], fresh[VPK_NAME_MAX + 64];
+    char dest[VPK_NAME_MAX + 64], title[16];
     uint8_t *inBuf, *outBuf;
     FILE* f;
-    int n, i;
+    int n, i, ret;
     bool ok = true;
-
-    /* Can this app write over itself? Not without unsafe homebrew access. */
-    snprintf(dest, sizeof(dest), "%s/.mzm-update-probe", UPDATER_APP_DIR);
-    {
-        const SceUID fd = sceIoOpen(dest, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
-        if (fd < 0) {
-            fprintf(stderr, "[UPDATER] cannot write %s: 0x%08X\n", UPDATER_APP_DIR, (unsigned)fd);
-            /* 0x8001000D (EACCES): HENkaku's "Enable unsafe homebrew" is off. */
-            Fail("INSTALL IT WITH VITASHELL: UX0:DATA/MZM/UPDATE");
-            return false;
-        }
-        sceIoClose(fd);
-        sceIoRemove(dest);
-    }
 
     f = fopen(vpkPath, "rb");
     if (!f) {
         Fail("CANNOT READ VPK");
         return false;
     }
+    pkg_remove_tree(UPDATER_PKG_DIR);
+    sceIoMkdir(UPDATER_PKG_DIR, 0777);
     n = VpkList(f, entries, VPK_MAX_FILES);
     inBuf = (uint8_t*)malloc(UPDATER_CHUNK);
     outBuf = (uint8_t*)malloc(UPDATER_CHUNK);
     if (n <= 0 || !inBuf || !outBuf) ok = false;
-    /* Every file beside its old one first, */
     for (i = 0; ok && i < n; ++i) {
         size_t len = strlen(entries[i].name);
         if (len == 0 || entries[i].name[len - 1] == '/') continue; /* a folder */
-        snprintf(fresh, sizeof(fresh), "%s/%s.new", UPDATER_APP_DIR, entries[i].name);
-        ok = VpkExtract(f, &entries[i], fresh, inBuf, outBuf);
-        sProgress = 95 + (4 * (i + 1)) / n;
+        snprintf(dest, sizeof(dest), "%s/%s", UPDATER_PKG_DIR, entries[i].name);
+        ok = VpkExtract(f, &entries[i], dest, inBuf, outBuf);
+        sProgress = 95 + (3 * (i + 1)) / n;
     }
     fclose(f);
     free(inBuf);
     free(outBuf);
+    /* It is this game: an eboot.bin and a param.sfo with our title. */
+    if (ok && (!Exists(UPDATER_PKG_DIR "/eboot.bin") || pkg_title_id(UPDATER_PKG_DIR, title, sizeof(title)) < 0 ||
+               strcmp(title, VITA_TITLE_ID) != 0))
+        ok = false;
     if (!ok) {
-        for (i = 0; i < n && n > 0; ++i) {
-            snprintf(fresh, sizeof(fresh), "%s/%s.new", UPDATER_APP_DIR, entries[i].name);
-            remove(fresh);
-        }
+        pkg_remove_tree(UPDATER_PKG_DIR);
         Fail(n <= 0 ? "BAD VPK" : "CANNOT UNPACK VPK");
         return false;
     }
-    /* then each takes its place. */
-    for (i = 0; i < n; ++i) {
-        size_t len = strlen(entries[i].name);
-        if (len == 0 || entries[i].name[len - 1] == '/') continue;
-        snprintf(dest, sizeof(dest), "%s/%s", UPDATER_APP_DIR, entries[i].name);
-        snprintf(old, sizeof(old), "%s.old", dest);
-        snprintf(fresh, sizeof(fresh), "%s.new", dest);
-        remove(old);
-        rename(dest, old);
-        if (rename(fresh, dest) != 0) {
-            rename(old, dest);
-            Fail("CANNOT REPLACE FILES");
-            return false;
+
+    /* The helper (the new package's own if it has one, else ours) installs it once the game
+     * is closed. */
+    {
+        const char* src = Exists(UPDATER_PKG_DIR "/helper/eboot.bin") ? UPDATER_PKG_DIR "/helper" : "app0:helper";
+        FILE* mark = fopen(UPDATER_MARK, "w");
+        if (mark) {
+            fputs("pkg\n", mark);
+            fclose(mark);
         }
-        remove(old);
+        ret = mark ? InstallHelperFrom(src) : -1;
+        fprintf(stderr, "[UPDATER] helper from %s: 0x%08X\n", src, (unsigned)ret);
     }
+    if (ret < 0) {
+        sceIoRemove(UPDATER_MARK);
+        pkg_remove_tree(UPDATER_PKG_DIR);
+        /* The system installer refused (no unsafe homebrew access?): VitaShell can still do it. */
+        Fail("INSTALL IT WITH VITASHELL: UX0:DATA/MZM/UPDATE");
+        return false;
+    }
+    sViaHelper = true;
     return true;
+}
+
+/* The helper is only needed for the install: removed at the next start. It opened us and may
+ * still be closing: close it first (as VSA does), or removing an open app sends the system to
+ * the home screen. */
+static int RemoveHelper(void* arg) {
+    int closed, ret;
+    (void)arg;
+    sceKernelDelayThread(2 * 1000 * 1000);
+    closed = sceAppMgrDestroyOtherApp();
+    sceKernelDelayThread(500 * 1000);
+    ret = pkg_uninstall(HELPER_ID);
+    pkg_remove_tree(HELPER_STAGE);
+    fprintf(stderr, "[UPDATER] helper removed: 0x%08X (closed 0x%08X)\n", (unsigned)ret, (unsigned)closed);
+    return 0;
+}
+
+/* At boot: what an update left behind, and the helper if it is still installed. */
+static void VitaUpdaterBoot(void) {
+    sceIoMkdir(PORT_APP_DIR, 0777);
+    sceIoMkdir(PORT_UPDATE_DIR, 0777);
+    remove(UPDATER_PART_PATH);
+    sceIoRemove(UPDATER_MARK);
+    pkg_remove_tree(UPDATER_PKG_DIR);
+    if (Exists("ux0:app/" HELPER_ID)) {
+        SDL_Thread* t = SDL_CreateThread(RemoveHelper, "helper-remove", NULL);
+        if (t) SDL_DetachThread(t);
+    } else if (Exists(HELPER_STAGE)) {
+        pkg_remove_tree(HELPER_STAGE);
+    }
 }
 #endif
 
@@ -590,7 +667,7 @@ static void DoInstall(void) {
         Fail("CANNOT WRITE SD");
         return;
     }
-    if (!InstallVpk(UPDATER_VPK_PATH)) return; /* InstallVpk said why */
+    if (!StageVpk(UPDATER_VPK_PATH)) return; /* StageVpk said why; the VPK stays for VitaShell */
     remove(UPDATER_VPK_PATH);
 #else
     /* The whole file is there: it takes the old one's place (kept as .old until then, so a
@@ -640,6 +717,9 @@ static void StartJob(UpdaterJob job) {
 /* ---- Public API (port_updater_3ds.h) ----------------------------------------------------- */
 
 void Port_Updater_Init(void) {
+#ifdef __vita__
+    VitaUpdaterBoot();
+#endif
     LoadSettings();
     fprintf(stderr, "[UPDATER] %s, auto %d, beta %d%s%s\n", MZM_PORT_VERSION, sAuto ? 1 : 0, sBeta ? 1 : 0,
             sUrlOverride[0] ? ", from " : "", sUrlOverride);
@@ -662,8 +742,14 @@ void Port_Updater_Install(void) {
 /* Back to the Wii U menu: Aroma starts the new WUHB from there. */
 void Port_Updater_Restart(void) { SYSLaunchMenu(); }
 #else
-/* The Vita starts the new eboot.bin in place of this one. */
+/* The Vita: an update is staged for the helper, which installs it once this app is closed and
+ * opens the game again. */
 void Port_Updater_Restart(void) {
+    if (sViaHelper) {
+        const int ret = sceAppMgrLaunchAppByUri(0xFFFFF, "psgm:play?titleid=" HELPER_ID);
+        fprintf(stderr, "[UPDATER] the helper installs the new version: 0x%08X\n", (unsigned)ret);
+        if (ret >= 0) sceKernelExitProcess(0);
+    }
     sceAppMgrLoadExec("app0:eboot.bin", NULL, NULL);
 }
 #endif
