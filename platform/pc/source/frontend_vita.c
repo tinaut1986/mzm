@@ -252,6 +252,7 @@ uint16_t Frontend_Poll(bool* quit) {
         sPrevWideAiDue = wideAiDue;
     }
     PollTouch(buttons);
+    if (Port_BottomUI_TakeCloseRequest() && sOverlayOpen) CloseOverlay(buttons); /* RESTART GAME */
     if (sOverlayOpen) NavButtons(buttons);
     else sNavPrev = buttons;
     sSwallowed &= buttons;

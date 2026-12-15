@@ -645,12 +645,23 @@ static bool sMapPanStarted = false;
 /* Triggers the game's soft reset flow (returns to intro/title like L+R+Start+Select).
  * GameMode is s16; GM_START_SOFT_RESET == 14. */
 extern int16_t gMainGameMode;
+static bool sCloseRequested;
+
+bool Port_BottomUI_TakeCloseRequest(void) {
+    const bool requested = sCloseRequested;
+    sCloseRequested = false;
+    return requested;
+}
+
 static void TriggerGameRestart(void) {
     /* Traced so mzm-debug.log can tell this apart from a controller-combo
      * reset -- see the RESET TRACE block in Platform3DS_PollKeysIntoGba. */
     extern void Port_DebugLog(const char* msg);
     Port_DebugLog("RESET TRACE: bottom-screen RESTART button");
     gMainGameMode = 14; /* GM_START_SOFT_RESET */
+    /* Where the UI is an overlay that holds the game (the Vita's), the restart only happens
+     * once it closes: close it now. */
+    sCloseRequested = true;
 }
 
 /* Config & Display Helper Externs */
