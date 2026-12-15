@@ -65,6 +65,7 @@ void agbmain(void)
 #if defined(MZM_3DS) && defined(PORT_VERBOSE_FRAME_LOG)
         Port_DebugLog("agbmain: before UpdateAudio()");
 #endif
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
 #if defined(MZM_3DS) && (defined(__3DS__) || defined(__vita__))
         /* Audio production (the unk_10/unk_C/unk_E DMA2-IRQ-cadence
          * approximation, the SoundCodeC hook install, and UpdateAudio()
@@ -77,6 +78,9 @@ void agbmain(void)
          * by the real NDSP hardware playback cadence instead -- see
          * platform/3ds/source/port_mzm_audio_3ds.c's AudioThreadMain. The
          * Vita does the same (platform/pc/source/audio_pc.c). */
+#else
+        UpdateAudio();
+#endif
 #else
         UpdateAudio();
 #endif

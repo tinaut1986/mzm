@@ -19,7 +19,12 @@ void CallbackCallVblank(void)
     gVBlankRequestFlag = TRUE;
     gInterruptCheckFlag |= 1;
 
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
 #if !(defined(MZM_3DS) && (defined(__3DS__) || defined(__vita__)))
+    if (!gVblankActive)
+        UpdateAudio();
+#endif
+#else
     if (!gVblankActive)
         UpdateAudio();
 #endif
