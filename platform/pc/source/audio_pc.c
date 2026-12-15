@@ -11,6 +11,7 @@
 #endif
 
 #include <stdio.h>
+#include <string.h>
 
 #ifndef PC_NO_SDL
 static SDL_AudioDeviceID sDevice;
@@ -162,6 +163,7 @@ static void OpenDevice(unsigned int rate) {
 static void DrainRing(void);
 #ifdef AUDIO_OWN_THREAD
 static int AudioThreadMain(void* data);
+static bool StingOnlyTick(void);
 #endif
 
 void Audio_PC_Init(bool openDevice) {
@@ -263,6 +265,13 @@ static int AudioThreadMain(void* data) {
             SDL_Delay(2);
             continue;
         }
+        /* The options overlay holds the game, and with it the engine's lock: no tick until it
+         * closes. Only the RetroAchievements sting (its TEST NOTIFICATION) plays meanwhile. */
+        extern bool Frontend_HoldsGame(void);
+        if (Frontend_HoldsGame()) {
+            if (!StingOnlyTick()) SDL_Delay(2);
+            continue;
+        }
         Port_MzmAudio_ProduceTick(); /* takes the lock: waits while the game runs its logic */
         ++ticks;
         DrainRing();
@@ -303,6 +312,19 @@ static void MixRaSting(int16_t* frames, unsigned int count, unsigned int rate) {
     }
     /* A new sting started meanwhile keeps its own position. */
     if (sRaStingPos >= 0) sRaStingPos = pos;
+}
+#endif
+
+#ifdef AUDIO_OWN_THREAD
+/* A frame's worth of the sting alone, straight to the card at its rate, while the engine is held.
+ * False when there is no sting to play. */
+static bool StingOnlyTick(void) {
+    static int16_t sFrames[AUDIO_DEVICE_RATE / 60 * 2];
+    if (sRaStingPos < 0 || !sDevice) return false;
+    memset(sFrames, 0, sizeof(sFrames));
+    MixRaSting(sFrames, AUDIO_DEVICE_RATE / 60, AUDIO_DEVICE_RATE);
+    SDL_QueueAudio(sDevice, sFrames, (Uint32)sizeof(sFrames));
+    return true;
 }
 #endif
 
