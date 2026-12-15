@@ -105,6 +105,7 @@ static void EnemyDropIdle(void)
 
         return;
     }
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
 #if defined(MZM_3DS) && (!defined(PLATFORM_PC) || defined(__vita__))
     {
         // CHARGE PULLS DROPS (port/port_charge_pull.c): a step towards Samus while
@@ -112,6 +113,7 @@ static void EnemyDropIdle(void)
         extern void Port_ChargePull_Apply(unsigned short* yPosition, unsigned short* xPosition);
         Port_ChargePull_Apply(&gCurrentSprite.yPosition, &gCurrentSprite.xPosition);
     }
+#endif
 #endif
 
     if (gCurrentSprite.status & SPRITE_STATUS_SAMUS_COLLIDING)

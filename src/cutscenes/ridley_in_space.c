@@ -44,6 +44,7 @@ static void RidleyInSpaceViewOfShipParticles(void);
 static u32 RidleyInSpaceViewOfShipUpdateParticle(struct CutsceneOamData* pOam);
 static void RidleyInSpaceShipLeavingParticles(void);
 static struct CutsceneOamData* RidleyInSpaceShipLeavingUpdateParticle(struct CutsceneOamData* pOam);
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
 #if defined(__3DS__) || defined(__vita__) || defined(__WIIU__)
 /* WIDE: the mother ship seen from behind, kept flying after the game is done with it. The game
  * stops it once it is past the GBA frame's top or right edge and turns the same object into the
@@ -52,6 +53,7 @@ static struct CutsceneOamData* RidleyInSpaceShipLeavingUpdateParticle(struct Cut
 static struct CutsceneOamData sWideShipLeavingGhost;
 extern int PortWide_MarginX(void);
 extern int PortWide_MarginY(void);
+#endif
 #endif
 
 static struct Coordinates sRidleyInSpaceShipLeavingPosition = {
@@ -112,8 +114,10 @@ static u8 RidleyInSpaceShipLeaving(void)
 
             // Enable for scaling
             CUTSCENE_DATA.oam[RIDLEY_IN_SPACE_MOTHER_SHIP_SLOT].rotationScaling = TRUE;
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
 #if defined(__3DS__) || defined(__vita__) || defined(__WIIU__)
             sWideShipLeavingGhost.exists = FALSE;
+#endif
 #endif
 
             UpdateCutsceneOamDataId(&CUTSCENE_DATA.oam[RIDLEY_IN_SPACE_MOTHER_SHIP_SLOT], RIDLEY_IN_SPACE_OAM_ID_MOTHER_SHIP_LEAVING_BACK);
@@ -216,6 +220,7 @@ static u8 RidleyInSpaceShipLeaving(void)
 
     // Update mother ship
     RidleyInSpaceUpdateShipLeaving(&CUTSCENE_DATA.oam[RIDLEY_IN_SPACE_MOTHER_SHIP_SLOT]);
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
 #if defined(__3DS__) || defined(__vita__) || defined(__WIIU__)
     if (sWideShipLeavingGhost.exists)
     {
@@ -227,6 +232,7 @@ static u8 RidleyInSpaceShipLeaving(void)
             sWideShipLeavingGhost.yPosition < -PIXEL_TO_SUB_PIXEL(PortWide_MarginY() + 24))
             sWideShipLeavingGhost.exists = FALSE;
     }
+#endif
 #endif
 
 #ifdef DEBUG
@@ -273,12 +279,14 @@ static void RidleyInSpaceUpdateShipLeaving(struct CutsceneOamData* pOam)
         if (pOam->actions == CUTSCENE_OAM_ACTION_NONE)
         {
             // Either one of the destination was reached, setup zoom animation
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
 #if defined(__3DS__) || defined(__vita__) || defined(__WIIU__)
             if (PortWide_MarginX() != 0 || PortWide_MarginY() != 0)
             {
                 sWideShipLeavingGhost = *pOam;
                 sWideShipLeavingGhost.actions = MOTHER_SHIP_ACTION_MOVE;
             }
+#endif
 #endif
 
             pOam->oamId = RIDLEY_IN_SPACE_OAM_ID_MOTHER_SHIP_LEAVING_FRONT;
@@ -839,6 +847,7 @@ u8 RidleyInSpaceHandler(void)
 static void RidleyInSpaceProcessOam(void)
 {
     gNextOamSlot = 0;
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
 #if defined(__3DS__) || defined(__vita__) || defined(__WIIU__)
     /* WIDE: the ship seen from the front waits 2 seconds just past the GBA frame's right edge,
      * then grows to twice its size while it comes in. In the WIDE margin it sat there in plain
@@ -854,12 +863,15 @@ static void RidleyInSpaceProcessOam(void)
         pShip->xPosition += wideShipOffset;
     }
 #endif
+#endif
     ProcessCutsceneOam(sRidleyInSpaceStageData[CUTSCENE_DATA.timeInfo.stage].oamLength, CUTSCENE_DATA.oam, sRidleyInSpaceCutsceneOam);
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
 #if defined(__3DS__) || defined(__vita__) || defined(__WIIU__)
     pShip->xPosition -= wideShipOffset;
     // After the game's objects: the ship seen from the front draws over it
     if (sWideShipLeavingGhost.exists && (CUTSCENE_DATA.dispcnt & DCNT_OBJ))
         ProcessCutsceneOam(1, &sWideShipLeavingGhost, sRidleyInSpaceCutsceneOam);
+#endif
 #endif
 
     ResetFreeOam();

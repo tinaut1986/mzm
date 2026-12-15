@@ -224,7 +224,8 @@ def source_files(paths):
                 out += [os.path.join(root, n) for n in names if n.endswith((".c", ".h", ".inc"))]
         else:
             out.append(p)
-    return sorted(out)
+    # git show wants "/" also on Windows, where os.walk joins with "\\" and the file was skipped
+    return sorted(p.replace(os.sep, "/") for p in out)
 
 
 def main():
@@ -244,7 +245,7 @@ def main():
         up_text = upstream_text(rev, path)
         if up_text is None:
             continue
-        ours = open(path, newline="", errors="surrogateescape").read().split("\n")
+        ours = open(path, newline="", encoding="utf-8", errors="surrogateescape").read().split("\n")
         try:
             result = wrap_file(up_text.split("\n"), ours, path)
         except ValueError as e:
@@ -254,7 +255,7 @@ def main():
             continue
         differing.append(path)
         if args.mode == "fix":
-            open(path, "w", newline="", errors="surrogateescape").write("\n".join(result))
+            open(path, "w", newline="", encoding="utf-8", errors="surrogateescape").write("\n".join(result))
     for e in errors:
         print("ERROR", e)
     if args.mode == "check":
