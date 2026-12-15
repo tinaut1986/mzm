@@ -3241,6 +3241,14 @@ static void ComputeWideView(void) {
         sLeaving = true;
         sTunnelStarted = false;
         *v = sHeld;
+        /* The one frame between the rooms (InitAndLoadGenerics) of a transition without a tunnel:
+         * the screen has faded to black, but the next room's load has already lit a few palette
+         * banks (the door tubes' among them). Nothing in the GBA frame uses them; past it, the
+         * margins showed those tiles at full brightness for that frame. Nothing is shown there
+         * until the new room is in. */
+        if (gSubGameMode1 == 0 && tunnel == PORT_DOOR_TUNNEL_NONE) {
+            v->maskL = 0; v->maskR = 240; v->maskT = 0; v->maskB = 160;
+        }
         return;
     }
     *v = (WideView){ 0 };

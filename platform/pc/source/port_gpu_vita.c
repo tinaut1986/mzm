@@ -546,6 +546,10 @@ void Port_GpuRenderer_DrawFrame(void) {
     const float worldBaseY = screenBaseY - (float)sWideView.shiftY;
     const float hudBaseY = screenBaseY - (float)PortWide_MarginY();
     const bool hudOverMasks = sWideOn || PortWide_MarginY() > 0;
+    /* PIXEL PERFECT 1:1 (in play only: PortWide_VitaDisplayStyle): the HUD and the overlay text
+     * (item and area banners, the escape countdown) are too small to read at the GBA's own size.
+     * They are left out of the canvas and drawn on the screen at X2 afterwards (DrawTextX2). */
+    const bool textX2 = PortWide_VitaDisplayStyle() == 4;
 
     /* Offscreen first: their own scenes, finished before a later scene samples them. */
     DrawLayerMaps();
@@ -612,6 +616,7 @@ void Port_GpuRenderer_DrawFrame(void) {
             const DrawItem* item = &sDrawItems[sDrawOrder[oi]];
             if (!ItemPassesWindow(windowPasses, item->winVis, insidePass)) continue;
             if (hudOverMasks && item->isHud) continue; /* over the masks, below */
+            if (textX2 && item->screenFixed) continue; /* on the screen, at X2 */
             if (item->blendAlpha != blendActive) {
                 ++sLastBlendTransitions;
                 blendActive = item->blendAlpha;
@@ -631,7 +636,7 @@ void Port_GpuRenderer_DrawFrame(void) {
 
     if (sWideOn) DrawWideRoomMasks(screenBaseX, screenBaseY, scale);
 
-    if (hudOverMasks) {
+    if (hudOverMasks && !textX2) {
         /* The HUD goes to the view's corners: energy and ammo (GBA x < 176) to the left edge, the
          * minimap to the right one. At X3 that is the GBA frame's place give or take the 40-px
          * margin; at X2 and 1:1 the frame sits far from the screen's edges. */
@@ -666,6 +671,29 @@ void Port_GpuRenderer_DrawFrame(void) {
     const float cw = (float)(240 + 2 * mx), ch = (float)(160 + 2 * my);
     VitaGxm_Rect(baseX - (float)mx * displayScale, baseY - (float)my * displayScale, cw * displayScale,
                  ch * displayScale, cx / CANVAS_W, cy / CANVAS_H, (cx + cw) / CANVAS_W, (cy + ch) / CANVAS_H);
+    if (textX2) {
+        /* The text left out of the canvas (textX2), twice the GBA's size. The HUD in the view's
+         * corners as at the other sizes: energy and ammo (GBA x < 176) from its left edge, the
+         * minimap from its right one. The banners stay centred on the GBA frame. */
+        const float ts = 2.0f * displayScale;
+        const float viewL = baseX - (float)mx * displayScale, viewT = baseY - (float)my * displayScale;
+        const float viewR = viewL + cw * displayScale;
+        const float frameCx = baseX + 120.0f * displayScale, frameCy = baseY + 80.0f * displayScale;
+        for (int oi = 0; oi < sDrawOrderCount; ++oi) {
+            const DrawItem* item = &sDrawItems[sDrawOrder[oi]];
+            if (!item->screenFixed) continue;
+            if (item->isHud) {
+                const VitaGxmState hs = ItemState(item->img.tex, 0, false);
+                VitaGxm_SetState(&hs);
+                ItemQuad(item, item->x < 176.0f ? viewL : viewR - 240.0f * ts, viewT, ts, 240.0f);
+            } else {
+                const VitaGxmState ts2 = ItemState(item->img.tex, item->gpuFx, item->blendAlpha);
+                VitaGxm_SetState(&ts2);
+                ItemQuad(item, frameCx - 120.0f * ts, frameCy - 80.0f * ts, ts, 1e9f);
+            }
+            ++drawCount;
+        }
+    }
     VitaGxm_Flush();
     /* The display scene stays open: the frontend closes it (VitaGxm_EndDisplay). */
 
