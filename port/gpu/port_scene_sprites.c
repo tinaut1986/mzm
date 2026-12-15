@@ -3,6 +3,7 @@
 #include "port_scene_pictures.h"
 
 #include "port_gpu_platform.h"
+#include "port_gpu_vram.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -114,7 +115,7 @@ static void DrawGameArt(const PortSceneSpriteDef* def, const uint16_t* data, boo
                 if (tx < 0 || tx >= def->width) continue;
                 const int sx = hflip ? w - 1 - xx : xx;
                 const int t = obj1D ? tile + (sy >> 3) * (w >> 3) + (sx >> 3) : tile + (sy >> 3) * 32 + (sx >> 3);
-                const uint8_t b = gVram[0x10000u + (uint32_t)(t & 0x3FF) * 32u + (uint32_t)((sy & 7) * 4 + (sx & 7) / 2)];
+                const uint8_t b = PortGpu_GbaByte(gVram + 0x10000u + (uint32_t)(t & 0x3FF) * 32u, (uint32_t)((sy & 7) * 4 + (sx & 7) / 2));
                 const int v = (sx & 1) ? (b >> 4) : (b & 15);
                 if (v) codes[Swizzle(tx, ty, def->texWidth)] = (uint8_t)(bank * 16 + v);
             }

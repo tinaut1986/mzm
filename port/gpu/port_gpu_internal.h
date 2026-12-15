@@ -18,6 +18,13 @@
 #include "port_stereo_depth.h"
 #include "port_scene_pictures.h"
 
+/* The consoles whose WIDE view reaches far past the 3DS's 400x240 GBA pixels: the PS Vita
+ * (PIXEL PERFECT 1:1, 960x544) and the Wii U (PIXEL PERFECT X2, 640x360). The atlas, the layer
+ * maps, the haze target and the item list are sized for them. */
+#if defined(__vita__) || defined(__WIIU__)
+#define PORT_GPU_LARGE_VIEW 1
+#endif
+
 /* Emulated GBA memory (port/port_gba_mem.c). */
 extern uint8_t gIoMem[];
 extern uint8_t gVram[];
@@ -44,7 +51,7 @@ extern uint8_t gOamMem[];
  * order interleaves layers by priority. */
 enum {
     ATLAS_W = 1024,
-#ifdef __vita__
+#ifdef PORT_GPU_LARGE_VIEW
     /* The Vita's PIXEL PERFECT 1:1 WIDE view is 960x544 GBA px, ~9x the GBA frame: a room
      * change there meets thousands of new tiles in one frame, and the 3DS's 4096 slots
      * (emptied once half full) would leave little headroom. */
@@ -57,7 +64,7 @@ enum {
     ATLAS_MAX_SLOTS = ATLAS_TILES_PER_ROW * ATLAS_SLOT_ROWS,
     /* Sized for the WIDE view, which collects every layer over a 400x240
      * area instead of 240x160 (the Vita's 1:1, 960x544). */
-#ifdef __vita__
+#ifdef PORT_GPU_LARGE_VIEW
     MAX_DRAW_ITEMS = 24576,
 #else
     MAX_DRAW_ITEMS = 6144,
@@ -166,7 +173,7 @@ typedef uint16_t AtlasTexel;
  * after a haze room (the attract demos, the title after them) never reached
  * the atlas. */
 enum {
-#ifdef __vita__
+#ifdef PORT_GPU_LARGE_VIEW
     HAZE_RT_W = 1024, HAZE_RT_H = 576,
 #else
     HAZE_RT_W = 512, HAZE_RT_H = 256,
@@ -174,7 +181,7 @@ enum {
     HAZE_MARGIN = 8,
     /* WIDE Pixel Perfect reaches 54 tile columns by 32 rows (see
      * CollectHazeBg3), the Vita's 1:1 124 by 71; the plain frame needs 34 by 21. */
-#ifdef __vita__
+#ifdef PORT_GPU_LARGE_VIEW
     HAZE_MAX_TILES = 124 * 71,
 #else
     HAZE_MAX_TILES = 56 * 33,
@@ -217,7 +224,7 @@ typedef struct { PortGpuImage img; float x, y; } HazeTile;
 /* The PS Vita's WIDE PIXEL PERFECT 1:1 shows the whole 960x544 screen in GBA pixels
  * (port_wide_view.c): its layers need 1024x1024. */
 enum {
-#ifdef __vita__
+#ifdef PORT_GPU_LARGE_VIEW
     LM_W = 1024, LM_H = 1024,
 #else
     LM_W = 512, LM_H = 256,

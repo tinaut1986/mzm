@@ -65,7 +65,8 @@ general `vX.Y.Z` releases and the Wii U only `wiiu-vX.Y.Z` ones
 (`docs/release-notes/README.md`), downloads the `.wuhb` to
 `wiiu/apps/mzm/mzm-wiiu.wuhb.part` and puts it in the place of
 `mzm-wiiu.wuhb` once whole; the new version runs from the next launch. Its
-settings are in `updater.ini` in that folder. The build's version comes from
+settings are in `updater.ini` in that folder; the game's own settings (the GamePad
+Options) in `mzm-wiiu.ini`. The build's version comes from
 git as on the 3DS (`make print-version OS_TARGET=wiiu`); the CI passes
 `CHANNEL=beta` for betas.
 

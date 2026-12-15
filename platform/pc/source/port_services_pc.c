@@ -3,9 +3,9 @@
  *
  * - Settings (Port_Config_*) are kept in memory so the Options tab responds;
  *   the 3DS display ones change nothing here. The PS Vita keeps them in
- *   VITA_DATA_DIR/mzm-vita.ini (PortServicesPc_LoadConfig at start,
- *   Port_Config_Save after each change); the PC does not save them, so a
- *   replay never depends on a settings file.
+ *   VITA_DATA_DIR/mzm-vita.ini and the Wii U in WIIU_DATA_DIR/mzm-wiiu.ini
+ *   (PortServicesPc_LoadConfig at start, Port_Config_Save after each change);
+ *   the PC does not save them, so a replay never depends on a settings file.
  * - Save states, RetroAchievements, the updater, FTP and the DSP firmware
  *   prompt do not exist on PC: they report "not available" / idle, so the UI
  *   shows them disabled or empty instead of acting.
@@ -219,12 +219,20 @@ static bool sAutoHideHud, sHideSpoilers, sHudOutside, sGbaBezel, sWideAi;
 static const int kDefaultButtonMap[BUTTON_SLOTS] = { 4, 3, 1, 2, 6, 7, 6, 7, 8, 5 };
 static int sButtonMap[BUTTON_SLOTS] = { 4, 3, 1, 2, 6, 7, 6, 7, 8, 5 };
 
-#ifdef __vita__
-#include "vita_support.h"
+#if defined(__vita__) || defined(__WIIU__)
 #include "port_lang.h"
 #include "port_bottom_ui.h"
-
-#define VITA_CONFIG_FILE VITA_DATA_DIR "/mzm-vita.ini"
+#ifdef __vita__
+#include "vita_support.h"
+#define CONFIG_FILE VITA_DATA_DIR "/mzm-vita.ini"
+#define CONFIG_LOG "[VITA]"
+#define CONFIG_SYSTEM "PS Vita"
+#else
+#include "wiiu_support.h"
+#define CONFIG_FILE WIIU_DATA_DIR "/mzm-wiiu.ini"
+#define CONFIG_LOG "[Wii U]"
+#define CONFIG_SYSTEM "Wii U"
+#endif
 
 #include "port_auto_bomb.h"
 #include "port_auto_space_jump.h"
@@ -240,7 +248,9 @@ static const struct { const char* key; int* value; } kIntKeys[] = {
     { "btn_map_a", &sButtonMap[0] },     { "btn_map_b", &sButtonMap[1] },   { "btn_map_x", &sButtonMap[2] },
     { "btn_map_y", &sButtonMap[3] },     { "btn_map_l", &sButtonMap[4] },   { "btn_map_r", &sButtonMap[5] },
     { "btn_map_start", &sButtonMap[8] }, { "btn_map_select", &sButtonMap[9] },
+#ifdef __vita__
     { "confirm_cross", &sConfirmCross },
+#endif
 };
 static const struct { const char* key; bool* value; } kBoolKeys[] = {
     { "auto_hide_hud", &sAutoHideHud }, { "hide_spoilers", &sHideSpoilers },  { "wide_ai", &sWideAi },
@@ -248,18 +258,41 @@ static const struct { const char* key; bool* value; } kBoolKeys[] = {
     { "charge_pull", &sChargePull },
 };
 
-void Port_Config_Save(void) {
+#define CONFIG_KEY_COUNT (sizeof(kIntKeys) / sizeof(kIntKeys[0]) + sizeof(kBoolKeys) / sizeof(kBoolKeys[0]))
+
+/* Every saved value as the file would hold it, the copies refreshed first. */
+static void ConfigSnapshot(int* out) {
+    size_t n = 0;
     sLanguage = (int)Port_Lang_Get();
     sBottomTab = (int)Port_BottomUI_GetTab();
     sAutoBomb = Port_AutoBomb_Enabled();
     sAutoSpaceJump = Port_AutoSpaceJump_Enabled();
     sChargePull = Port_ChargePull_Enabled();
-    FILE* f = fopen(VITA_CONFIG_FILE, "w");
+    for (size_t i = 0; i < sizeof(kIntKeys) / sizeof(kIntKeys[0]); ++i) out[n++] = *kIntKeys[i].value;
+    for (size_t i = 0; i < sizeof(kBoolKeys) / sizeof(kBoolKeys[0]); ++i) out[n++] = *kBoolKeys[i].value ? 1 : 0;
+}
+
+static int sSavedConfig[CONFIG_KEY_COUNT];
+void PortServicesPc_SaveConfigIfChanged(void);
+void Port_Config_Save(void);
+
+/* The Wii U's GamePad UI is always open, so no moment like the Vita's overlay closing says
+ * "save now": the frontend calls this now and then, and it writes the file when a value
+ * moved since the last write. */
+void PortServicesPc_SaveConfigIfChanged(void) {
+    int now[CONFIG_KEY_COUNT];
+    ConfigSnapshot(now);
+    if (memcmp(now, sSavedConfig, sizeof(now)) != 0) Port_Config_Save();
+}
+
+void Port_Config_Save(void) {
+    ConfigSnapshot(sSavedConfig);
+    FILE* f = fopen(CONFIG_FILE, "w");
     if (!f) {
-        fprintf(stderr, "[VITA] cannot write %s\n", VITA_CONFIG_FILE);
+        fprintf(stderr, CONFIG_LOG " cannot write %s\n", CONFIG_FILE);
         return;
     }
-    fprintf(f, "# Metroid Zero Mission (PS Vita) settings, written by the game\n");
+    fprintf(f, "# Metroid Zero Mission (" CONFIG_SYSTEM ") settings, written by the game\n");
     for (size_t i = 0; i < sizeof(kIntKeys) / sizeof(kIntKeys[0]); ++i) fprintf(f, "%s=%d\n", kIntKeys[i].key, *kIntKeys[i].value);
     for (size_t i = 0; i < sizeof(kBoolKeys) / sizeof(kBoolKeys[0]); ++i)
         fprintf(f, "%s=%d\n", kBoolKeys[i].key, *kBoolKeys[i].value ? 1 : 0);
@@ -267,7 +300,7 @@ void Port_Config_Save(void) {
 }
 
 void PortServicesPc_LoadConfig(void) {
-    FILE* f = fopen(VITA_CONFIG_FILE, "r");
+    FILE* f = fopen(CONFIG_FILE, "r");
     char line[96];
     sAutoBomb = Port_AutoBomb_Enabled();
     sAutoSpaceJump = Port_AutoSpaceJump_Enabled();
@@ -288,11 +321,13 @@ void PortServicesPc_LoadConfig(void) {
 #ifdef __vita__
     if (sDisplayStyle < 0 || sDisplayStyle > 4) sDisplayStyle = 1; /* 3, 4: PIXEL PERFECT X2, 1:1 */
 #else
-    if (sDisplayStyle < 0 || sDisplayStyle > 2) sDisplayStyle = 1;
+    if (sDisplayStyle < 0 || sDisplayStyle > 4) sDisplayStyle = 0; /* 3, 4: PIXEL PERFECT X3, X2 */
 #endif
+#ifdef __vita__
     if (sFpsPosition < 0 || sFpsPosition > 4) sFpsPosition = 0;
     if (sCstickMode < 0 || sCstickMode > 3) sCstickMode = 0;
     if (sConfirmCross > 1) sConfirmCross = -1;
+#endif
     for (int i = 0; i < BUTTON_SLOTS; ++i)
         if (sButtonMap[i] < 0 || sButtonMap[i] > 8) sButtonMap[i] = kDefaultButtonMap[i];
     Port_AutoBomb_SetEnabled(sAutoBomb);
@@ -300,6 +335,7 @@ void PortServicesPc_LoadConfig(void) {
     Port_ChargePull_SetEnabled(sChargePull);
     if (sLanguage >= 0) Port_Lang_Set((PortTextLanguage)sLanguage);
     if (sBottomTab >= 0 && sBottomTab < BOTTOM_TAB_COUNT) Port_BottomUI_SetTab((PortBottomTab)sBottomTab);
+    ConfigSnapshot(sSavedConfig);
 }
 #else
 void Port_Config_Save(void) {}
@@ -343,17 +379,24 @@ void Port_Config_Cycle3DSAspectRatio(void) {
     }
 }
 int Port_Config_Get3DSDisplayStyle(void) { return sDisplayStyle; }
-#ifdef __vita__
-/* PIXEL PERFECT X3 (0), X2 (3), 1:1 (4), SCALED (1), BLUR (2), and round. */
+#if defined(__vita__) || defined(__WIIU__)
+/* The three PIXEL PERFECT steps (0, 3, 4), SCALED (1), BLUR (2), and round: on the Vita X3, X2
+ * and 1:1, on the Wii U's TV X4, X3 and X2 (port/gpu/port_wide_view.c). */
 void Port_Config_Cycle3DSDisplayStyle(void) {
     static const int kNext[5] = { 3, 2, 0, 4, 1 };
     sDisplayStyle = kNext[sDisplayStyle];
 }
 const char* PortUi_DisplayStyleName(int style) {
     switch (style) {
+#ifdef __vita__
         case 0: return "PIXEL PERFECT X3";
         case 3: return "PIXEL PERFECT X2";
         case 4: return "PIXEL PERFECT 1:1";
+#else
+        case 0: return "PIXEL PERFECT X4";
+        case 3: return "PIXEL PERFECT X3";
+        case 4: return "PIXEL PERFECT X2";
+#endif
         default: return NULL;
     }
 }
