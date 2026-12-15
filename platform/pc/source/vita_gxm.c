@@ -15,6 +15,7 @@
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/shacccg.h>
+#include <psp2/common_dialog.h>
 
 #define LOG(...) do { fprintf(stderr, "[GXM] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 
@@ -49,6 +50,7 @@ static int sArenaSlot;
 static bool sInScene, sInDisplayScene;
 static int sRunQuads, sRunCapacity; /* see the drawing section */
 static int sSceneW, sSceneH;
+static bool sCommonDialog; /* a system dialog (the IME's) draws over each frame */
 
 /* ---- memory ---- */
 
@@ -591,6 +593,8 @@ void VitaGxm_BeginDisplayScene(void) {
 
 bool VitaGxm_InDisplayScene(void) { return sInDisplayScene; }
 
+void VitaGxm_SetCommonDialog(bool on) { sCommonDialog = on; }
+
 void VitaGxm_EndScene(void) {
     VitaGxm_Flush();
     sceGxmEndScene(sContext, NULL, NULL);
@@ -603,6 +607,20 @@ void VitaGxm_EndDisplay(void) {
     sceGxmEndScene(sContext, NULL, &done);
     sInScene = false;
     sInDisplayScene = false;
+    if (sCommonDialog) {
+        /* The system draws its dialog into the frame just finished, before it is queued. */
+        SceCommonDialogUpdateParam up;
+        memset(&up, 0, sizeof(up));
+        up.renderTarget.colorFormat = SCE_GXM_COLOR_FORMAT_A8B8G8R8;
+        up.renderTarget.surfaceType = SCE_GXM_COLOR_SURFACE_LINEAR;
+        up.renderTarget.width = VITA_GXM_DISPLAY_W;
+        up.renderTarget.height = VITA_GXM_DISPLAY_H;
+        up.renderTarget.strideInPixels = kStride;
+        up.renderTarget.colorSurfaceData = sDisplay[sBack].cpu;
+        up.renderTarget.depthSurfaceData = sDepth.cpu;
+        up.displaySyncObject = sSync[sBack];
+        sceCommonDialogUpdate(&up);
+    }
     sceGxmPadHeartbeat(&sSurface[sBack], sSync[sBack]);
     const DisplayData data = { sDisplay[sBack].cpu };
     const SceUInt64 tq = sceKernelGetProcessTimeWide();

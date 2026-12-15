@@ -37,10 +37,13 @@
 
 #include "port_bottom_ui.h"
 #include "port_updater_3ds.h"
+extern void Port_RA_RenderToastOverlayVita(void); /* port_retroachievements_3ds.c */
 
 #include <psp2/ctrl.h>
 #include <psp2/touch.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/ime_dialog.h>
+#include <psp2/common_dialog.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -249,6 +252,7 @@ uint16_t Frontend_Poll(bool* quit) {
         sPrevWideAiDue = wideAiDue;
     }
     PollTouch(buttons);
+    if (Port_BottomUI_TakeCloseRequest() && sOverlayOpen) CloseOverlay(buttons); /* RESTART GAME */
     if (sOverlayOpen) NavButtons(buttons);
     else sNavPrev = buttons;
     sSwallowed &= buttons;
@@ -448,6 +452,138 @@ static void DrawFpsOverlay(void) {
     }
 }
 
+/* The options overlay over the frame drawn so far: the screen dimmed, the UI on top. */
+static void DrawOptionsOverlay(const uint32_t* bottom) {
+    static const float kDim[4] = { 0.0f, 0.0f, 0.0f, 0.6f };
+    VitaGxm_ClipNone();
+    VitaGxm_FillRect(0.0f, 0.0f, (float)VITA_GXM_DISPLAY_W, (float)VITA_GXM_DISPLAY_H, kDim);
+    VitaGxm_DrawSoftFrame(bottom, 320, 240, (float)OVERLAY_X, (float)OVERLAY_Y, (float)OVERLAY_W, (float)OVERLAY_H);
+}
+
+/* The RetroAchievements toast's rectangles (port_retroachievements_3ds.c), in screen pixels;
+ * colours in citro2d's layout (R in the low byte). */
+void PortRaVita_FillRect(float x, float y, float w, float h, uint32_t color) {
+    const float rgba[4] = { (float)(color & 0xFF) / 255.0f, (float)((color >> 8) & 0xFF) / 255.0f,
+                            (float)((color >> 16) & 0xFF) / 255.0f, (float)(color >> 24) / 255.0f };
+    VitaGxm_FillRect(x, y, w, h, rgba);
+}
+
+/* ---- The system keyboard (RetroAchievements' login) ---------------------------------------- */
+
+static void Utf8ToUtf16(const char* in, SceWChar16* out, size_t cap) {
+    size_t n = 0;
+    const unsigned char* s = (const unsigned char*)(in ? in : "");
+    while (*s && n + 1 < cap) {
+        unsigned code = *s++;
+        if (code >= 0xE0 && s[0] && s[1]) {
+            code = ((code & 0x0Fu) << 12) | ((s[0] & 0x3Fu) << 6) | (s[1] & 0x3Fu);
+            s += 2;
+        } else if (code >= 0xC0 && s[0]) {
+            code = ((code & 0x1Fu) << 6) | (s[0] & 0x3Fu);
+            s += 1;
+        }
+        out[n++] = (SceWChar16)code;
+    }
+    out[n] = 0;
+}
+
+static void Utf16ToUtf8(const SceWChar16* in, char* out, size_t cap) {
+    size_t n = 0;
+    for (; *in; ++in) {
+        const unsigned code = *in;
+        if (code < 0x80) {
+            if (n + 1 >= cap) break;
+            out[n++] = (char)code;
+        } else if (code < 0x800) {
+            if (n + 2 >= cap) break;
+            out[n++] = (char)(0xC0 | (code >> 6));
+            out[n++] = (char)(0x80 | (code & 0x3F));
+        } else {
+            if (n + 3 >= cap) break;
+            out[n++] = (char)(0xE0 | (code >> 12));
+            out[n++] = (char)(0x80 | ((code >> 6) & 0x3F));
+            out[n++] = (char)(0x80 | (code & 0x3F));
+        }
+    }
+    out[n] = '\0';
+}
+
+static const uint32_t* sLastBottom; /* the options overlay of the last frame shown, if it was up */
+
+/* Asks for a line of text with the system's keyboard (the IME dialog), modal: the dialog runs
+ * over the options overlay until the player confirms or closes it. True with the text in `out`
+ * when confirmed. Called from the UI (Port_RA_PromptLogin), between frames. */
+bool Frontend_Vita_TextInput(const char* title, const char* initial, bool password, char* out, size_t cap) {
+    static SceWChar16 title16[SCE_IME_DIALOG_MAX_TITLE_LENGTH];
+    static SceWChar16 initial16[128], text16[128];
+    SceImeDialogParam param;
+    SceImeDialogResult result;
+    bool confirmed = false;
+
+    if (!sOpen || cap < 2) return false;
+    Utf8ToUtf16(title, title16, sizeof(title16) / sizeof(title16[0]));
+    Utf8ToUtf16(initial, initial16, sizeof(initial16) / sizeof(initial16[0]));
+    memset(text16, 0, sizeof(text16));
+
+    {
+        /* The dialog's language and accept button: the system's. */
+        SceCommonDialogConfigParam config;
+        sceCommonDialogConfigParamInit(&config);
+        sceCommonDialogSetConfigParam(&config);
+    }
+    sceImeDialogParamInit(&param);
+    param.supportedLanguages = SCE_IME_LANGUAGE_ENGLISH;
+    param.languagesForced = SCE_TRUE;
+    param.type = SCE_IME_TYPE_BASIC_LATIN;
+    param.option = SCE_IME_OPTION_NO_AUTO_CAPITALIZATION | SCE_IME_OPTION_NO_ASSISTANCE;
+    param.dialogMode = SCE_IME_DIALOG_DIALOG_MODE_WITH_CANCEL;
+    param.textBoxMode = password ? SCE_IME_DIALOG_TEXTBOX_MODE_PASSWORD : SCE_IME_DIALOG_TEXTBOX_MODE_WITH_CLEAR;
+    param.title = title16;
+    param.maxTextLength = (SceUInt32)((cap - 1 < 127) ? cap - 1 : 127);
+    param.initialText = initial16;
+    param.inputTextBuffer = text16;
+    const int rc = sceImeDialogInit(&param);
+    if (rc < 0) {
+        fprintf(stderr, "[VITA] sceImeDialogInit failed (0x%08x)\n", (unsigned)rc);
+        return false;
+    }
+
+    VitaGxm_SetCommonDialog(true);
+    for (;;) {
+        static const float kBlack[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+        const SceCommonDialogStatus status = sceImeDialogGetStatus();
+        if (status == SCE_COMMON_DIALOG_STATUS_FINISHED || status == SCE_COMMON_DIALOG_STATUS_NONE) break;
+        VitaGxm_BeginDisplayScene();
+        VitaGxm_ClipNone();
+        VitaGxm_FillRect(0.0f, 0.0f, (float)VITA_GXM_DISPLAY_W, (float)VITA_GXM_DISPLAY_H, kBlack);
+        if (sLastBottom) DrawOptionsOverlay(sLastBottom);
+        VitaGxm_EndDisplay();
+    }
+    VitaGxm_SetCommonDialog(false);
+
+    memset(&result, 0, sizeof(result));
+    sceImeDialogGetResult(&result);
+    if (result.button == SCE_IME_DIALOG_BUTTON_ENTER) {
+        Utf16ToUtf8(text16, out, cap);
+        confirmed = true;
+    }
+    sceImeDialogTerm();
+    memset(text16, 0, sizeof(text16)); /* it held the password */
+
+    {
+        /* The buttons and the finger that closed the dialog are not the overlay's: held ones
+         * count as already seen, and a touch still down is ignored until it lifts. */
+        SceCtrlData pad;
+        SceTouchData t;
+        if (sceCtrlPeekBufferPositive(0, &pad, 1) >= 0) sNavPrev = pad.buttons;
+        if (sceTouchPeek(SCE_TOUCH_PORT_FRONT, &t, 1) >= 0 && t.reportNum > 0) {
+            sTouchDown = true;
+            sTouchIgnored = true;
+        }
+    }
+    return confirmed;
+}
+
 void Frontend_PresentAndPace(const uint32_t* top, const uint32_t* bottom) {
     if (!sOpen) return;
     LogPace(top == NULL);
@@ -461,13 +597,11 @@ void Frontend_PresentAndPace(const uint32_t* top, const uint32_t* bottom) {
     sDrawUs += sceKernelGetProcessTimeWide() - drawStart;
     OverlayAccumulate();
     DrawFpsOverlay();
-    if (bottom) {
-        static const float kDim[4] = { 0.0f, 0.0f, 0.0f, 0.6f };
-        VitaGxm_ClipNone();
-        VitaGxm_FillRect(0.0f, 0.0f, (float)VITA_GXM_DISPLAY_W, (float)VITA_GXM_DISPLAY_H, kDim);
-        VitaGxm_DrawSoftFrame(bottom, 320, 240, (float)OVERLAY_X, (float)OVERLAY_Y, (float)OVERLAY_W, (float)OVERLAY_H);
-    }
+    if (bottom) DrawOptionsOverlay(bottom);
+    VitaGxm_ClipNone();
+    Port_RA_RenderToastOverlayVita(); /* an unlock, over everything, the options too */
     VitaGxm_EndDisplay();
+    sLastBottom = bottom;
     PortGpuVita_TakeShot();
     sLogicStart = sceKernelGetProcessTimeWide(); /* the next frame's logic runs from here */
 }
