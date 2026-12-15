@@ -360,6 +360,16 @@ void Platform_PC_AfterVBlank(void) {
     }
 #endif
     if (sRenderEveryFrame && !gpuFrame) RenderFrame();
+#ifdef __vita__
+    /* RetroAchievements (port_retroachievements_3ds.c), once per game frame as agbmain does on the
+     * 3DS; its session pump runs in the UI's tick while the overlay is open. */
+    {
+        extern void Port_RA_EvaluateTriggers(void);
+        extern void Port_RA_Update(void);
+        Port_RA_EvaluateTriggers();
+        if (!BottomActive()) Port_RA_Update();
+    }
+#endif
     if (BottomActive()) RenderBottom();
     Trace_LogFrame(sFrame, sFrameKeys, (sRenderEveryFrame && !gpuFrame) ? sFramebuffer : NULL,
                    BottomActive() ? sBottomFramebuffer : NULL);

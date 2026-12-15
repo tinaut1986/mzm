@@ -271,6 +271,41 @@ static int AudioThreadMain(void* data) {
 }
 #endif
 
+#ifdef __vita__
+/* The RetroAchievements unlock sting (port_ra_unlock_sound_data.c, as on the 3DS, where it plays on
+ * its own NDSP channel): added on top of the engine's frames on their way to the card, so the
+ * game's own jingles never duck it. The position is in source frames, 24.8 fixed point; -1 is
+ * silence. Started from the game thread, mixed on the audio thread: one 32-bit int, written whole. */
+extern const int16_t gRaUnlockSoundPcm[];
+extern const uint32_t gRaUnlockSoundFrames;
+extern const uint32_t gRaUnlockSoundRate;
+static volatile int32_t sRaStingPos = -1;
+
+void Port_MzmAudio_PlayRaUnlockSound(void) { sRaStingPos = 0; }
+void Port_MzmAudio_StopRaUnlockSound(void) { sRaStingPos = -1; }
+bool Port_MzmAudio_IsRaUnlockSoundPlaying(void) { return sRaStingPos >= 0; }
+
+static void MixRaSting(int16_t* frames, unsigned int count, unsigned int rate) {
+    int32_t pos = sRaStingPos;
+    if (pos < 0 || rate == 0) return;
+    const int32_t step = (int32_t)((gRaUnlockSoundRate << 8) / rate);
+    for (unsigned int i = 0; i < count; ++i, pos += step) {
+        const uint32_t at = (uint32_t)pos >> 8;
+        if (at >= gRaUnlockSoundFrames) {
+            pos = -1;
+            break;
+        }
+        const int add = gRaUnlockSoundPcm[at] * 9 / 10;
+        for (int c = 0; c < 2; ++c) {
+            int v = frames[i * 2 + c] + add;
+            frames[i * 2 + c] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+        }
+    }
+    /* A new sting started meanwhile keeps its own position. */
+    if (sRaStingPos >= 0) sRaStingPos = pos;
+}
+#endif
+
 /* What the engine produced, to the WAV and the card. */
 static void DrainRing(void) {
     const unsigned int write = Port_MzmAudio_RingWriteIndex();
@@ -299,6 +334,9 @@ static void DrainRing(void) {
             const unsigned int index = read % MZM_AUDIO_RING_FRAMES;
             unsigned int run = write - read;
             if (run > MZM_AUDIO_RING_FRAMES - index) run = MZM_AUDIO_RING_FRAMES - index;
+#ifdef __vita__
+            MixRaSting((int16_t*)&gMzmAudioRing[index * 2], run, sDeviceRate);
+#endif
 #ifdef AUDIO_DEVICE_RATE
             if (!overfull) SDL_AudioStreamPut(sStream, &gMzmAudioRing[index * 2], (int)(run * bytesPerFrame));
 #else

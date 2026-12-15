@@ -205,9 +205,15 @@ static void NetDown(void) {
 #else
 #define VITA_NET_MEM (1024 * 1024)
 static uint8_t* sNetMem;
+/* The network is shared with RetroAchievements (port_retroachievements_3ds.c), which keeps it for
+ * the whole run: the last user brings it down. */
+static SDL_SpinLock sNetLock; /* needs no set-up, so either thread may come first */
+static int sNetUsers;
 
-static bool NetUp(void) {
-    if (!sNetUp) {
+bool PortVitaNet_Acquire(void) {
+    bool ok = true;
+    SDL_AtomicLock(&sNetLock);
+    if (sNetUsers == 0) {
         /* SceNet needs its module and a memory pool before any socket (libcurl's) opens;
          * SceNetCtl is the system's Wi-Fi connection. */
         SceNetInitParam param;
@@ -215,25 +221,43 @@ static bool NetUp(void) {
 
         sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
         if (!sNetMem) sNetMem = (uint8_t*)malloc(VITA_NET_MEM);
-        if (!sNetMem) return false;
-        param.memory = sNetMem;
-        param.size = VITA_NET_MEM;
-        param.flags = 0;
-        rc = sceNetInit(&param);
-        if (rc < 0 && rc != (int)SCE_NET_ERROR_EBUSY) return false;
-        sceNetCtlInit();
-        curl_global_init(CURL_GLOBAL_DEFAULT);
-        sNetUp = true;
+        ok = sNetMem != NULL;
+        if (ok) {
+            param.memory = sNetMem;
+            param.size = VITA_NET_MEM;
+            param.flags = 0;
+            rc = sceNetInit(&param);
+            ok = rc >= 0 || rc == (int)SCE_NET_ERROR_EBUSY;
+        }
+        if (ok) {
+            sceNetCtlInit();
+            curl_global_init(CURL_GLOBAL_DEFAULT);
+        }
     }
-    return true;
+    if (ok) ++sNetUsers;
+    SDL_AtomicUnlock(&sNetLock);
+    return ok;
 }
 
-static void NetDown(void) {
-    if (sNetUp) {
+void PortVitaNet_Release(void) {
+    SDL_AtomicLock(&sNetLock);
+    if (sNetUsers > 0 && --sNetUsers == 0) {
         curl_global_cleanup();
         sceNetCtlTerm();
         sceNetTerm();
         sceSysmoduleUnloadModule(SCE_SYSMODULE_NET);
+    }
+    SDL_AtomicUnlock(&sNetLock);
+}
+
+static bool NetUp(void) {
+    if (!sNetUp) sNetUp = PortVitaNet_Acquire();
+    return sNetUp;
+}
+
+static void NetDown(void) {
+    if (sNetUp) {
+        PortVitaNet_Release();
         sNetUp = false;
     }
 }

@@ -35,6 +35,8 @@ const char* PortUi_RemapSlotName(int slot) {
     (void)slot;
     return NULL;
 }
+bool PortUi_SingleScreen(void) { return false; }
+
 bool PortUi_RemapSlotUsable(int slot) {
     (void)slot;
     return true;

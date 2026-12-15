@@ -319,6 +319,17 @@ SRCS_UI += $(addprefix $(ROOT)/platform/3ds/source/, port_save_state.c port_stat
 	port_state_ptrs.c port_state_blob.c)
 endif
 
+# RetroAchievements on the Vita: the 3DS's module (its network, keyboard and toast have a Vita
+# side in the same file) over the vendored rcheevos (third_party/rcheevos/VERSION.txt).
+ifeq ($(OS_TARGET),vita)
+RCHEEVOS := $(ROOT)/third_party/rcheevos
+SRCS_UI += $(addprefix $(ROOT)/platform/3ds/source/, port_retroachievements_3ds.c port_ra_iwram_map.c \
+	port_ra_badges_data.c port_ra_unlock_sound_data.c) \
+	$(wildcard $(RCHEEVOS)/src/*.c) $(wildcard $(RCHEEVOS)/src/rapi/*.c) \
+	$(wildcard $(RCHEEVOS)/src/rcheevos/*.c) $(RCHEEVOS)/src/rhash/md5.c
+CPPFLAGS += -I$(RCHEEVOS)/include -I$(RCHEEVOS)/src/rhash -I$(ROOT)/third_party/stb
+endif
+
 SRCS_PC := \
 	$(CURDIR)/source/main_pc.c \
 	$(CURDIR)/source/platform_pc.c \

@@ -606,6 +606,11 @@ int main(int argc, char** argv) {
     if (!replayPath) {
         extern void Port_Updater_Init(void);
         Port_Updater_Init();
+#ifdef __vita__
+        /* RetroAchievements: logs in with the saved token when it is on (the config is loaded). */
+        extern void Port_RA_Init(void);
+        Port_RA_Init();
+#endif
     }
 #endif
 
