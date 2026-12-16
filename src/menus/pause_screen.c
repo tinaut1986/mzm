@@ -2227,7 +2227,22 @@ void ProcessCutsceneOam(u8 length, struct CutsceneOamData* pOam, const struct Oa
              * above it that their Y reads as below it. Hand the WIDE renderer the object's
              * true position, which undoes the wrap (as sprite.c does in play). */
             extern void Port_Wide_NoteSlots(int firstSlot, int endSlot, int originY, int originX);
-            Port_Wide_NoteSlots(nextSlot, nextSlot + *src, yPosition, xPosition);
+            s32 originY = yPosition;
+            s32 originX = xPosition;
+
+            /* An object bound to a background is placed against that background's scroll, and
+             * the cutscenes start every background at NON_GAMEPLAY_START_BG_POS (512 px). On
+             * the GBA that is invisible (OAM wraps Y at 256 and X at 512), but the true position
+             * comes out 512 px too far up and left: the WIDE renderer then drew the object off
+             * the screen (the Mother Brain close-up's eye, bubbles, elevator lights and eye
+             * focusing). Measure the scroll from where the backgrounds start instead. */
+            if (gMainGameMode == GM_CUTSCENE && pOam->boundBackground <= 3)
+            {
+                originY += SUB_PIXEL_TO_PIXEL_(NON_GAMEPLAY_START_BG_POS);
+                originX += SUB_PIXEL_TO_PIXEL_(NON_GAMEPLAY_START_BG_POS);
+            }
+
+            Port_Wide_NoteSlots(nextSlot, nextSlot + *src, originY, originX);
         }
 #endif
         // Add part count
