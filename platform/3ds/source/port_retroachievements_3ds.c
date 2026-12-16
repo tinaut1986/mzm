@@ -20,8 +20,15 @@
 
 #include "rc_client.h"
 
+#ifdef __vita__
+#include <curl/curl.h>
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
+#include <pthread.h>
+#else
 #include <3ds.h>
 #include <citro2d.h>
+#endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +45,52 @@
 #define STBI_NO_HDR
 #include "stb_image.h"
 #include "port_paths.h"
+
+/* ========================================================================= */
+/* Platform layer: the 3DS (libctru, citro2d) or the PS Vita                  */
+/* ========================================================================= */
+
+/* The PS Vita build (platform/pc, OS_TARGET=vita) runs this same file: libcurl
+ * for the network, pthreads for the worker, the system's IME dialog for the
+ * login (frontend_vita.c), and the toast drawn over the game by the frontend
+ * (Port_RA_RenderToastOverlayVita). Colours keep citro2d's layout (R in the low
+ * byte), which the bundled badges are stored in. */
+#ifdef __vita__
+#define RA_COLOR(r, g, b, a) \
+    ((uint32_t)(uint8_t)(r) | ((uint32_t)(uint8_t)(g) << 8) | ((uint32_t)(uint8_t)(b) << 16) | \
+     ((uint32_t)(uint8_t)(a) << 24))
+#define RA_PLATFORM_NAME "PS Vita"
+#define RA_USER_AGENT_FMT "MZMVita/%s (PS Vita)"
+typedef pthread_mutex_t RaLock;
+static void RaLock_Init(RaLock* lock) { pthread_mutex_init(lock, NULL); }
+static void RaLock_Lock(RaLock* lock) { pthread_mutex_lock(lock); }
+static void RaLock_Unlock(RaLock* lock) { pthread_mutex_unlock(lock); }
+static void RaSleepMs(unsigned ms) { sceKernelDelayThread(ms * 1000u); }
+static uint64_t RaNowMs(void) { return (uint64_t)(sceKernelGetProcessTimeWide() / 1000u); }
+/* frontend_vita.c */
+extern void PortRaVita_FillRect(float x, float y, float w, float h, uint32_t color);
+extern bool Frontend_Vita_TextInput(const char* title, const char* initial, bool password, char* out, size_t cap);
+/* port_updater_console.c: the network, shared with the updater. */
+extern bool PortVitaNet_Acquire(void);
+extern void PortVitaNet_Release(void);
+static void RaRect(float x, float y, float depth, float w, float h, uint32_t color) {
+    (void)depth;
+    PortRaVita_FillRect(x, y, w, h, color);
+}
+#else
+#define RA_COLOR(r, g, b, a) C2D_Color32((r), (g), (b), (a))
+#define RA_PLATFORM_NAME "3DS"
+#define RA_USER_AGENT_FMT "MZM3DS/%s (Nintendo 3DS)"
+typedef LightLock RaLock;
+static void RaLock_Init(RaLock* lock) { LightLock_Init(lock); }
+static void RaLock_Lock(RaLock* lock) { LightLock_Lock(lock); }
+static void RaLock_Unlock(RaLock* lock) { LightLock_Unlock(lock); }
+static void RaSleepMs(unsigned ms) { svcSleepThread((s64)ms * 1000000LL); }
+static uint64_t RaNowMs(void) { return osGetTime(); }
+static void RaRect(float x, float y, float depth, float w, float h, uint32_t color) {
+    C2D_DrawRectSolid(x, y, depth, w, h, color);
+}
+#endif
 
 /* The whole ROM is already in memory; the RA hash for a GBA game is just its
  * MD5, so the game is identified from that rather than from a hardcoded ID
@@ -97,7 +150,7 @@ static RaToast sToast = { false, 0, "", "", 0, false };
 static RaToast sToastQueue[RA_TOAST_QUEUE_MAX];
 static int sToastQueueHead = 0;
 static int sToastQueueCount = 0;
-static LightLock sToastLock;
+static RaLock sToastLock;
 static bool sToastLockReady = false;
 
 /* Port_RA_Update runs every frame from the bottom screen, before
@@ -105,10 +158,10 @@ static bool sToastLockReady = false;
  * thread gets there first; unlocks only arrive after Port_RA_Init. */
 static void ToastLock(void) {
     if (!sToastLockReady) {
-        LightLock_Init(&sToastLock);
+        RaLock_Init(&sToastLock);
         sToastLockReady = true;
     }
-    LightLock_Lock(&sToastLock);
+    RaLock_Lock(&sToastLock);
 }
 
 /* The unlock sting. It used to be MUSIC_GETTING_TANK_JINGLE (0x3A) played
@@ -200,6 +253,19 @@ static uint32_t ReadMemory(uint32_t address, uint8_t* buffer, uint32_t num_bytes
 
 static bool sHttpInitialized = false;
 
+#ifdef __vita__
+/* The Vita's network (SceNet + libcurl), taken from the updater's shared count and kept until
+ * Port_RA_Shutdown. */
+static void EnsureHttpInit(void) {
+    if (sHttpInitialized) {
+        return;
+    }
+    sHttpInitialized = PortVitaNet_Acquire();
+    if (!sHttpInitialized) {
+        LogLine("network init FAILED");
+    }
+}
+#else
 static void EnsureHttpInit(void) {
     Result res;
 
@@ -222,6 +288,7 @@ static void EnsureHttpInit(void) {
     LogLine("httpcInit FAILED: 0x%08lX (is http:C granted in cia/mzm3ds.rsf?)",
             (unsigned long)res);
 }
+#endif
 
 /* Extracts just the numeric X.X.X portion from MZM_PORT_VERSION (e.g.
  * "v0.2.2-dev.5+abc123" -> "0.2.2"): RA's hardcore validation requires the
@@ -245,6 +312,90 @@ static void GetNumericVersion(char* out, size_t outSize) {
 
 /* One HTTP request. Returns the number of body bytes, or a negative value.
  * post_data being NULL means GET. */
+#ifdef __vita__
+typedef struct {
+    char* buf;
+    size_t cap; /* without the terminating zero */
+    size_t len;
+} RaCurlSink;
+
+static size_t RaCurlWrite(char* data, size_t size, size_t count, void* user) {
+    RaCurlSink* sink = (RaCurlSink*)user;
+    size_t n = size * count;
+    size_t room = sink->cap - sink->len;
+    if (n > room) {
+        n = room; /* the rest is dropped, as the 3DS's loop stops at a full buffer */
+    }
+    memcpy(sink->buf + sink->len, data, n);
+    sink->len += n;
+    return size * count;
+}
+
+static int HttpPerformOnce(const char* url, const char* post_data, const char* content_type,
+                           char* outBuf, size_t outSize, int* outStatusCode) {
+    CURL* curl;
+    CURLcode cc;
+    long status = 0;
+    char versionBuf[16];
+    char userAgent[64];
+    struct curl_slist* headers = NULL;
+    RaCurlSink sink = { outBuf, outSize - 1, 0 };
+
+    EnsureHttpInit();
+    if (!sHttpInitialized) {
+        snprintf(sLastStatusMsg, sizeof(sLastStatusMsg), "NETWORK INIT FAILED");
+        return -1;
+    }
+    curl = curl_easy_init();
+    if (!curl) {
+        snprintf(sLastStatusMsg, sizeof(sLastStatusMsg), "CURL INIT FAILED");
+        return -2;
+    }
+
+    GetNumericVersion(versionBuf, sizeof(versionBuf));
+    snprintf(userAgent, sizeof(userAgent), RA_USER_AGENT_FMT, versionBuf);
+    curl_easy_setopt(curl, CURLOPT_URL, url);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, userAgent);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
+    /* No CA bundle on the console, as in the updater. */
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, RaCurlWrite);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
+    if (post_data) {
+        char contentType[96];
+        snprintf(contentType, sizeof(contentType), "Content-Type: %s",
+                 content_type ? content_type : "application/x-www-form-urlencoded");
+        headers = curl_slist_append(headers, contentType);
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, post_data);
+    }
+
+    cc = curl_easy_perform(curl);
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    curl_easy_cleanup(curl);
+    curl_slist_free_all(headers);
+    outBuf[sink.len] = '\0';
+
+    if (cc != CURLE_OK) {
+        snprintf(sLastStatusMsg, sizeof(sLastStatusMsg), "CURL %d", (int)cc);
+        return -3;
+    }
+    if (outStatusCode) {
+        *outStatusCode = (int)status;
+    }
+    if (sink.len == 0) {
+        /* RetroAchievements always answers with a body (see the 3DS's note below). */
+        snprintf(sLastStatusMsg, sizeof(sLastStatusMsg), "EMPTY (CODE %ld)", status);
+        return -5;
+    }
+    return (int)sink.len;
+}
+#else
 static int HttpPerformOnce(const char* url, const char* post_data, const char* content_type,
                            char* outBuf, size_t outSize, int* outStatusCode) {
     httpcContext context;
@@ -270,7 +421,7 @@ static int HttpPerformOnce(const char* url, const char* post_data, const char* c
     httpcSetKeepAlive(&context, HTTPC_KEEPALIVE_DISABLED);
 
     GetNumericVersion(versionBuf, sizeof(versionBuf));
-    snprintf(userAgent, sizeof(userAgent), "MZM3DS/%s (Nintendo 3DS)", versionBuf);
+    snprintf(userAgent, sizeof(userAgent), RA_USER_AGENT_FMT, versionBuf);
     httpcAddRequestHeaderField(&context, "User-Agent", userAgent);
     httpcAddRequestHeaderField(&context, "Accept", "*/*");
     httpcAddRequestHeaderField(&context, "Connection", "close");
@@ -343,6 +494,7 @@ static int HttpPerformOnce(const char* url, const char* post_data, const char* c
 
     return (int)totalDownloaded;
 }
+#endif
 
 /* Same request, but falling back to plain HTTP when TLS fails.
  *
@@ -433,8 +585,12 @@ static int sCompletedCount = 0;
  * and a completed call's body is copied out before the next one starts. */
 static char sResponseBuf[RA_RESPONSE_MAX];
 
-static LightLock sQueueLock;
+static RaLock sQueueLock;
+#ifdef __vita__
+static pthread_t sWorkerThread;
+#else
 static Thread sWorkerThread = NULL;
+#endif
 static bool sWorkerRunning = false;
 static volatile bool sWorkerStop = false;
 
@@ -459,7 +615,7 @@ enum { BADGE_QUEUED, BADGE_LOADING, BADGE_READY, BADGE_FAILED };
 typedef struct {
     char name[16];
     volatile int state;
-    volatile u64 wanted; /* when the UI last asked for it: the newest goes first */
+    volatile uint64_t wanted; /* when the UI last asked for it: the newest goes first */
     int tries;
     uint32_t* pixels;
 } RaBadge;
@@ -486,7 +642,7 @@ static RaBadge* BadgeFindOrQueue(const char* name) {
 
     if (!sWorkerRunning || !BadgeNameValid(name)) return NULL;
 
-    LightLock_Lock(&sQueueLock);
+    RaLock_Lock(&sQueueLock);
     for (int i = 0; i < sBadgeCount; ++i) {
         if (strcmp(sBadges[i].name, name) == 0) { found = &sBadges[i]; break; }
     }
@@ -496,7 +652,7 @@ static RaBadge* BadgeFindOrQueue(const char* name) {
         snprintf(found->name, sizeof(found->name), "%s", name);
         found->state = BADGE_QUEUED;
     }
-    LightLock_Unlock(&sQueueLock);
+    RaLock_Unlock(&sQueueLock);
     return found;
 }
 
@@ -508,7 +664,7 @@ const uint32_t* Port_RA_GetBadgePixels(const char* badgeName) {
     b = BadgeFindOrQueue(badgeName);
     if (!b) return NULL;
     if (b->state == BADGE_READY) return b->pixels;
-    if (b->state == BADGE_QUEUED) b->wanted = osGetTime();
+    if (b->state == BADGE_QUEUED) b->wanted = RaNowMs();
     return NULL;
 }
 
@@ -537,7 +693,7 @@ static uint32_t* BadgeScale(const uint8_t* src, int sw, int sh) {
                     }
                 }
             }
-            out[y * BADGE_PX + x] = C2D_Color32((uint8_t)(sum[0] / n), (uint8_t)(sum[1] / n),
+            out[y * BADGE_PX + x] = RA_COLOR((uint8_t)(sum[0] / n), (uint8_t)(sum[1] / n),
                                                 (uint8_t)(sum[2] / n), 255);
         }
     }
@@ -601,13 +757,13 @@ static bool LoadNextBadge(void) {
     uint32_t* pixels = NULL;
     int len = 0, w = 0, h = 0, comp = 0;
 
-    LightLock_Lock(&sQueueLock);
+    RaLock_Lock(&sQueueLock);
     for (int i = 0; i < sBadgeCount; ++i) {
         RaBadge* c = &sBadges[i];
         if (c->state == BADGE_QUEUED && (!b || c->wanted > b->wanted)) b = c;
     }
     if (b) b->state = BADGE_LOADING;
-    LightLock_Unlock(&sQueueLock);
+    RaLock_Unlock(&sQueueLock);
     if (!b) return false;
 
     png = BadgePng(b, &len);
@@ -647,19 +803,19 @@ static void ServerCallWorker(void* arg) {
         RaServerCall call;
         bool have = false;
 
-        LightLock_Lock(&sQueueLock);
+        RaLock_Lock(&sQueueLock);
         if (sPendingCount > 0 && sCompletedCount < RA_MAX_PENDING) {
             call = sPending[0];
             memmove(&sPending[0], &sPending[1], (size_t)(sPendingCount - 1) * sizeof(sPending[0]));
             sPendingCount--;
             have = true;
         }
-        LightLock_Unlock(&sQueueLock);
+        RaLock_Unlock(&sQueueLock);
 
         if (!have) {
             /* Idle: use the time for a badge download, else nap. */
             if (!LoadNextBadge()) {
-                svcSleepThread(20000000ULL); /* 20ms */
+                RaSleepMs(20);
             }
             continue;
         }
@@ -693,34 +849,51 @@ static void ServerCallWorker(void* arg) {
             LogLine("  body: %.200s", sResponseBuf);
         }
 
-        LightLock_Lock(&sQueueLock);
+        RaLock_Lock(&sQueueLock);
         sCompleted[sCompletedCount++] = call;
-        LightLock_Unlock(&sQueueLock);
+        RaLock_Unlock(&sQueueLock);
 
         /* The body lives in the shared buffer until the main thread has
          * copied it out, so wait for the queue to drain before taking the
          * next request. */
         for (;;) {
             bool drained;
-            LightLock_Lock(&sQueueLock);
+            RaLock_Lock(&sQueueLock);
             drained = (sCompletedCount == 0);
-            LightLock_Unlock(&sQueueLock);
+            RaLock_Unlock(&sQueueLock);
             if (drained || sWorkerStop) {
                 break;
             }
-            svcSleepThread(5000000ULL); /* 5ms */
+            RaSleepMs(5);
         }
     }
 }
+
+#ifdef __vita__
+static void* ServerCallWorkerVita(void* arg) {
+    ServerCallWorker(arg);
+    return NULL;
+}
+#endif
 
 static void EnsureWorkerThread(void) {
     if (sWorkerRunning) {
         return;
     }
-    LightLock_Init(&sQueueLock);
+    RaLock_Init(&sQueueLock);
     sWorkerStop = false;
+#ifdef __vita__
+    {
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 256 * 1024); /* libcurl + OpenSSL want more than the 3DS's 64 KB */
+        sWorkerRunning = pthread_create(&sWorkerThread, &attr, ServerCallWorkerVita, NULL) == 0;
+        pthread_attr_destroy(&attr);
+    }
+#else
     sWorkerThread = threadCreate(ServerCallWorker, NULL, 64 * 1024, 0x31, -1, false);
     sWorkerRunning = (sWorkerThread != NULL);
+#endif
 }
 
 static void ServerCall(const rc_api_request_t* request, rc_client_server_callback_t callback,
@@ -742,12 +915,12 @@ static void ServerCall(const rc_api_request_t* request, rc_client_server_callbac
     call.callback = callback;
     call.callback_data = callback_data;
 
-    LightLock_Lock(&sQueueLock);
+    RaLock_Lock(&sQueueLock);
     if (sPendingCount < RA_MAX_PENDING) {
         sPending[sPendingCount++] = call;
         queued = true;
     }
-    LightLock_Unlock(&sQueueLock);
+    RaLock_Unlock(&sQueueLock);
 
     if (!queued) {
         /* The queue only fills if the network has stalled badly. Report it as
@@ -767,7 +940,7 @@ static void DrainServerResponses(void) {
         static char body[RA_RESPONSE_MAX];
         bool have = false;
 
-        LightLock_Lock(&sQueueLock);
+        RaLock_Lock(&sQueueLock);
         if (sCompletedCount > 0) {
             call = sCompleted[0];
             if (call.body) {
@@ -785,7 +958,7 @@ static void DrainServerResponses(void) {
             sCompletedCount--;
             have = true;
         }
-        LightLock_Unlock(&sQueueLock);
+        RaLock_Unlock(&sQueueLock);
 
         if (!have) {
             return;
@@ -1057,7 +1230,7 @@ static void ShowUnlockToast(const rc_client_achievement_t* achievement) {
     } else {
         LogLine("TOAST QUEUE FULL: '%s' not shown", toast.title);
     }
-    LightLock_Unlock(&sToastLock);
+    RaLock_Unlock(&sToastLock);
 }
 
 static void EventHandler(const rc_client_event_t* event, rc_client_t* client) {
@@ -1284,7 +1457,7 @@ void Port_RA_Init(void) {
     /* Stamped so the log identifies the build that wrote it: diagnosing this
      * module from the log is otherwise guesswork about whether the console is
      * even running the version being discussed. */
-    LogLine("--- Port_RA_Init, mzm 3DS %s ---", MZM_PORT_VERSION_LABEL);
+    LogLine("--- Port_RA_Init, mzm " RA_PLATFORM_NAME " %s ---", MZM_PORT_VERSION_LABEL);
 
     EnsureWorkerThread();
 
@@ -1313,12 +1486,19 @@ void Port_RA_Shutdown(void) {
     /* Stop the worker before destroying the client: a request in flight is
      * holding an rc_client callback pointer. */
     sWorkerStop = true;
+#ifdef __vita__
+    if (sWorkerRunning) {
+        pthread_join(sWorkerThread, NULL);
+        sWorkerRunning = false;
+    }
+#else
     if (sWorkerThread) {
         threadJoin(sWorkerThread, U64_MAX);
         threadFree(sWorkerThread);
         sWorkerThread = NULL;
         sWorkerRunning = false;
     }
+#endif
     FreeBadges();
 
     if (sClient) {
@@ -1326,7 +1506,11 @@ void Port_RA_Shutdown(void) {
         sClient = NULL;
     }
     if (sHttpInitialized) {
+#ifdef __vita__
+        PortVitaNet_Release();
+#else
         httpcExit();
+#endif
         sHttpInitialized = false;
     }
 }
@@ -1357,7 +1541,7 @@ void Port_RA_Update(void) {
         sToastQueueHead = (sToastQueueHead + 1) % RA_TOAST_QUEUE_MAX;
         --sToastQueueCount;
     }
-    LightLock_Unlock(&sToastLock);
+    RaLock_Unlock(&sToastLock);
 }
 
 void Port_RA_EvaluateTriggers(void) {
@@ -1445,7 +1629,7 @@ void Port_RA_ShowPreviewToast(void) {
 
     ToastLock();
     StartToastLocked(&toast); /* 3 s at 60 fps, same as a real unlock */
-    LightLock_Unlock(&sToastLock);
+    RaLock_Unlock(&sToastLock);
 }
 
 const char* Port_RA_GetUsername(void) { return sRAUsername; }
@@ -1464,6 +1648,29 @@ void Port_RA_SetToken(const char* token) {
     }
 }
 
+#ifdef __vita__
+/* The system's keyboard (the IME dialog, frontend_vita.c), once for the name and once for the
+ * password. */
+void Port_RA_PromptLogin(void) {
+    char inputUser[64] = { 0 };
+    char inputPass[64] = { 0 };
+
+    if (!Frontend_Vita_TextInput("RetroAchievements: username", sRAUsername, false, inputUser,
+                                 sizeof(inputUser)) ||
+        inputUser[0] == '\0') {
+        return;
+    }
+    if (!Frontend_Vita_TextInput("RetroAchievements: password", "", true, inputPass, sizeof(inputPass)) ||
+        inputPass[0] == '\0') {
+        return;
+    }
+
+    Port_RA_SetUsername(inputUser);
+    sRAEnabled = true;
+    BeginLogin(inputPass);
+    memset(inputPass, 0, sizeof(inputPass));
+}
+#else
 void Port_RA_PromptLogin(void) {
     SwkbdState swkbd;
     char inputUser[64] = { 0 };
@@ -1493,6 +1700,7 @@ void Port_RA_PromptLogin(void) {
     BeginLogin(inputPass);
     memset(inputPass, 0, sizeof(inputPass));
 }
+#endif
 
 RetroAchievementsStatus Port_RA_GetStatus(void) { return sRAStatus; }
 
@@ -1774,7 +1982,7 @@ static void DrawToastText(int ox, int oy, const char* text, uint32_t color, floa
                 int x0 = ox + (int)((float)col * scale);
                 int x1 = ox + (int)((float)end * scale);
                 if (x1 <= x0) x1 = x0 + 1;
-                C2D_DrawRectSolid((float)x0, (float)y0, 0.96f,
+                RaRect((float)x0, (float)y0, 0.96f,
                                   (float)(x1 - x0), (float)(y1 - y0), color);
                 col = end;
             }
@@ -1803,17 +2011,17 @@ static void RA_DrawToast(float screenW, float xShift, float scale) {
     /* Hardcore and softcore toasts read differently at a glance: hardcore gets
      * a gold double frame and a red accent stripe, softcore a single green
      * frame and no stripe. */
-    uint32_t frameCol = hc ? C2D_Color32(255, 215, 0, 255) : C2D_Color32(80, 220, 120, 255);
-    uint32_t accentCol = hc ? C2D_Color32(230, 60, 60, 255) : C2D_Color32(40, 150, 90, 255);
+    uint32_t frameCol = hc ? RA_COLOR(255, 215, 0, 255) : RA_COLOR(80, 220, 120, 255);
+    uint32_t accentCol = hc ? RA_COLOR(230, 60, 60, 255) : RA_COLOR(40, 150, 90, 255);
 
-    C2D_DrawRectSolid((float)boxX, (float)boxY, 0.94f, (float)boxW, (float)boxH, frameCol);
-    C2D_DrawRectSolid((float)(boxX + S(1)), (float)(boxY + S(1)), 0.945f,
-                      (float)(boxW - S(2)), (float)(boxH - S(2)), C2D_Color32(14, 20, 32, 250));
+    RaRect((float)boxX, (float)boxY, 0.94f, (float)boxW, (float)boxH, frameCol);
+    RaRect((float)(boxX + S(1)), (float)(boxY + S(1)), 0.945f,
+                      (float)(boxW - S(2)), (float)(boxH - S(2)), RA_COLOR(14, 20, 32, 250));
     if (hc) {
-        C2D_DrawRectSolid((float)(boxX + S(2)), (float)(boxY + S(2)), 0.946f, (float)(boxW - S(4)), (float)S(1), frameCol);
-        C2D_DrawRectSolid((float)(boxX + S(2)), (float)(boxY + boxH - S(3)), 0.946f, (float)(boxW - S(4)), (float)S(1), frameCol);
+        RaRect((float)(boxX + S(2)), (float)(boxY + S(2)), 0.946f, (float)(boxW - S(4)), (float)S(1), frameCol);
+        RaRect((float)(boxX + S(2)), (float)(boxY + boxH - S(3)), 0.946f, (float)(boxW - S(4)), (float)S(1), frameCol);
     }
-    C2D_DrawRectSolid((float)(boxX + S(2)), (float)(boxY + S(2)), 0.95f, (float)S(2), (float)(boxH - S(4)), accentCol);
+    RaRect((float)(boxX + S(2)), (float)(boxY + S(2)), 0.95f, (float)S(2), (float)(boxH - S(4)), accentCol);
 
     /* Achievement badge on the left. Falls back to a drawn trophy when the
      * 20x20 pixel copy for this badge is not bundled. */
@@ -1821,7 +2029,7 @@ static void RA_DrawToast(float screenW, float xShift, float scale) {
     const int iconY = boxY + S(8);
     const uint32_t* badge = Port_RA_GetBadgePixels(sToast.badge);
     if (badge) {
-        C2D_DrawRectSolid((float)(iconX - S(1)), (float)(iconY - S(1)), 0.955f, (float)S(22), (float)S(22), frameCol);
+        RaRect((float)(iconX - S(1)), (float)(iconY - S(1)), 0.955f, (float)S(22), (float)S(22), frameCol);
         for (int by = 0; by < 20; ++by) {
             int py0 = iconY + (int)((float)by * scale);
             int py1 = iconY + (int)((float)(by + 1) * scale);
@@ -1830,25 +2038,25 @@ static void RA_DrawToast(float screenW, float xShift, float scale) {
                 int px0 = iconX + (int)((float)bx * scale);
                 int px1 = iconX + (int)((float)(bx + 1) * scale);
                 if (px1 <= px0) px1 = px0 + 1;
-                C2D_DrawRectSolid((float)px0, (float)py0, 0.96f,
+                RaRect((float)px0, (float)py0, 0.96f,
                                   (float)(px1 - px0), (float)(py1 - py0), badge[by * 20 + bx]);
             }
         }
     } else {
-        uint32_t goldCol = C2D_Color32(255, 215, 0, 255);
-        C2D_DrawRectSolid((float)(iconX + S(4)), (float)iconY, 0.96f, (float)S(12), (float)S(7), goldCol);
-        C2D_DrawRectSolid((float)(iconX + S(8)), (float)(iconY + S(7)), 0.96f, (float)S(4), (float)S(6), goldCol);
-        C2D_DrawRectSolid((float)(iconX + S(5)), (float)(iconY + S(13)), 0.96f, (float)S(10), (float)S(3), goldCol);
+        uint32_t goldCol = RA_COLOR(255, 215, 0, 255);
+        RaRect((float)(iconX + S(4)), (float)iconY, 0.96f, (float)S(12), (float)S(7), goldCol);
+        RaRect((float)(iconX + S(8)), (float)(iconY + S(7)), 0.96f, (float)S(4), (float)S(6), goldCol);
+        RaRect((float)(iconX + S(5)), (float)(iconY + S(13)), 0.96f, (float)S(10), (float)S(3), goldCol);
     }
 
     const int textX = boxX + S(34);
     DrawToastText(textX, boxY + S(6),
                   hc ? "! LOGRO DESBLOQUEADO (HARDCORE) !" : "! LOGRO DESBLOQUEADO !",
-                  hc ? C2D_Color32(255, 120, 120, 255) : frameCol, scale);
+                  hc ? RA_COLOR(255, 120, 120, 255) : frameCol, scale);
 
     char titleBuf[80];
     snprintf(titleBuf, sizeof(titleBuf), "%s (+%lu PTS)", sToast.title, (unsigned long)sToast.points);
-    DrawToastText(textX, boxY + S(20), titleBuf, C2D_Color32(255, 255, 255, 255), scale);
+    DrawToastText(textX, boxY + S(20), titleBuf, RA_COLOR(255, 255, 255, 255), scale);
 
     #undef S
 }
@@ -1856,6 +2064,22 @@ static void RA_DrawToast(float screenW, float xShift, float scale) {
 /* Bottom screen: called from the bottom UI's own C2D pass, so the render
  * state is already what RA_DrawToast wants. Skipped when the player put the
  * toast on the top screen. */
+#ifdef __vita__
+/* The Vita has one screen: the toast is drawn over everything by the frontend
+ * (Port_RA_RenderToastOverlayVita), never inside the options overlay. */
+void Port_RA_RenderToastOverlay(void) {}
+
+/* frontend_vita.c, at the end of every frame: at the top of the 960x544 screen, three times the
+ * 3DS's bottom-screen size (the share of the width the top-screen toast has on the 3DS). */
+void Port_RA_RenderToastOverlayVita(void) {
+    bool active;
+    ToastLock();
+    active = sToast.active;
+    RaLock_Unlock(&sToastLock);
+    if (!active) return;
+    RA_DrawToast(960.0f, 0.0f, 3.0f);
+}
+#else
 void Port_RA_RenderToastOverlay(void) {
     if (!sToast.active || sRANotifyTop) return;
     RA_DrawToast(320.0f, 0.0f, 1.0f);
@@ -1874,3 +2098,4 @@ void Port_RA_RenderToastOverlayTop(float eyeXOffset) {
      * covers, so it does not read smaller on the wider top panel. */
     RA_DrawToast(400.0f, eyeXOffset, 1.25f);
 }
+#endif

@@ -68,6 +68,9 @@ bool Port_BottomUI_NavFocus(int* x, int* y);
 void Port_BottomUI_NavTab(int delta);
 bool Port_BottomUI_NavBack(void);
 void Port_BottomUI_NavHide(void);
+/* True once after the UI did something that needs the game running (RESTART GAME): a frontend
+ * whose UI holds the game (the Vita's overlay) closes it. */
+bool Port_BottomUI_TakeCloseRequest(void);
 
 /* Returns true if the Debug tab should be visible (debug builds only).
  * In production builds PORT_DEBUG_TOOLS_ACTIVE is not defined, so this

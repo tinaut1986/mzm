@@ -73,6 +73,8 @@ void VitaGxm_BeginDisplayScene(void);
 void VitaGxm_EndScene(void);
 void VitaGxm_EndDisplay(void); /* closes the display scene and queues the buffer */
 bool VitaGxm_InDisplayScene(void);
+/* While on, every displayed frame gets sceCommonDialogUpdate (a system dialog: the IME's). */
+void VitaGxm_SetCommonDialog(bool on);
 
 /* ---- Drawing (inside a scene) ---- */
 typedef enum { VITA_GXM_BLEND_OPAQUE, VITA_GXM_BLEND_GBA, VITA_GXM_BLEND_ALPHA, VITA_GXM_BLEND_COUNT } VitaGxmBlend;

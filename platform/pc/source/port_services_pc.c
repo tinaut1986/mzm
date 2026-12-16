@@ -136,6 +136,14 @@ const char* PortUi_RemapSlotName(int slot) {
     return NULL;
 #endif
 }
+bool PortUi_SingleScreen(void) {
+#ifdef __vita__
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool PortUi_RemapSlotUsable(int slot) {
 #ifdef __vita__
     return slot != 6 && slot != 7;
@@ -239,6 +247,9 @@ static int sButtonMap[BUTTON_SLOTS] = { 4, 3, 1, 2, 6, 7, 6, 7, 8, 5 };
 #include "port_charge_pull.h"
 
 static bool sAutoBomb, sAutoSpaceJump, sChargePull; /* copies of the assists' switches, for the file */
+#ifdef __vita__
+static bool sRaEnabled, sRaSound = true; /* copies of RetroAchievements' switches, for the file */
+#endif
 
 /* Every saved setting: its key and where it lives. */
 static int sLanguage = -1, sBottomTab = -1;
@@ -256,6 +267,9 @@ static const struct { const char* key; bool* value; } kBoolKeys[] = {
     { "auto_hide_hud", &sAutoHideHud }, { "hide_spoilers", &sHideSpoilers },  { "wide_ai", &sWideAi },
     { "wide_ai_asked", &sWideAiAsked }, { "auto_bomb_jump", &sAutoBomb },     { "auto_space_jump", &sAutoSpaceJump },
     { "charge_pull", &sChargePull },
+#ifdef __vita__
+    { "ra_enabled", &sRaEnabled },      { "ra_sound", &sRaSound },
+#endif
 };
 
 #define CONFIG_KEY_COUNT (sizeof(kIntKeys) / sizeof(kIntKeys[0]) + sizeof(kBoolKeys) / sizeof(kBoolKeys[0]))
@@ -268,6 +282,10 @@ static void ConfigSnapshot(int* out) {
     sAutoBomb = Port_AutoBomb_Enabled();
     sAutoSpaceJump = Port_AutoSpaceJump_Enabled();
     sChargePull = Port_ChargePull_Enabled();
+#ifdef __vita__
+    sRaEnabled = Port_RA_IsEnabled();
+    sRaSound = Port_RA_GetNotificationSound();
+#endif
     for (size_t i = 0; i < sizeof(kIntKeys) / sizeof(kIntKeys[0]); ++i) out[n++] = *kIntKeys[i].value;
     for (size_t i = 0; i < sizeof(kBoolKeys) / sizeof(kBoolKeys[0]); ++i) out[n++] = *kBoolKeys[i].value ? 1 : 0;
 }
@@ -296,12 +314,17 @@ void Port_Config_Save(void) {
     for (size_t i = 0; i < sizeof(kIntKeys) / sizeof(kIntKeys[0]); ++i) fprintf(f, "%s=%d\n", kIntKeys[i].key, *kIntKeys[i].value);
     for (size_t i = 0; i < sizeof(kBoolKeys) / sizeof(kBoolKeys[0]); ++i)
         fprintf(f, "%s=%d\n", kBoolKeys[i].key, *kBoolKeys[i].value ? 1 : 0);
+#ifdef __vita__
+    /* The account: the name and the session token RetroAchievements gave at the login (never
+     * the password). */
+    fprintf(f, "ra_username=%s\nra_token=%s\n", Port_RA_GetUsername(), Port_RA_GetToken());
+#endif
     fclose(f);
 }
 
 void PortServicesPc_LoadConfig(void) {
     FILE* f = fopen(CONFIG_FILE, "r");
-    char line[96];
+    char line[160];
     sAutoBomb = Port_AutoBomb_Enabled();
     sAutoSpaceJump = Port_AutoSpaceJump_Enabled();
     sChargePull = Port_ChargePull_Enabled();
@@ -310,6 +333,15 @@ void PortServicesPc_LoadConfig(void) {
         char* eq = strchr(line, '=');
         if (line[0] == '#' || !eq) continue;
         *eq = '\0';
+#ifdef __vita__
+        if (!strcmp(line, "ra_username") || !strcmp(line, "ra_token")) {
+            char* value = eq + 1;
+            value[strcspn(value, "\r\n")] = '\0';
+            if (line[3] == 'u') Port_RA_SetUsername(value);
+            else Port_RA_SetToken(value);
+            continue;
+        }
+#endif
         const int v = atoi(eq + 1);
         for (size_t i = 0; i < sizeof(kIntKeys) / sizeof(kIntKeys[0]); ++i)
             if (!strcmp(line, kIntKeys[i].key)) *kIntKeys[i].value = v;
@@ -333,6 +365,11 @@ void PortServicesPc_LoadConfig(void) {
     Port_AutoBomb_SetEnabled(sAutoBomb);
     Port_AutoSpaceJump_SetEnabled(sAutoSpaceJump);
     Port_ChargePull_SetEnabled(sChargePull);
+#ifdef __vita__
+    /* Port_RA_Init (frontend_vita.c, after this) logs in with the saved token when it is on. */
+    Port_RA_SetNotificationSound(sRaSound);
+    Port_RA_SetEnabled(sRaEnabled);
+#endif
     if (sLanguage >= 0) Port_Lang_Set((PortTextLanguage)sLanguage);
     if (sBottomTab >= 0 && sBottomTab < BOTTOM_TAB_COUNT) Port_BottomUI_SetTab((PortBottomTab)sBottomTab);
     ConfigSnapshot(sSavedConfig);
@@ -459,7 +496,9 @@ void PortStateThumb_Draw(float x, float y, float w, float h, float depth) {
 }
 #endif
 
-/* ---- RetroAchievements: disabled ----------------------------------------------------- */
+/* ---- RetroAchievements: disabled (the Vita runs the 3DS's, port_retroachievements_3ds.c) -- */
+
+#ifndef __vita__
 
 static RetroAchievementSort sRaSort = RA_SORT_DEFAULT;
 static bool sRaDescending, sRaSound = true, sRaOnTop = true;
@@ -502,6 +541,7 @@ bool Port_RA_GetNotificationSound(void) { return sRaSound; }
 void Port_RA_SetNotificationSound(bool sound) { sRaSound = sound; }
 bool Port_RA_GetNotifyOnTopScreen(void) { return sRaOnTop; }
 void Port_RA_SetNotifyOnTopScreen(bool onTop) { sRaOnTop = onTop; }
+#endif /* !__vita__ */
 
 /* ---- Updater: idle (the Wii U and the Vita have their own, port_updater_console.c) ------- */
 
@@ -590,10 +630,6 @@ void FtpServer_Stats(unsigned* sent, unsigned* received, bool* connected) {
 }
 bool Port_Config_DebugFtpOn(void) { return false; }
 void Port_Config_SetDebugFtpOn(bool on) { (void)on; }
-/* SOUND TEST's RetroAchievements unlock sting: the 3DS's own mixer plays it. */
-void Port_MzmAudio_PlayRaUnlockSound(void) {}
-void Port_MzmAudio_StopRaUnlockSound(void) {}
-bool Port_MzmAudio_IsRaUnlockSoundPlaying(void) { return false; }
 #endif
 
 int Port_DspFirm_State(void) { return DSPFIRM_PROMPT_NONE; }

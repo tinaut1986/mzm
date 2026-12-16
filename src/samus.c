@@ -8483,8 +8483,20 @@ void SamusDraw(void)
             
             dst++;
         }
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
+        {
+            /* OAM keeps Y in 8 bits and X in 9: give the WIDE renderer the effect's true
+             * position, as SpriteDraw does (see the same tag after Samus's body below). */
+            extern void Port_Wide_NoteSlots(int firstSlot, int endSlot, int originY, int originX);
+            Port_Wide_NoteSlots(nextSlot - LOW_BYTE(*gSamusEnvironmentalEffects[j].pOamFrame), nextSlot,
+                (s16)yPosition, (s16)xPosition);
+        }
+#endif
     }
 
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
+    futureSlot = currSlot; /* first slot of Samus herself, for the WIDE tags below */
+#endif
     // Get position
     xPosition = (s16)(SUB_PIXEL_TO_PIXEL(gSamusData.xPosition) - SUB_PIXEL_TO_PIXEL(gBg1XPosition));
     yPosition = (s16)(SUB_PIXEL_TO_PIXEL(gSamusData.yPosition) - SUB_PIXEL_TO_PIXEL(gBg1YPosition) + SUB_PIXEL_TO_PIXEL(EIGHTH_BLOCK_SIZE));
@@ -8591,6 +8603,16 @@ void SamusDraw(void)
         }
     }
 
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
+    {
+        /* Samus's parts, tagged with her true position for the WIDE renderer. Without it a
+         * Samus far above the GBA frame (coming down an elevator, before she reaches the
+         * view) wraps to its bottom, which the WIDE view shows: she stood on the elevator's
+         * pad for a moment, then came down from the top. */
+        extern void Port_Wide_NoteSlots(int firstSlot, int endSlot, int originY, int originX);
+        Port_Wide_NoteSlots(futureSlot, currSlot, (s16)yPosition, (s16)xPosition);
+    }
+#endif
     if (gSamusPhysics.unk_36 & 0x10)
     {
         src = gSamusPhysics.pScrewSpeedOam;

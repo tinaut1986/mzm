@@ -645,12 +645,23 @@ static bool sMapPanStarted = false;
 /* Triggers the game's soft reset flow (returns to intro/title like L+R+Start+Select).
  * GameMode is s16; GM_START_SOFT_RESET == 14. */
 extern int16_t gMainGameMode;
+static bool sCloseRequested;
+
+bool Port_BottomUI_TakeCloseRequest(void) {
+    const bool requested = sCloseRequested;
+    sCloseRequested = false;
+    return requested;
+}
+
 static void TriggerGameRestart(void) {
     /* Traced so mzm-debug.log can tell this apart from a controller-combo
      * reset -- see the RESET TRACE block in Platform3DS_PollKeysIntoGba. */
     extern void Port_DebugLog(const char* msg);
     Port_DebugLog("RESET TRACE: bottom-screen RESTART button");
     gMainGameMode = 14; /* GM_START_SOFT_RESET */
+    /* Where the UI is an overlay that holds the game (the Vita's), the restart only happens
+     * once it closes: close it now. */
+    sCloseRequested = true;
 }
 
 /* Config & Display Helper Externs */
@@ -2001,7 +2012,8 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
                      * row toggles bottom <-> top. (Slot was the Hardcore
                      * Mode toggle; hardcore is force-off now -- see
                      * Port_RA_HardcoreAllowed.) */
-                    if (x >= 272) {
+                    /* One screen: no place to choose, the whole row is the preview. */
+                    if (x >= 272 || PortUi_SingleScreen()) {
                         Port_RA_ShowPreviewToast();
                     } else {
                         Port_RA_SetNotifyOnTopScreen(!Port_RA_GetNotifyOnTopScreen());
@@ -3839,20 +3851,32 @@ static void RenderRASettingsModal(int lang) {
      * This slot used to be the Hardcore Mode toggle; hardcore is forced off
      * now (Port_RA_HardcoreAllowed always false) so the row is repurposed.
      * The play sub-button fires a sample toast (+ jingle). */
-    DrawButtonBox(16.0f, 112.0f, 288.0f, 24.0f, rowBody, rowBorder);
-    const char* scrLabels[8] = {
-        "NOTIFY SCREEN:", "NOTIFY SCREEN:", "NOTIFY SCREEN:",
-        "MELDUNG:", "ECRAN NOTIF:", "SCHERMO:", "PANTALLA AVISO:", "TELA DO AVISO:"
-    };
-    DrawText(24.0f, 121.0f, 1.0f, scrLabels[lang], Draw2D_Color32(255, 255, 255, 255));
-    bool notifTop = Port_RA_GetNotifyOnTopScreen();
-    const char* topLabels[8] = { "TOP", "TOP", "TOP", "OBEN", "HAUT", "ALTO", "SUPERIOR", "SUPERIOR" };
-    const char* botLabels[8] = { "BOTTOM", "BOTTOM", "BOTTOM", "UNTEN", "BAS", "BASSO", "INFERIOR", "INFERIOR" };
-    DrawText(170.0f, 121.0f, 1.0f, notifTop ? topLabels[lang] : botLabels[lang],
-             Draw2D_Color32(120, 200, 255, 255));
-    {
-        bool pp = DrawButtonBox(276.0f, 114.0f, 28.0f, 20.0f, BTN_BLUE_BODY, BTN_BLUE_BORDER);
+    if (PortUi_SingleScreen()) {
+        /* The PS Vita has one screen, so there is no notification screen to choose: the row
+         * only shows a sample unlock, where real ones appear. */
+        bool pp = DrawButtonBox(16.0f, 112.0f, 288.0f, 24.0f, rowBody, rowBorder);
+        const char* previewLabels[8] = {
+            "TEST NOTIFICATION", "TEST NOTIFICATION", "TEST NOTIFICATION",
+            "MELDUNG TESTEN", "TESTER NOTIF", "PROVA NOTIFICA", "PROBAR AVISO", "TESTAR AVISO"
+        };
+        DrawText(24.0f, 121.0f + (pp ? 1.0f : 0.0f), 1.0f, previewLabels[lang], Draw2D_Color32(255, 255, 255, 255));
         DrawActionGlyph(290.0f, 124.0f + (pp ? 1.0f : 0.0f), false, Draw2D_Color32(255, 255, 255, 255));
+    } else {
+        DrawButtonBox(16.0f, 112.0f, 288.0f, 24.0f, rowBody, rowBorder);
+        const char* scrLabels[8] = {
+            "NOTIFY SCREEN:", "NOTIFY SCREEN:", "NOTIFY SCREEN:",
+            "MELDUNG:", "ECRAN NOTIF:", "SCHERMO:", "PANTALLA AVISO:", "TELA DO AVISO:"
+        };
+        DrawText(24.0f, 121.0f, 1.0f, scrLabels[lang], Draw2D_Color32(255, 255, 255, 255));
+        bool notifTop = Port_RA_GetNotifyOnTopScreen();
+        const char* topLabels[8] = { "TOP", "TOP", "TOP", "OBEN", "HAUT", "ALTO", "SUPERIOR", "SUPERIOR" };
+        const char* botLabels[8] = { "BOTTOM", "BOTTOM", "BOTTOM", "UNTEN", "BAS", "BASSO", "INFERIOR", "INFERIOR" };
+        DrawText(170.0f, 121.0f, 1.0f, notifTop ? topLabels[lang] : botLabels[lang],
+                 Draw2D_Color32(120, 200, 255, 255));
+        {
+            bool pp = DrawButtonBox(276.0f, 114.0f, 28.0f, 20.0f, BTN_BLUE_BODY, BTN_BLUE_BORDER);
+            DrawActionGlyph(290.0f, 124.0f + (pp ? 1.0f : 0.0f), false, Draw2D_Color32(255, 255, 255, 255));
+        }
     }
 
     /* Row 4: Achievement Notification Sound (Y: 140 to 164) */

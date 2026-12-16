@@ -42,6 +42,9 @@ void PortUi_DebugMemoryLine(char* out, int cap);
  * without a button reads N/A and ignores taps. */
 const char* PortUi_RemapSlotName(int slot);
 bool PortUi_RemapSlotUsable(int slot);
+/* One screen only (the PS Vita): no choice of screen for the RetroAchievements toast, so
+ * ACHIEVEMENTS > SETTINGS turns that row into a plain preview button. */
+bool PortUi_SingleScreen(void);
 /* OPTIONS > DISPLAY > DISPLAY STYLE: this console's name for style `style`
  * (Port_Config_Get3DSDisplayStyle), or NULL for the 3DS's. The Vita has three pixel-perfect
  * scales (0 X3, 3 X2, 4 1:1) next to SCALED and BLUR. */
