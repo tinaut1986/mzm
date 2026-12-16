@@ -12,6 +12,8 @@ One build works with the **EUR, USA or JAP** ROM: the region is detected when th
 
 ## Screenshots
 
+### Nintendo 3DS
+
 <p align="center">
   <b>Top screen: WIDE, and PIXEL PERFECT with the GBA frame</b><br>
   <img src="screenshots/top_gameplay_wide.png" alt="Top screen, WIDE gameplay" width="380">
@@ -51,6 +53,81 @@ One build works with the **EUR, USA or JAP** ROM: the region is detected when th
   <img src="screenshots/bottom_achievements.png" alt="Bottom screen, ACHIEVEMENTS tab" width="240">
   &nbsp;
   <img src="screenshots/bottom_options.png" alt="Bottom screen, OPTIONS tab" width="240">
+</p>
+
+### PS Vita
+
+The Vita has one screen, so the 3DS's bottom-screen tabs open over the game: tap the
+bottom-right corner of the touch screen. The gameplay shots all show the same spot of Brinstar.
+
+<p align="center">
+  <b>Title screen: WIDE + AI, and ORIGINAL</b><br>
+  <img src="screenshots/vita_title_wide_ai.png" alt="PS Vita, title screen, WIDE + AI" width="400">
+  &nbsp;&nbsp;
+  <img src="screenshots/vita_title_original.png" alt="PS Vita, title screen, ORIGINAL" width="400">
+</p>
+
+<p align="center">
+  <b>WIDE, PIXEL PERFECT X3 and X2</b><br>
+  <img src="screenshots/vita_gameplay_x3.png" alt="PS Vita, WIDE, PIXEL PERFECT X3" width="400">
+  &nbsp;&nbsp;
+  <img src="screenshots/vita_gameplay_x2.png" alt="PS Vita, WIDE, PIXEL PERFECT X2" width="400">
+</p>
+
+<p align="center">
+  <b>WIDE, PIXEL PERFECT 1:1: the whole room</b><br>
+  <img src="screenshots/vita_gameplay_1x.png" alt="PS Vita, WIDE, PIXEL PERFECT 1:1" width="400">
+</p>
+
+<p align="center">
+  <b>WIDE, SCALED (SHARP) and BLUR (SMOOTH): the screen's full height</b><br>
+  <img src="screenshots/vita_gameplay_scaled.png" alt="PS Vita, WIDE, SCALED (SHARP)" width="400">
+  &nbsp;&nbsp;
+  <img src="screenshots/vita_gameplay_smooth.png" alt="PS Vita, WIDE, BLUR (SMOOTH)" width="400">
+</p>
+
+<p align="center">
+  <b>ORIGINAL (the GBA's 240x160): PIXEL PERFECT X3, X2 and SCALED (SHARP)</b><br>
+  <img src="screenshots/vita_original_x3.png" alt="PS Vita, ORIGINAL, PIXEL PERFECT X3" width="266">
+  &nbsp;
+  <img src="screenshots/vita_original_x2.png" alt="PS Vita, ORIGINAL, PIXEL PERFECT X2" width="266">
+  &nbsp;
+  <img src="screenshots/vita_original_scaled.png" alt="PS Vita, ORIGINAL, SCALED (SHARP)" width="266">
+</p>
+
+<p align="center">
+  <b>Options: the menu, and DISPLAY (aspect and style)</b><br>
+  <img src="screenshots/vita_ui_options.png" alt="PS Vita, OPTIONS tab" width="400">
+  &nbsp;&nbsp;
+  <img src="screenshots/vita_ui_display.png" alt="PS Vita, DISPLAY settings" width="400">
+</p>
+
+<p align="center">
+  <b>MAP and STATUS</b><br>
+  <img src="screenshots/vita_ui_map.png" alt="PS Vita, MAP tab" width="400">
+  &nbsp;&nbsp;
+  <img src="screenshots/vita_ui_status.png" alt="PS Vita, STATUS tab" width="400">
+</p>
+
+<p align="center">
+  <b>Save states: the list, and a state's details</b><br>
+  <img src="screenshots/vita_ui_states.png" alt="PS Vita, STATE tab" width="400">
+  &nbsp;&nbsp;
+  <img src="screenshots/vita_ui_state_details.png" alt="PS Vita, a save state's details" width="400">
+</p>
+
+<p align="center">
+  <b>RetroAchievements: the list, and an unlock over the game</b><br>
+  <img src="screenshots/vita_ui_achievements.png" alt="PS Vita, ACHIEVEMENTS tab" width="400">
+  &nbsp;&nbsp;
+  <img src="screenshots/vita_ra_notification.png" alt="PS Vita, an achievement unlock notice" width="400">
+</p>
+
+<p align="center">
+  <b>The updater, and WHAT'S NEW (the notes of the releases newer than the installed one)</b><br>
+  <img src="screenshots/vita_ui_updates.png" alt="PS Vita, UPDATES" width="400">
+  &nbsp;&nbsp;
+  <img src="screenshots/vita_ui_whats_new.png" alt="PS Vita, WHAT'S NEW" width="400">
 </p>
 
 ---
