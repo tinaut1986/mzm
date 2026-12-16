@@ -1615,7 +1615,22 @@ static inline uint16_t WideBgEntry(const WideBgSource* src, int tx, int ty) {
     const int ay = src->originTileY + ty;
     const int bx = ax >> 1, by = ay >> 1;
     if (bx < 0 || by < 0 || bx >= src->blocksW || by >= src->blocksH) return WIDE_ENTRY_NONE;
-    const unsigned block = src->blocks[bx + by * src->blocksW];
+    unsigned block = src->blocks[bx + by * src->blocksW];
+    /* The outermost row and column of a room are never on a GBA screen (the camera stops two
+     * blocks short of each edge), and the rooms often leave them empty where the next row in is
+     * filled: Brinstar's lava pools stop one block above the room's bottom, so the widened view
+     * showed a strip of nothing under them while the rock beside went on to the edge. Such a
+     * border block takes the one next to it, inwards. Not the common blocks (0x400..): a hatch
+     * next to the edge must not be doubled. */
+    if (block == 0 && (bx == 0 || by == 0 || bx == src->blocksW - 1 || by == src->blocksH - 1)) {
+        int ix = bx, iy = by;
+        if (bx == 0 && src->blocksW > 1) ix = 1;
+        else if (bx == src->blocksW - 1 && bx > 0) ix = bx - 1;
+        if (by == 0 && src->blocksH > 1) iy = 1;
+        else if (by == src->blocksH - 1 && by > 0) iy = by - 1;
+        const unsigned inner = src->blocks[ix + iy * src->blocksW];
+        if (inner < 0x400u) block = inner;
+    }
     /* pTilemap is gTilemap, and the game indexes past it on purpose: blocks
      * 0x400.. land in gCommonTilemap, which sits right after it (hatches,
      * for one, live there -- 0x411..). ewram_symbols.ld keeps that layout:
