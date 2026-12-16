@@ -916,6 +916,8 @@ static inline int GetLang(void) {
     return 2; /* Default English */
 }
 
+int Port_BottomUI_Language(void) { return GetLang(); }
+
 bool Port_BottomUI_DebugTabVisible(void) {
 #ifdef PORT_DEBUG_TOOLS_ACTIVE
     return true;
@@ -994,6 +996,10 @@ static const uint8_t* GetGlyph(char c) {
     static const uint8_t question[7]= { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04 };
     static const uint8_t gt[7]      = { 0x10, 0x08, 0x04, 0x02, 0x04, 0x08, 0x10 };
     static const uint8_t lt[7]      = { 0x01, 0x02, 0x04, 0x08, 0x04, 0x02, 0x01 };
+    static const uint8_t comma[7]   = { 0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08 };
+    static const uint8_t semicol[7] = { 0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x04, 0x08 };
+    static const uint8_t apos[7]    = { 0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00 };
+    static const uint8_t quote[7]   = { 0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00 };
 
     static const uint8_t n_tilde[7] = { 0x1A, 0x00, 0x11, 0x19, 0x15, 0x13, 0x11 }; /* Ñ */
     static const uint8_t c_cedil[7] = { 0x0E, 0x11, 0x10, 0x10, 0x11, 0x0E, 0x04 }; /* Ç */
@@ -1033,6 +1039,10 @@ static const uint8_t* GetGlyph(char c) {
     if (c == '?') return question;
     if (c == '>') return gt;
     if (c == '<') return lt;
+    if (c == ',') return comma;
+    if (c == ';') return semicol;
+    if (c == '\'') return apos;
+    if (c == '"') return quote;
 
     /* Single-byte ISO-8859-1 or normalized codepoints */
     switch ((uint8_t)c) {
@@ -1073,9 +1083,12 @@ static const uint8_t* GetUtf8Glyph(const char** textPtr) {
         }
         return NULL;
     }
-    /* 3-byte UTF-8 (e.g. CJK / Katakana / Hiragana) */
+    /* 3-byte UTF-8 (e.g. CJK / Katakana / Hiragana): only the typographic quotes are drawn */
     if ((s[0] & 0xF0) == 0xE0 && s[1] && s[2]) {
+        const uint16_t code = (uint16_t)(((s[0] & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F));
         *textPtr += 3;
+        if (code == 0x2018 || code == 0x2019) return GetGlyph('\'');
+        if (code == 0x201C || code == 0x201D) return GetGlyph('"');
         return NULL;
     }
     /* 4-byte UTF-8 */
@@ -5122,7 +5135,12 @@ static void RenderOptionsView(void) {
                Draw2D_Color32(150, 230, 255, 255), Draw2D_Color32(16, 44, 64, 255), Draw2D_Color32(60, 130, 180, 255));
 
     /* Footer */
-    DrawTextCentered(160.0f, 212.0f, 1.0f, "METROID ZERO MISSION 3DS " MZM_PORT_VERSION_LABEL, Draw2D_Color32(90, 115, 145, 255));
+    {
+        const char* sys = PortUi_SystemName(); /* NULL on the 3DS */
+        char footer[96];
+        snprintf(footer, sizeof(footer), "METROID ZERO MISSION %s %s", sys ? sys : "3DS", MZM_PORT_VERSION_LABEL);
+        DrawTextCentered(160.0f, 212.0f, 1.0f, footer, Draw2D_Color32(90, 115, 145, 255));
+    }
 
     /* Render active modal on top */
     if (sShowDisplayModal) RenderDisplayModal(lang);

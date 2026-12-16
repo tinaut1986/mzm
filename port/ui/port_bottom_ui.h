@@ -76,6 +76,8 @@ bool Port_BottomUI_TakeCloseRequest(void);
  * In production builds PORT_DEBUG_TOOLS_ACTIVE is not defined, so this
  * returns false and the tab is hidden from the tab bar. */
 bool Port_BottomUI_DebugTabVisible(void);
+/* The interface language: 0-1 Japanese, 2 English, 3 German, 4 French, 5 Italian, 6 Spanish, 7 PT-BR. */
+int Port_BottomUI_Language(void);
 
 #ifdef __cplusplus
 }
