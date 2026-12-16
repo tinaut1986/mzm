@@ -568,10 +568,11 @@ void Port_GpuRenderer_DrawFrame(void) {
     const float worldBaseY = screenBaseY - (float)sWideView.shiftY;
     const float hudBaseY = screenBaseY - (float)PortWide_MarginY();
     const bool hudOverMasks = sWideOn || PortWide_MarginY() > 0;
-    /* PIXEL PERFECT 1:1 (in play only: PortWide_DisplayStyle): the HUD and the overlay text
-     * (item and area banners, the escape countdown) are too small to read at the GBA's own size.
-     * They are left out of the canvas and drawn on the screen at X2 afterwards (DrawTextX2). */
-    const bool textX2 = PortWide_DisplayStyle() == 4;
+    /* PIXEL PERFECT 1:1 in WIDE or WIDE + AI (in play only: PortWide_DisplayStyle): the HUD and
+     * the overlay text (item and area banners, the escape countdown) are too small to read at the
+     * GBA's own size on a view as wide as the screen. They are left out of the canvas and drawn on
+     * the screen at X2 afterwards. In ORIGINAL the picture stays the GBA's 240x160, text included. */
+    const bool textX2 = PortWide_DisplayStyle() == 4 && PortWide_Selected();
 
     /* Offscreen first: their own scenes, finished before a later scene samples them. */
     DrawLayerMaps();
