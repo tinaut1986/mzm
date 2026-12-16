@@ -20,8 +20,32 @@ The images the project `README.md` shows. Replace a file to update it; the names
 | `bottom_states.png` | Bottom | 320x240 | **STATE** tab: the list of save states. |
 | `bottom_achievements.png` | Bottom | 320x240 | **ACHIEVEMENTS** tab: the RetroAchievements list. |
 | `bottom_options.png` | Bottom | 320x240 | **OPTIONS** tab: display, controls and updates. |
+| `vita_title_wide_ai.png` | PS Vita | 960x544 | Title screen in `WIDE + AI`. |
+| `vita_title_original.png` | PS Vita | 960x544 | Title screen in `ORIGINAL`. |
+| `vita_gameplay_x3.png` | PS Vita | 960x544 | Gameplay, `WIDE`, `PIXEL PERFECT X3`. |
+| `vita_gameplay_x2.png` | PS Vita | 960x544 | The same spot, `WIDE`, `PIXEL PERFECT X2`. |
+| `vita_gameplay_1x.png` | PS Vita | 960x544 | The same spot, `WIDE`, `PIXEL PERFECT 1:1`. |
+| `vita_gameplay_scaled.png` | PS Vita | 960x544 | The same spot, `WIDE`, `SCALED (SHARP)`. |
+| `vita_gameplay_smooth.png` | PS Vita | 960x544 | The same spot, `WIDE`, `BLUR (SMOOTH)`. |
+| `vita_original_x3.png` | PS Vita | 960x544 | The same spot, `ORIGINAL`, `PIXEL PERFECT X3`. |
+| `vita_original_x2.png` | PS Vita | 960x544 | The same spot, `ORIGINAL`, `PIXEL PERFECT X2`. |
+| `vita_original_scaled.png` | PS Vita | 960x544 | The same spot, `ORIGINAL`, `SCALED (SHARP)`. |
+| `vita_ui_options.png` | PS Vita | 960x544 | The options over the game: **OPTIONS** tab. |
+| `vita_ui_display.png` | PS Vita | 960x544 | **OPTIONS > DISPLAY**. |
+| `vita_ui_map.png` | PS Vita | 960x544 | **MAP** tab. |
+| `vita_ui_status.png` | PS Vita | 960x544 | **STATUS** tab. |
+| `vita_ui_states.png` | PS Vita | 960x544 | **STATE** tab: the list of save states. |
+| `vita_ui_state_details.png` | PS Vita | 960x544 | A save state's details (LOAD / OVERWRITE / DELETE). |
+| `vita_ui_achievements.png` | PS Vita | 960x544 | **ACHIEVEMENTS** tab. |
+| `vita_ra_notification.png` | PS Vita | 960x544 | An unlock notice over the game (ACHIEVEMENTS > SETTINGS > TEST NOTIFICATION). |
+| `vita_ui_updates.png` | PS Vita | 960x544 | **OPTIONS > UPDATES**. |
+| `vita_ui_whats_new.png` | PS Vita | 960x544 | **UPDATES > WHAT'S NEW**. |
 
 Use the English interface and turn the FPS counter off (OPTIONS -> DISPLAY) before taking them.
+
+The PS Vita ones come from a console build (its version shows in OPTIONS and UPDATES), taken with
+`vsadev.py <ip> screen out.png` from VSA's developer plugin; the tabs open with a tap in the
+bottom-right corner of the touch screen.
 
 ## How to take them
 
