@@ -15,6 +15,7 @@
 
 #include "port_retroachievements_3ds.h"
 #include "port_ra_iwram_map.h"
+#include "port_bottom_ui.h"    /* Port_BottomUI_Language */
 #include "port_updater_3ds.h" /* MZM_PORT_VERSION_LABEL */
 #include "port_debug_tools.h" /* PORT_DEBUG_TOOLS_ACTIVE */
 
@@ -1622,7 +1623,10 @@ void Port_RA_ShowPreviewToast(void) {
     RaToast toast;
 
     memset(&toast, 0, sizeof(toast));
-    snprintf(toast.title, sizeof(toast.title), "%s", "VISTA PREVIA");
+    static const char* const kPreview[8] = { "PREVIEW", "PREVIEW", "PREVIEW", "VORSCHAU",
+                                             "APERCU", "ANTEPRIMA", "VISTA PREVIA", "PREVIA" };
+    const int lang = Port_BottomUI_Language();
+    snprintf(toast.title, sizeof(toast.title), "%s", kPreview[(lang >= 0 && lang < 8) ? lang : 2]);
     toast.badge[0] = '\0'; /* no badge -> drawn trophy fallback */
     toast.points = 5;
     toast.hardcore = false;
@@ -1897,6 +1901,13 @@ static const uint8_t* GetToastGlyph(char c) {
     static const uint8_t plus[7]    = { 0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00 };
     static const uint8_t lbracket[7]= { 0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E };
     static const uint8_t rbracket[7]= { 0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E };
+    static const uint8_t comma[7]   = { 0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08 };
+    static const uint8_t semicol[7] = { 0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x04, 0x08 };
+    static const uint8_t apos[7]    = { 0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00 };
+    static const uint8_t quote[7]   = { 0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    static const uint8_t dash[7]    = { 0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00 };
+    static const uint8_t slash[7]   = { 0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10 };
+    static const uint8_t question[7]= { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04 };
 
     static const uint8_t n_tilde[7] = { 0x1A, 0x00, 0x11, 0x19, 0x15, 0x13, 0x11 }; /* Ñ */
     static const uint8_t c_cedil[7] = { 0x0E, 0x11, 0x10, 0x10, 0x11, 0x0E, 0x04 }; /* Ç */
@@ -1919,6 +1930,13 @@ static const uint8_t* GetToastGlyph(char c) {
     if (c == '+') return plus;
     if (c == '(' || c == '[') return lbracket;
     if (c == ')' || c == ']') return rbracket;
+    if (c == ',') return comma;
+    if (c == ';') return semicol;
+    if (c == '\'') return apos;
+    if (c == '"') return quote;
+    if (c == '-') return dash;
+    if (c == '/') return slash;
+    if (c == '?') return question;
 
     switch ((uint8_t)c) {
         case 0xD1: case 0xF1: return n_tilde;
@@ -1952,7 +1970,13 @@ static const uint8_t* GetToastUtf8Glyph(const char** textPtr) {
         }
         return NULL;
     }
-    if ((s[0] & 0xF0) == 0xE0 && s[1] && s[2]) { *textPtr += 3; return NULL; }
+    if ((s[0] & 0xF0) == 0xE0 && s[1] && s[2]) {
+        const uint16_t code = (uint16_t)(((s[0] & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F));
+        *textPtr += 3;
+        if (code == 0x2018 || code == 0x2019) return GetToastGlyph('\'');
+        if (code == 0x201C || code == 0x201D) return GetToastGlyph('"');
+        return NULL;
+    }
     if ((s[0] & 0xF8) == 0xF0 && s[1] && s[2] && s[3]) { *textPtr += 4; return NULL; }
     (*textPtr)++;
     return NULL;
@@ -2050,9 +2074,14 @@ static void RA_DrawToast(float screenW, float xShift, float scale) {
     }
 
     const int textX = boxX + S(34);
-    DrawToastText(textX, boxY + S(6),
-                  hc ? "! LOGRO DESBLOQUEADO (HARDCORE) !" : "! LOGRO DESBLOQUEADO !",
-                  hc ? RA_COLOR(255, 120, 120, 255) : frameCol, scale);
+    /* In the interface's language; Japanese gets English (this font has no kana). */
+    static const char* const kUnlocked[8] = { "ACHIEVEMENT UNLOCKED", "ACHIEVEMENT UNLOCKED", "ACHIEVEMENT UNLOCKED",
+                                              "ERFOLG FREIGESCHALTET", "SUCCES DEBLOQUE", "OBIETTIVO SBLOCCATO",
+                                              "LOGRO DESBLOQUEADO", "CONQUISTA DESBLOQUEADA" };
+    const int lang = Port_BottomUI_Language();
+    char headBuf[64];
+    snprintf(headBuf, sizeof(headBuf), hc ? "! %s (HARDCORE) !" : "! %s !", kUnlocked[(lang >= 0 && lang < 8) ? lang : 2]);
+    DrawToastText(textX, boxY + S(6), headBuf, hc ? RA_COLOR(255, 120, 120, 255) : frameCol, scale);
 
     char titleBuf[80];
     snprintf(titleBuf, sizeof(titleBuf), "%s (+%lu PTS)", sToast.title, (unsigned long)sToast.points);

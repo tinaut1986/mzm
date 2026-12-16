@@ -109,6 +109,22 @@ void VitaGxm_ClipNone(void);
 /* The 240x160 software frame (the PPU's ABGR8888) onto the display, at
  * (x, y) scaled to w x h. Inside the display scene. */
 void VitaGxm_DrawSoftFrame(const uint32_t* pixels, int width, int height, float x, float y, float w, float h);
+/* A software picture as a texture of this frame (nearest, clamped); NULL when the arena is full. */
+const SceGxmTexture* VitaGxm_SoftTexture(const uint32_t* pixels, int width, int height);
+
+/* How a picture is enlarged onto the display: nearest, sharp (nearest to the next whole
+ * multiple, then bilinear down to the size asked: even pixels, soft only at their edges) or
+ * bilinear (smooth). */
+typedef enum { VITA_GXM_SCALE_NEAREST, VITA_GXM_SCALE_SHARP, VITA_GXM_SCALE_SMOOTH } VitaGxmScaleFilter;
+typedef struct VitaGxmScaled {
+    const SceGxmTexture* tex;
+    float u0, v0, u1, v1;
+} VitaGxmScaled;
+/* Readies the rectangle (sx, sy, sw, sh) of `src` (texW x texH texels) to be drawn `scale` times
+ * its size with `filter`. Outside any scene: SHARP draws a scene of its own. Draw the result
+ * with VitaGxm_PlainState(result.tex) and VitaGxm_Rect(..., u0, v0, u1, v1) in the display scene. */
+VitaGxmScaled VitaGxm_PrepareScaled(const SceGxmTexture* src, int texW, int texH, float sx, float sy, float sw,
+                                    float sh, float scale, VitaGxmScaleFilter filter);
 
 #endif /* __vita__ */
 

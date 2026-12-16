@@ -193,7 +193,7 @@ double Port_PPU_3DS_CurrentFps(void) {
     return (double)Frontend_Vita_Fps();
 }
 bool Port_PPU_3DS_LastFrameUsedGpu(void) { return true; }
-const char* PortUi_SystemName(void) { return "VITA"; }
+const char* PortUi_SystemName(void) { return "PS VITA"; }
 #else
 double Port_PPU_3DS_CurrentFps(void) { return 60.0; }
 bool Port_PPU_3DS_LastFrameUsedGpu(void) { return false; }

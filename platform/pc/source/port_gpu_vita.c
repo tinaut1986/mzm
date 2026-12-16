@@ -235,12 +235,34 @@ void PortGpuVita_FrameRect(float* baseX, float* baseY, float* scale) {
 enum { CANVAS_W = 1024, CANVAS_H = 576, CANVAS_FX = 392, CANVAS_FY = 208 };
 static const float kBlack[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 
+/* SCALED (SHARP) and BLUR (SMOOTH) enlarge the frame by 3.4: SHARP keeps the pixels even
+ * (VITA_GXM_SCALE_SHARP), SMOOTH is bilinear. The PIXEL PERFECT sizes are whole multiples. */
+static VitaGxmScaleFilter StyleFilter(void) {
+    switch (PortWide_DisplayStyle()) {
+        case 1: return VITA_GXM_SCALE_SHARP;
+        case 2: return VITA_GXM_SCALE_SMOOTH;
+        default: return VITA_GXM_SCALE_NEAREST;
+    }
+}
+
 void PortGpuVita_DrawSoftFrame(const uint32_t* pixels) {
     float baseX, baseY, scale;
     PortGpuVita_FrameRect(&baseX, &baseY, &scale);
+    VitaGxmScaled pic = { NULL, 0.0f, 0.0f, 1.0f, 1.0f };
+    if (pixels) {
+        /* Before the display scene: SHARP draws a scene of its own. */
+        const SceGxmTexture* tex = VitaGxm_SoftTexture(pixels, 240, 160);
+        pic = VitaGxm_PrepareScaled(tex, 240, 160, 0.0f, 0.0f, 240.0f, 160.0f, scale, StyleFilter());
+    }
     VitaGxm_BeginDisplayScene();
     VitaGxm_FillRect(0.0f, 0.0f, (float)VITA_GXM_DISPLAY_W, (float)VITA_GXM_DISPLAY_H, kBlack);
-    if (pixels) VitaGxm_DrawSoftFrame(pixels, 240, 160, baseX, baseY, 240.0f * scale, 160.0f * scale);
+    if (pic.tex) {
+        VitaGxmState s = VitaGxm_PlainState(pic.tex);
+        s.alphaRef = 0.0f;
+        VitaGxm_SetState(&s);
+        VitaGxm_Rect(baseX, baseY, 240.0f * scale, 160.0f * scale, pic.u0, pic.v0, pic.u1, pic.v1);
+        VitaGxm_Flush();
+    }
     PortWide_SetFrameDrawn(false);
 }
 
@@ -546,10 +568,11 @@ void Port_GpuRenderer_DrawFrame(void) {
     const float worldBaseY = screenBaseY - (float)sWideView.shiftY;
     const float hudBaseY = screenBaseY - (float)PortWide_MarginY();
     const bool hudOverMasks = sWideOn || PortWide_MarginY() > 0;
-    /* PIXEL PERFECT 1:1 (in play only: PortWide_DisplayStyle): the HUD and the overlay text
-     * (item and area banners, the escape countdown) are too small to read at the GBA's own size.
-     * They are left out of the canvas and drawn on the screen at X2 afterwards (DrawTextX2). */
-    const bool textX2 = PortWide_DisplayStyle() == 4;
+    /* PIXEL PERFECT 1:1 in WIDE or WIDE + AI (in play only: PortWide_DisplayStyle): the HUD and
+     * the overlay text (item and area banners, the escape countdown) are too small to read at the
+     * GBA's own size on a view as wide as the screen. They are left out of the canvas and drawn on
+     * the screen at X2 afterwards. In ORIGINAL the picture stays the GBA's 240x160, text included. */
+    const bool textX2 = PortWide_DisplayStyle() == 4 && PortWide_Selected();
 
     /* Offscreen first: their own scenes, finished before a later scene samples them. */
     DrawLayerMaps();
@@ -662,15 +685,18 @@ void Port_GpuRenderer_DrawFrame(void) {
     const int my = (sWideOn || PortWide_MarginY() > 0) ? PortWide_MarginY() : 0;
     float baseX, baseY, displayScale;
     PortGpuVita_FrameRect(&baseX, &baseY, &displayScale);
-    VitaGxm_BeginDisplayScene();
-    VitaGxm_FillRect(0.0f, 0.0f, (float)VITA_GXM_DISPLAY_W, (float)VITA_GXM_DISPLAY_H, kBlack);
-    VitaGxmState s = VitaGxm_PlainState(&sCanvas.tex);
-    s.alphaRef = 0.0f;
-    VitaGxm_SetState(&s);
     const float cx = (float)(CANVAS_FX - mx), cy = (float)(CANVAS_FY - my);
     const float cw = (float)(240 + 2 * mx), ch = (float)(160 + 2 * my);
+    /* Before the display scene: SHARP draws a scene of its own. */
+    const VitaGxmScaled pic =
+        VitaGxm_PrepareScaled(&sCanvas.tex, CANVAS_W, CANVAS_H, cx, cy, cw, ch, displayScale, StyleFilter());
+    VitaGxm_BeginDisplayScene();
+    VitaGxm_FillRect(0.0f, 0.0f, (float)VITA_GXM_DISPLAY_W, (float)VITA_GXM_DISPLAY_H, kBlack);
+    VitaGxmState s = VitaGxm_PlainState(pic.tex);
+    s.alphaRef = 0.0f;
+    VitaGxm_SetState(&s);
     VitaGxm_Rect(baseX - (float)mx * displayScale, baseY - (float)my * displayScale, cw * displayScale,
-                 ch * displayScale, cx / CANVAS_W, cy / CANVAS_H, (cx + cw) / CANVAS_W, (cy + ch) / CANVAS_H);
+                 ch * displayScale, pic.u0, pic.v0, pic.u1, pic.v1);
     if (textX2) {
         /* The text left out of the canvas (textX2), twice the GBA's size. The HUD in the view's
          * corners as at the other sizes: energy and ammo (GBA x < 176) from its left edge, the
@@ -679,20 +705,32 @@ void Port_GpuRenderer_DrawFrame(void) {
         const float viewL = baseX - (float)mx * displayScale, viewT = baseY - (float)my * displayScale;
         const float viewR = viewL + cw * displayScale;
         const float frameCx = baseX + 120.0f * displayScale, frameCy = baseY + 80.0f * displayScale;
+        /* HUD pieces above the GBA's top row (a minimap sprite at y -6) stay hidden there; at X2
+         * they would show above a view that does not reach the screen's top (ORIGINAL). */
+        bool hudClip = false;
         for (int oi = 0; oi < sDrawOrderCount; ++oi) {
             const DrawItem* item = &sDrawItems[sDrawOrder[oi]];
             if (!item->screenFixed) continue;
             if (item->isHud) {
+                if (!hudClip) {
+                    VitaGxm_Clip(0, (int)viewT, VITA_GXM_DISPLAY_W, VITA_GXM_DISPLAY_H, true);
+                    hudClip = true;
+                }
                 const VitaGxmState hs = ItemState(item->img.tex, 0, false);
                 VitaGxm_SetState(&hs);
                 ItemQuad(item, item->x < 176.0f ? viewL : viewR - 240.0f * ts, viewT, ts, 240.0f);
             } else {
+                if (hudClip) {
+                    VitaGxm_ClipNone();
+                    hudClip = false;
+                }
                 const VitaGxmState ts2 = ItemState(item->img.tex, item->gpuFx, item->blendAlpha);
                 VitaGxm_SetState(&ts2);
                 ItemQuad(item, frameCx - 120.0f * ts, frameCy - 80.0f * ts, ts, 1e9f);
             }
             ++drawCount;
         }
+        if (hudClip) VitaGxm_ClipNone();
     }
     VitaGxm_Flush();
     /* The display scene stays open: the frontend closes it (VitaGxm_EndDisplay). */
