@@ -432,8 +432,18 @@ picture identical.
      148/150. The pairs left are the ones the Vita found, the same frames (the intro ship over
      the fire, the close-up's white arc, f000900 / f001800 of the escape): the common half's
      blending, "Open questions".
-   - Not done: the Steam Deck (no SSH access from this PC yet; the build is 32-bit, so it needs
-     the i386 SDL2 and Mesa of the Steam runtime); Ridley in space's WIDE ship ghost
+   - Steam Deck (2026-12-17, SSH `deck@192.168.1.141` with this PC's key, Game Mode running):
+     SteamOS has 32-bit Mesa (radeonsi) and glibc in `/usr/lib32` but no 32-bit SDL2, so the
+     test folder `~/mzm-pc-gl-test` carries Ubuntu 24.04's i386 `libSDL2-2.0.so.0` and the seven
+     libraries it needs that `/usr/lib32` lacks (libsamplerate, libXcursor, libXi, libXrandr,
+     libXrender, libxkbcommon, libdecor), run with `LD_LIBRARY_PATH=lib DISPLAY=:0`; nothing
+     installed on the system. Headless trace identical to the PC's; GL 4.6 radeonsi; full screen
+     1280x800: walk ORIGINAL X5 at 59.7 fps, draw + read-back 2.3 ms, 43/43 pairs within one
+     level; Kraid in WIDE X4 (320x200 GBA px) 59.7 fps, draw 2.6 ms, collect 0.2 ms (the PPU
+     takes 1.6 ms a frame there). Not seen on the screen itself: gamescope shows Steam's focused
+     app, the frames were checked through the pairs. A real Deck package (a launcher Steam can
+     add as a non-Steam game, the libraries bundled) is still to do.
+   - Not done: Ridley in space's WIDE ship ghost
      (`src/cutscenes/ridley_in_space.c`, `__3DS__ || __vita__ || __WIIU__`) is not on for the PC.
 
 ## Next
@@ -445,8 +455,8 @@ a WIDE + AI scene picture (record them on the PC with `--record`, or warp a save
 
 Step 7: run the Wii U build on the console (see its "Left for the console" list).
 
-Step 8: run the PC build on a Steam Deck (1280x800, Game Mode through Steam); the Ridley in space
-WIDE ship ghost for the PC.
+Step 8: a Steam Deck package (launcher + the i386 libraries, added to Steam as a non-Steam game)
+and a look at it in Game Mode; the Ridley in space WIDE ship ghost for the PC.
 
 Releases for the Vita (done, not yet run on GitHub): `build-release.yml` has a `build-vita`
 job (image `vitasdk/vitasdk:2026.08`, as the owner's RSDKv5-vita) and the `vita-vX.Y.Z`

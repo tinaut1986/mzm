@@ -216,6 +216,12 @@ WIDE `-gpu-wide.ppm`); `compare_shot_pairs.py DIR` compares them in the GBA's 5-
     --shot-pairs 60 /tmp/pairs && python3 compare_shot_pairs.py /tmp/pairs --tolerance 1
 ```
 
+On a Steam Deck the Linux build runs at 60 fps with the GPU (2.3-2.6 ms a frame, WIDE X4
+included). SteamOS has the 32-bit Mesa and glibc in `/usr/lib32` but no 32-bit SDL2: put
+Ubuntu's i386 `libSDL2-2.0.so.0` and the libraries `ldd` reports missing (libsamplerate,
+libXcursor, libXi, libXrandr, libXrender, libxkbcommon, libdecor) in a `lib` folder next to
+`mzm-linux` and start it with `LD_LIBRARY_PATH=lib ./mzm-linux --fullscreen --layout game-only`.
+
 Every 10 seconds the log has the frame rate and where the time goes (`logic`, the game and
 collecting the GPU frame; `GPU draw`, read-back included; `present`). The GPU's frames leave the
 trace's picture checksum at 0 (`--gpu --trace`); the game's state is the same either way.
