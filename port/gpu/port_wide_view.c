@@ -62,6 +62,7 @@ enum {
 #define PORT_WIDE_PLAY_STYLES 1
 #define PORT_WIDE_DYNAMIC 1
 extern void PortPc_WideMargins(int style, int* mx, int* my);
+extern bool Port_GpuRenderer_IsActive(void);
 enum {
     STYLE_PIXEL_PERFECT_SMALLER = 3,
     STYLE_PIXEL_PERFECT_SMALLEST = 4,
@@ -136,6 +137,8 @@ int PortWide_DisplayStyle(void) {
 int PortWide_MarginX(void) {
     if (!ViewActive()) return 0;
 #ifdef PORT_WIDE_DYNAMIC
+    /* None while the PPU draws (--ppu, F5): it has no margins to show them in. */
+    if (!Port_GpuRenderer_IsActive()) return 0;
     int mx, my;
     PortPc_WideMargins(PortWide_DisplayStyle(), &mx, &my);
     return mx;
@@ -154,6 +157,8 @@ int PortWide_MarginX(void) {
 int PortWide_MarginY(void) {
     if (!ViewActive()) return 0;
 #ifdef PORT_WIDE_DYNAMIC
+    /* None while the PPU draws (--ppu, F5): it has no margins to show them in. */
+    if (!Port_GpuRenderer_IsActive()) return 0;
     int mx, my;
     PortPc_WideMargins(PortWide_DisplayStyle(), &mx, &my);
     return my;
