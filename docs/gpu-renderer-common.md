@@ -236,8 +236,9 @@ picture identical.
      sprite.c, particle.c, projectile_util.c, pause_screen.c), the frame reset and the
      keep-alive in the margins. They now build on every port (`PORT_NATIVE`); the keep-alive
      does nothing where no GPU frame is drawn (`Port_WideMarginSubPixelX/Y` are 0), so the
-     PC replays stay identical. Ridley in space's WIDE ship is `__3DS__ || __vita__` (it
-     moves how the ship is drawn, which the Wii U's PPU must not see). And the tags only
+     PC replays stay identical. Ridley in space's WIDE ship is `__3DS__ || __vita__ || __WIIU__ ||
+     PORT_PC_GL` (it moves how the ship is drawn; it starts only when `PortWide_MarginX/Y` are
+     not 0, and on the PC they are 0 while the PPU draws, so the traces stay identical). And the tags only
      reach the renderer through `Port_Wide_MergeTags`, which the 3DS calls from its OAM
      merge (port_bios.c); `platform_pc.c` now passes the live tags before each GPU frame.
      Debugging aid: with WIDE the shot pairs also write `fNNNNNN-gpu-wide.ppm` (the whole
@@ -441,10 +442,19 @@ picture identical.
      1280x800: walk ORIGINAL X5 at 59.7 fps, draw + read-back 2.3 ms, 43/43 pairs within one
      level; Kraid in WIDE X4 (320x200 GBA px) 59.7 fps, draw 2.6 ms, collect 0.2 ms (the PPU
      takes 1.6 ms a frame there). Not seen on the screen itself: gamescope shows Steam's focused
-     app, the frames were checked through the pairs. A real Deck package (a launcher Steam can
-     add as a non-Steam game, the libraries bundled) is still to do.
-   - Not done: Ridley in space's WIDE ship ghost
-     (`src/cutscenes/ridley_in_space.c`, `__3DS__ || __vita__ || __WIIU__`) is not on for the PC.
+     app, the frames were checked through the pairs.
+   - Deck package (`platform/pc/steamdeck/`): `make_package.sh` builds the folder (binary,
+     `mzm-deck.sh` launcher, the i386 libraries), deployed as `/home/deck/mzm-deck`; sound
+     works through pulseaudio, 59.9 fps. `steam-art/add_to_steam.sh` adds it to Steam as a
+     non-Steam game with library art (`make_art.py`: logo cut out of the title screen as the
+     difference of two WIDE + AI frames, the scenery at whole scales, "PC PORT" plate and the
+     Tinaut1986 credit; icon = the Vita bubble). Steam is shut down and the shortcut written
+     before the session's restarted Steam reads it; shortcuts.vdf and grid/ are backed up
+     first. Done on the Deck 2026-12-17 (app id 2456964533): it shows in Game Mode with its art.
+   - Ridley in space's WIDE ship ghost is on for the PC too (WIDE + AI pairs of
+     `eu_cutscene_ridley_in_space`: the ship leaves through the margins, the ship seen from the
+     front no longer waits in plain view); its replay trace identical to before.
+   - From the branch, the 3DS (prod CIA), the Vita (VPK) and the Wii U (WUHB) still build.
 
 ## Next
 
@@ -455,8 +465,9 @@ a WIDE + AI scene picture (record them on the PC with `--record`, or warp a save
 
 Step 7: run the Wii U build on the console (see its "Left for the console" list).
 
-Step 8: a Steam Deck package (launcher + the i386 libraries, added to Steam as a non-Steam game)
-and a look at it in Game Mode; the Ridley in space WIDE ship ghost for the PC.
+Step 8, what is left: play it on the Deck in Game Mode (the controller template, the feel of
+the WIDE styles at 1280x800); a Steam Input template shipped with the shortcut if "Gamepad"
+is not right.
 
 Releases for the Vita (done, not yet run on GitHub): `build-release.yml` has a `build-vita`
 job (image `vitasdk/vitasdk:2026.08`, as the owner's RSDKv5-vita) and the `vita-vX.Y.Z`

@@ -221,6 +221,10 @@ included). SteamOS has the 32-bit Mesa and glibc in `/usr/lib32` but no 32-bit S
 Ubuntu's i386 `libSDL2-2.0.so.0` and the libraries `ldd` reports missing (libsamplerate,
 libXcursor, libXi, libXrandr, libXrender, libxkbcommon, libdecor) in a `lib` folder next to
 `mzm-linux` and start it with `LD_LIBRARY_PATH=lib ./mzm-linux --fullscreen --layout game-only`.
+`steamdeck/make_package.sh` builds that folder with a launcher (`mzm-deck.sh`), and its
+`steam-art/add_to_steam.sh`, run on the Deck, adds it to Steam as a non-Steam game with library
+art (`steamdeck/make_art.py` makes the PNGs; `install_steam_shortcut.py` backs up
+`shortcuts.vdf` and `grid/` first).
 
 Every 10 seconds the log has the frame rate and where the time goes (`logic`, the game and
 collecting the GPU frame; `GPU draw`, read-back included; `present`). The GPU's frames leave the
