@@ -280,7 +280,7 @@ static int AudioThreadMain(void* data) {
 }
 #endif
 
-#ifdef __vita__
+#if defined(__vita__) || defined(PORT_PC_NET)
 /* The RetroAchievements unlock sting (port_ra_unlock_sound_data.c, as on the 3DS, where it plays on
  * its own NDSP channel): added on top of the engine's frames on their way to the card, so the
  * game's own jingles never duck it. The position is in source frames, 24.8 fixed point; -1 is
@@ -356,7 +356,7 @@ static void DrainRing(void) {
             const unsigned int index = read % MZM_AUDIO_RING_FRAMES;
             unsigned int run = write - read;
             if (run > MZM_AUDIO_RING_FRAMES - index) run = MZM_AUDIO_RING_FRAMES - index;
-#ifdef __vita__
+#if defined(__vita__) || defined(PORT_PC_NET)
             MixRaSting((int16_t*)&gMzmAudioRing[index * 2], run, sDeviceRate);
 #endif
 #ifdef AUDIO_DEVICE_RATE

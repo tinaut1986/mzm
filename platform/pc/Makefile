@@ -177,10 +177,10 @@ CFLAGS := $(ARCH_FLAGS) $(OPT_FLAGS) -g -fcommon -fno-omit-frame-pointer \
 PC_VERSION := $(shell git -C $(ROOT) rev-parse --short HEAD 2>/dev/null || echo unknown)
 PORT_VERSION := PC-$(PC_VERSION)
 
-ifneq ($(filter wiiu vita,$(OS_TARGET)),)
-# The Wii U and the Vita update themselves (port_updater_console.c), so they carry a release
+ifneq ($(filter wiiu vita linux,$(OS_TARGET)),)
+# The Wii U, the Vita and Linux (the Steam Deck package) update themselves (port_updater_console.c), so they carry a release
 # version as the 3DS does (platform/3ds/Makefile): its release tag, vX.Y.Z (every platform)
-# or <console>-vX.Y.Z (wiiu-vX.Y.Z, vita-vX.Y.Z; one version counter for all,
+# or <console>-vX.Y.Z (wiiu-vX.Y.Z, vita-vX.Y.Z, linux-vX.Y.Z; one version counter for all,
 # docs/release-notes/README.md), else <release branch>-dev+<hash>. CHANNEL=beta marks a
 # beta (the CI).
 WIIU_TAG := $(patsubst $(OS_TARGET)-%,%,$(firstword $(filter v% $(OS_TARGET)-v%,$(shell git -C $(ROOT) tag --points-at HEAD 2>/dev/null))))
@@ -194,7 +194,8 @@ else
   endif
 endif
 CHANNEL ?=
-WIIU_DEFS := -DUPDATER_PLATFORM=\"$(OS_TARGET)\" -DUPDATER_ASSET_SUFFIX=\".$(if $(filter vita,$(OS_TARGET)),vpk,wuhb)\" \
+WIIU_DEFS := -DUPDATER_PLATFORM=\"$(OS_TARGET)\" \
+	-DUPDATER_ASSET_SUFFIX=\".$(if $(filter vita,$(OS_TARGET)),vpk,$(if $(filter linux,$(OS_TARGET)),tar.gz,wuhb))\" \
 	$(if $(filter beta,$(CHANNEL)),-DMZM_PORT_BETA=1) $(if $(VITA_TITLE_ID),-DVITA_TITLE_ID=\"$(VITA_TITLE_ID)\")
 endif
 
@@ -318,16 +319,41 @@ SRCS_UI += $(addprefix $(ROOT)/port/gpu/, port_gpu_collect.c port_stereo_depth.c
 # the PS Vita applies the mapping; the other builds link them for the UI's settings.
 SRCS_UI += $(addprefix $(ROOT)/port/, port_input.c port_auto_bomb.c port_auto_space_jump.c port_charge_pull.c)
 
-# Save states on the Vita: the 3DS's code (docs/3ds-save-states.md); the table of the decomp's
-# globals is filled in after the link (tools/gen_state_vars.py, the $(ELF) rule).
-ifeq ($(OS_TARGET),vita)
+# Save states on the Vita and on Linux: the 3DS's code (docs/3ds-save-states.md); the table of
+# the decomp's globals is filled in after the link (tools/gen_state_vars.py, the $(ELF) /
+# $(TARGET) rule). Linux brackets the globals with linux/save-state-brackets.ld, added to ld's
+# own script; the screenshot is the software PPU's (port_state_thumb_soft.c).
+ifneq ($(filter vita linux,$(OS_TARGET)),)
 SRCS_UI += $(addprefix $(ROOT)/platform/3ds/source/, port_save_state.c port_state_vars.c \
 	port_state_ptrs.c port_state_blob.c)
+CPPFLAGS += -DPORT_PC_STATES
+endif
+ifeq ($(OS_TARGET),linux)
+OS_SRCS += $(CURDIR)/source/port_state_thumb_soft.c
+LDFLAGS += -Wl,-T,$(CURDIR)/linux/save-state-brackets.ld
 endif
 
-# RetroAchievements on the Vita: the 3DS's module (its network, keyboard and toast have a Vita
-# side in the same file) over the vendored rcheevos (third_party/rcheevos/VERSION.txt).
-ifeq ($(OS_TARGET),vita)
+# Linux's network (PORT_PC_NET): RetroAchievements and the updater (port_updater_console.c, the
+# Steam Deck package's .tar.gz) over libcurl, opened at run time (source/pc_net.c), so nothing
+# more is linked: only its headers are needed to build. No 32-bit libcurl-dev sits beside the
+# 64-bit one, and curl's headers are the same for both, so they are copied out of wherever the
+# system has them, away from the 64-bit include folder.
+ifeq ($(OS_TARGET),linux)
+CURL_HEADERS ?= $(firstword $(wildcard /usr/include/curl /usr/include/x86_64-linux-gnu/curl /usr/include/i386-linux-gnu/curl))
+ifeq ($(CURL_HEADERS),)
+$(error No curl headers (libcurl4-openssl-dev); set CURL_HEADERS to the folder of curl/curl.h)
+endif
+$(shell mkdir -p $(BUILD)/curl-include && cp -r $(CURL_HEADERS) $(BUILD)/curl-include/)
+CPPFLAGS += -DPORT_PC_NET -I$(BUILD)/curl-include
+OS_SRCS += $(CURDIR)/source/pc_net.c $(CURDIR)/source/port_updater_console.c
+SRCS_UI += $(ROOT)/platform/3ds/source/port_updater_parse.c
+LDFLAGS += -ldl
+endif
+
+# RetroAchievements on the Vita and on Linux: the 3DS's module (its network, keyboard and toast
+# have a Vita and a PC side in the same file) over the vendored rcheevos
+# (third_party/rcheevos/VERSION.txt).
+ifneq ($(filter vita linux,$(OS_TARGET)),)
 RCHEEVOS := $(ROOT)/third_party/rcheevos
 SRCS_UI += $(addprefix $(ROOT)/platform/3ds/source/, port_retroachievements_3ds.c port_ra_iwram_map.c \
 	port_ra_badges_data.c port_ra_unlock_sound_data.c) \
@@ -437,9 +463,12 @@ $(TARGET): $(BUILD)/eboot.bin $(BUILD)/param.sfo $(VITA_ASSETS) $(BUILD)/helper/
 else
 all: $(TARGET)
 
-$(TARGET): $(OBJS)
+$(TARGET): $(OBJS) $(if $(filter linux,$(OS_TARGET)),$(CURDIR)/linux/save-state-brackets.ld)
 	@echo "Linking $(OS_TARGET): $@"
-	@$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(LDFLAGS)
+	@$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $(OBJS) $(LDFLAGS)
+ifeq ($(OS_TARGET),linux)
+	@python3 $(ROOT)/tools/gen_state_vars.py $@ --nm nm --readelf readelf
+endif
 ifeq ($(OS_TARGET),windows)
 	@cp $(SDL2_MINGW)/bin/SDL2.dll $(CURDIR)/SDL2.dll
 endif

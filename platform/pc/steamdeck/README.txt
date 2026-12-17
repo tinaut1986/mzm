@@ -18,3 +18,10 @@ START closes. L1 + R1 + SELECT switches GPU / software renderer.
 The save is mzm.sav in this folder, the settings mzm-pc.ini (WIDE at PIXEL
 PERFECT X4 the first time), the log mzm-log.txt. Options in OPTIONS in
 mzm-deck.sh win over mzm-pc.ini.
+
+Save states: the SAVE STATES tab in the options (mzm-pc-data/states/).
+RetroAchievements: OPTIONS > RETROACHIEVEMENTS > LOG IN; type the user and
+the password (STEAM + X shows the keyboard). Only a token is kept.
+Updates: UPDATES in the options; the game downloads the new package and,
+after RESTART, mzm-deck.sh puts it in place and starts it again. Start the
+game through mzm-deck.sh (as Steam does) for this to work.

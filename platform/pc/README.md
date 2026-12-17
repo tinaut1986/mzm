@@ -214,6 +214,32 @@ The buttons go through the mapping by slot (`port/port_input.c`), as on the 3DS 
 The right stick is the 3DS's C-stick (OPTIONS > CONTROLS > C-STICK). L1 + R1 + SELECT switches
 between the GPU and the PPU, L1 + R1 + START cycles the aspect.
 
+### Save states, RetroAchievements and updates (Linux)
+
+The Linux build (the Steam Deck package) has three more things from the consoles, only in a run
+someone plays (the same runs that use `mzm-pc.ini`): replays, traces and pictures never see
+them, so the traces stay the same. Their files go to `mzm-pc-data/`, in the folder the game is
+started from (next to `mzm.sav`). The Windows build has none of them yet.
+
+- **Save states**, as on the PS Vita: the SAVE STATES tab, with slots and a picture of each.
+  `mzm-pc-data/states/`. The variables are found by name after the link
+  (`tools/gen_state_vars.py`), between the brackets `linux/save-state-brackets.ld` puts around
+  the game's data and bss.
+- **RetroAchievements** (rcheevos, as on the 3DS and the Vita): OPTIONS > RETROACHIEVEMENTS.
+  The login asks for the user and the password in a box drawn over the game (a keyboard, or on
+  the Steam Deck STEAM + X for the on-screen one); only the token is kept, in `mzm-pc.ini`.
+  Achievement notices are drawn at the top of the window.
+- **Updates**, as on the Wii U and the Vita: UPDATES checks the GitHub releases, takes the
+  general tags (`vX.Y.Z`) and the Linux ones (`linux-vX.Y.Z`), and downloads the package
+  (`.tar.gz`) to `mzm-pc-data/update/` (a `.part` until it is complete). RESTART saves and quits
+  with code 42; `steamdeck/mzm-deck.sh` unpacks the update over the folder and starts the game
+  again. Only a game started by `mzm-deck.sh` (it sets `MZM_PACKAGE`) downloads.
+  `tools/update-mock-server.py --tarball` serves a fake release to try it.
+
+These use libcurl, opened at run time (`libcurl.so.4`, which SteamOS has): without it there are
+no achievements or updates, and the rest works. Building needs the curl headers
+(`libcurl4-openssl-dev`; `CURL_HEADERS=` to point elsewhere).
+
 ### GPU renderer and WIDE
 
 In a window the game is drawn by the common GPU renderer (`port/gpu`, the half every console

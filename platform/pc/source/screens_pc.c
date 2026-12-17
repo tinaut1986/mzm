@@ -617,6 +617,37 @@ static void DrawBottom(ScreenWindow* sw, const uint32_t* bottom) {
     SDL_RenderCopy(sw->renderer, sw->bottom, NULL, &sw->bottomRect);
 }
 
+#ifdef PORT_PC_NET
+/* A RetroAchievements unlock (port_retroachievements_3ds.c), over the game and the overlay in the
+ * main window, at the window's whole scale of the 3DS's bottom-screen size: the box takes the
+ * share of the width it has on the Vita. Its rects come through Screens_FillOverlayRect. */
+static SDL_Renderer* sOverlayRenderer;
+
+void Screens_FillOverlayRect(float x, float y, float w, float h, uint32_t color) {
+    const SDL_FRect rect = { x, y, w, h };
+    if (!sOverlayRenderer) return;
+    SDL_SetRenderDrawColor(sOverlayRenderer, (Uint8)color, (Uint8)(color >> 8), (Uint8)(color >> 16), (Uint8)(color >> 24));
+    SDL_RenderFillRectF(sOverlayRenderer, &rect);
+}
+
+static void DrawToast(ScreenWindow* sw) {
+    extern bool Port_RA_ToastActive(void);
+    extern void Port_RA_RenderToastOverlayPc(float screenW, float scale);
+    int w = 0, h = 0, scale;
+    if (sw != &sMain || !Port_RA_ToastActive()) return;
+    if (SDL_GetRendererOutputSize(sw->renderer, &w, &h) != 0 || w <= 0) return;
+    scale = w / 320;
+    if (scale < 1) scale = 1;
+    sOverlayRenderer = sw->renderer;
+    SDL_SetRenderDrawBlendMode(sw->renderer, SDL_BLENDMODE_BLEND);
+    Port_RA_RenderToastOverlayPc((float)w, (float)scale);
+    SDL_SetRenderDrawBlendMode(sw->renderer, SDL_BLENDMODE_NONE);
+    sOverlayRenderer = NULL;
+}
+#else
+static void DrawToast(ScreenWindow* sw) { (void)sw; }
+#endif
+
 static void PresentWindow(ScreenWindow* sw, bool second, const uint32_t* top, const uint32_t* bottom) {
     if (!sw->window) return;
     PlaceRects(sw, second);
@@ -638,6 +669,7 @@ static void PresentWindow(ScreenWindow* sw, bool second, const uint32_t* top, co
         SDL_RenderCopy(sw->renderer, sw->top, NULL, &sw->topRect);
     }
     DrawBottom(sw, bottom);
+    DrawToast(sw);
     if (sReadbackWindow == (second ? 1 : 0)) Readback(sw);
     SDL_RenderPresent(sw->renderer);
 }
@@ -722,6 +754,7 @@ void Screens_PresentGame(const uint32_t* pixels, int w, int h, int mx, int my, c
         SDL_RenderSetClipRect(sw->renderer, NULL);
     }
     DrawBottom(sw, bottom);
+    DrawToast(sw);
     if (sReadbackWindow == 0) Readback(sw);
     SDL_RenderPresent(sw->renderer);
     PresentWindow(&sSecond, true, NULL, bottom);

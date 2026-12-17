@@ -2,7 +2,9 @@
 # Builds the Steam Deck folder (mzm-deck/) from the Linux build, in WSL: the binary, the
 # launcher and Ubuntu's i386 SDL2 with the libraries SteamOS's /usr/lib32 lacks (checked on a
 # Deck with SteamOS on 2026-12-17). No ROM: the player copies theirs in.
-#   cd platform/pc && make && steamdeck/make_package.sh [OUT_DIR]
+#   cd platform/pc && make && steamdeck/make_package.sh [OUT_DIR [TARBALL]]
+# With TARBALL it also writes the folder as a .tar.gz (one top folder, mzm-deck/): the release
+# asset the game's updater downloads (mzm-linux-vX.Y.Z.tar.gz; mzm-deck.sh unpacks it).
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${1:-$HERE/../build/mzm-deck}"
@@ -18,4 +20,8 @@ done
 mkdir -p "$OUT/steam-art"
 cp "$HERE"/art/*.png "$HERE/install_steam_shortcut.py" "$HERE/add_to_steam.sh" "$OUT/steam-art/"
 chmod +x "$OUT/steam-art/add_to_steam.sh"
+if [ -n "$2" ]; then
+    tar -czf "$2" --owner=0 --group=0 -C "$(dirname "$OUT")" "$(basename "$OUT")"
+    echo "$2"
+fi
 echo "$OUT"

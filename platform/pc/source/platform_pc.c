@@ -90,6 +90,7 @@ void PlatformPc_TakeRenderMs(double* collectMs, double* ppuMs, unsigned* gpuFram
 
 static bool sHeadless = false;
 static bool sQuit = false;
+volatile int gPlatformPcInterrupted;
 static u16 sFrameKeys = 0;     /* keys the game sees this frame */
 static uint32_t sFrame = 0;    /* frames finished so far; the current one is sFrame */
 static bool sRenderEveryFrame = false;
@@ -200,6 +201,7 @@ void Platform_PC_ScanlineTick(void) {
 
 u16 Platform_PC_PollKeys(void) {
     const u16 liveKeys = Frontend_Poll(&sQuit);
+    if (gPlatformPcInterrupted) sQuit = true;
     if (Frontend_TakeLayoutChanged()) sBottomValid = false;
     Frontend_PumpTouch();
     if (BottomActive()) {
@@ -410,7 +412,7 @@ void Platform_PC_AfterVBlank(void) {
 #endif
     if (sRenderEveryFrame && !gpuFrame) RenderFrame();
 #endif
-#ifdef __vita__
+#if defined(__vita__) || defined(PORT_PC_NET)
     /* RetroAchievements (port_retroachievements_3ds.c), once per game frame as agbmain does on the
      * 3DS; its session pump runs in the UI's tick while the overlay is open. */
     {
@@ -478,6 +480,7 @@ void Platform_PC_AfterVBlank(void) {
     Audio_PC_GameLock();
     while (sWindowOpen && Frontend_HoldsGame() && !Port_SaveState_IsBusy() && !sQuit) {
         (void)Frontend_Poll(&sQuit);
+        if (gPlatformPcInterrupted) sQuit = true;
         if (Frontend_TakeLayoutChanged()) sBottomValid = false;
         Frontend_PumpTouch();
         if (Frontend_ShowsBottom()) RenderBottom();

@@ -48,6 +48,7 @@ extern void PortServicesPc_LoadConfig(void); /* port_services_pc.c */
 extern void PortServicesPc_ApplyCommandLine(void);
 extern bool PortServicesPc_SavedFullscreen(void);
 extern bool PortServicesPc_SavedGpu(void);
+extern volatile int gPlatformPcInterrupted; /* platform_pc.c */
 extern void Port_Config_Save(void);
 extern int Port_Config_GetCstickMode(void);
 #include "port_input.h"
@@ -185,7 +186,9 @@ bool Frontend_Open(int scale, int layout) {
 #endif
 #ifdef PORT_PC_GL
     if (gPcOptions.gpu) StartGpu();
-    sGpuWanted = sGpuStarted && Port_GpuRenderer_IsActive();
+    /* What the file keeps is the player's choice: not a GPU that failed to start this once, nor a
+     * --gpu / --ppu given for this run. */
+    sGpuWanted = (gPcOptions.settingsPath && gPcOptions.gpuChoice >= 0) ? PortServicesPc_SavedGpu() : gPcOptions.gpu;
     SayDisplay();
     if (gPcOptions.settingsPath) printf("[PC] Settings: %s\n", gPcOptions.settingsPath);
 #endif
@@ -462,6 +465,92 @@ static uint16_t GameKeys(unsigned pad) {
     return keys;
 }
 
+#ifdef PORT_PC_NET
+#include "port_draw2d.h"
+#include "port_updater_3ds.h"
+
+static const uint32_t* sLastTop; /* the last game picture presented (NULL: the GPU's) */
+
+/* A line typed by the player (the RetroAchievements login, port_retroachievements_3ds.c), in a box
+ * that takes the bottom screen's place until it is answered: the keyboard types (on a Steam Deck,
+ * Steam + X brings up Steam's keyboard), Enter or START accepts, Esc or B cancels, Ctrl+V pastes.
+ * Called from the UI between frames; the game waits meanwhile. */
+bool Frontend_Pc_TextInput(const char* title, const char* initial, bool password, char* out, size_t cap) {
+    static uint32_t sBox[320 * 240];
+    char text[128];
+    bool done = false, accepted = false, quit = false;
+    if (!sOpen || cap < 2) return false;
+    snprintf(text, sizeof(text), "%s", initial ? initial : "");
+    SDL_StartTextInput();
+    while (!done) {
+        SDL_Event ev;
+        if (gPlatformPcInterrupted) quit = done = true;
+        while (SDL_PollEvent(&ev)) {
+            size_t len = strlen(text);
+            switch (ev.type) {
+                case SDL_QUIT:
+                    quit = done = true;
+                    break;
+                case SDL_WINDOWEVENT:
+                    if (Screens_HandleEvent(&ev)) quit = done = true;
+                    break;
+                case SDL_TEXTINPUT:
+                    for (const char* c = ev.text.text; *c; ++c)
+                        if (*c >= 0x20 && *c < 0x7F && len + 1 < sizeof(text) && len + 1 < cap) {
+                            text[len++] = *c;
+                            text[len] = '\0';
+                        }
+                    break;
+                case SDL_KEYDOWN:
+                    if (ev.key.keysym.scancode == SDL_SCANCODE_BACKSPACE && len > 0) text[len - 1] = '\0';
+                    else if (ev.key.keysym.scancode == SDL_SCANCODE_RETURN || ev.key.keysym.scancode == SDL_SCANCODE_KP_ENTER)
+                        accepted = done = true;
+                    else if (ev.key.keysym.scancode == SDL_SCANCODE_ESCAPE)
+                        done = true;
+                    else if (ev.key.keysym.scancode == SDL_SCANCODE_V && (ev.key.keysym.mod & KMOD_CTRL)) {
+                        char* clip = SDL_GetClipboardText();
+                        for (const char* c = clip; c && *c; ++c)
+                            if (*c >= 0x20 && *c < 0x7F && len + 1 < sizeof(text) && len + 1 < cap) {
+                                text[len++] = *c;
+                                text[len] = '\0';
+                            }
+                        SDL_free(clip);
+                    }
+                    break;
+                case SDL_CONTROLLERDEVICEADDED:
+                    if (!sController) sController = SDL_GameControllerOpen(ev.cdevice.which);
+                    break;
+                case SDL_CONTROLLERBUTTONDOWN:
+                    if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_START) accepted = done = true;
+                    else if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_B) done = true;
+                    else if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_X && len > 0) text[len - 1] = '\0';
+                    break;
+                default:
+                    break;
+            }
+        }
+        Draw2D_SoftBegin(sBox, 320, 240, 320, Draw2D_Color32(0, 0, 0, 255));
+        Port_BottomUI_RenderTextEntry(title, text, password, "ENTER OR START: OK    ESC OR B: CANCEL",
+                                      "STEAM DECK: STEAM + X SHOWS THE KEYBOARD");
+        Frontend_PresentAndPace(sLastTop, sBox);
+    }
+    SDL_StopTextInput();
+    if (accepted) snprintf(out, cap, "%s", text);
+    memset(text, 0, sizeof(text)); /* it may have held the password */
+    /* The buttons that answered are not the overlay's: held ones count as already seen. */
+    sPadPrev = sKeyboardPad | ControllerPad();
+    sComboHeld |= sPadPrev;
+    Port_BottomUI_MarkDirty();
+    if (quit) {
+        SDL_Event q;
+        memset(&q, 0, sizeof(q));
+        q.type = SDL_QUIT;
+        SDL_PushEvent(&q);
+    }
+    return accepted;
+}
+#endif
+
 uint16_t Frontend_Poll(bool* quit) {
     SDL_Event ev;
     bool toggleOverlay = false;
@@ -529,6 +618,17 @@ uint16_t Frontend_Poll(bool* quit) {
 
     /* Opening and closing the overlay. */
     if (Screens_TakeCornerTap() && !sOverlayOpen) OpenOverlay(pad);
+#ifdef PORT_PC_NET
+    {
+        /* The updater's questions (a new version, restart now?) are drawn in the overlay: it
+         * opens by itself when one comes up, as on the Vita. Once: closing it leaves the question
+         * there. */
+        static UpdaterPrompt sPrevPrompt = UPDATER_PROMPT_NONE;
+        const UpdaterPrompt prompt = Port_Updater_GetPrompt();
+        if (prompt != sPrevPrompt && prompt != UPDATER_PROMPT_NONE && !sOverlayOpen) OpenOverlay(pad);
+        sPrevPrompt = prompt;
+    }
+#endif
     if (Screens_TakeOutsideTap() && sOverlayOpen) CloseOverlay(pad);
     if (sOverlayOpen && Port_BottomUI_TakeCloseRequest()) CloseOverlay(pad); /* RESTART GAME */
     if (toggleOverlay) {
@@ -666,6 +766,9 @@ void Frontend_PresentAndPace(const uint32_t* top, const uint32_t* bottom) {
     if (!sOpen) return;
 #ifdef PORT_PC_GL
     const Uint64 presentStart = SDL_GetPerformanceCounter();
+#ifdef PORT_PC_NET
+    sLastTop = top;
+#endif
     if (!top) {
         /* No picture: the GPU renderer collected this frame (platform_pc.c) and draws it now. */
         Port_GpuRenderer_DrawFrame();

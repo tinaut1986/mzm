@@ -14,7 +14,9 @@ themselves, so the console can be pointed at this machine instead of GitHub.
 
 For the Wii U, --wuhb platform/pc/mzm-wiiu.wuhb (with or without --cia) and, in
 updater.ini next to the ROM, the same update_url line. For the PS Vita, --vpk
-platform/pc/mzm-vita.vpk and the same line in ux0:data/mzm/updater.ini. A tag can be a platform's
+platform/pc/mzm-vita.vpk and the same line in ux0:data/mzm/updater.ini. For Linux (the Steam
+Deck package), --tarball with a steamdeck/make_package.sh .tar.gz and the line in
+mzm-pc-data/updater.ini next to mzm.sav (--host 127.0.0.1 when the game runs on this machine). A tag can be a platform's
 own (--tag wiiu-v9.9.9, --tag 3ds-v9.9.9; docs/release-notes/README.md) to check
 that the other console ignores it.
 
@@ -65,7 +67,7 @@ def make_handler(base, files, releases, notes):
     """files: asset name -> local path (mzm-3ds.cia, mzm-wiiu.wuhb, mzm-vita.vpk). A release
     lists the assets of its platform: a 3ds- tag only the CIA, a wiiu- tag only the WUHB, a
     vita- tag only the VPK; a plain vX.Y.Z tag all of them."""
-    own = {"3ds-": ".cia", "wiiu-": ".wuhb", "vita-": ".vpk"}
+    own = {"3ds-": ".cia", "wiiu-": ".wuhb", "vita-": ".vpk", "linux-": ".tar.gz"}
 
     def assets(tag):
         prefix = next((p for p in own if tag.startswith(p)), None)
@@ -120,6 +122,8 @@ def main():
     ap.add_argument("--cia", help="CIA to serve (3DS)")
     ap.add_argument("--wuhb", help="WUHB to serve (Wii U)")
     ap.add_argument("--vpk", help="VPK to serve (PS Vita)")
+    ap.add_argument("--tarball", help="package .tar.gz to serve (Linux / Steam Deck)")
+    ap.add_argument("--host", help="the address in the download links (default: this machine's LAN one)")
     ap.add_argument("--tag", default="v9.9.9", help="stable release tag to publish")
     ap.add_argument("--beta-tag", help="also publish this tag as a prerelease (listed first)")
     ap.add_argument("--notes-file", help="text for the notes block of every release (default: a sample)")
@@ -132,14 +136,16 @@ def main():
         files["mzm-wiiu.wuhb"] = args.wuhb
     if args.vpk:
         files["mzm-vita.vpk"] = args.vpk
+    if args.tarball:
+        files["mzm-linux.tar.gz"] = args.tarball
     if not files:
-        ap.error("give --cia, --wuhb and/or --vpk")
+        ap.error("give --cia, --wuhb, --vpk and/or --tarball")
 
     notes = SAMPLE_NOTES
     if args.notes_file:
         with open(args.notes_file, encoding="utf-8") as f:
             notes = f.read().strip()
-    base = f"http://{lan_ip()}:{args.port}"
+    base = f"http://{args.host or lan_ip()}:{args.port}"
     releases = []
     if args.beta_tag:
         releases.append((args.beta_tag, True))

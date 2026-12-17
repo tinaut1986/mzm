@@ -4132,6 +4132,45 @@ static void RenderWideAiQuestion(int lang) {
                "NO", white, Draw2D_Color32(64, 22, 22, 255), Draw2D_Color32(180, 60, 60, 255));
 }
 
+/* A line being typed (the PC's RetroAchievements login, platform/pc/source/frontend_sdl.c), drawn
+ * alone on the bottom screen: the question, the text so far (a password as stars, its end when it
+ * is longer than the box) and the keys. The UI font has capitals only: the text shows in capitals
+ * and is kept as typed. */
+void Port_BottomUI_RenderTextEntry(const char* title, const char* text, bool password, const char* hint1,
+                                   const char* hint2) {
+    const uint32_t white = Draw2D_Color32(255, 255, 255, 255);
+    char line[64], upper[64];
+    size_t n = text ? strlen(text) : 0, from = 0, k = 0;
+    const size_t room = 42; /* characters that fit in the box, the cursor included */
+
+    Draw2D_Rect(0.0f, 0.0f, 0.97f, 320.0f, 240.0f, Draw2D_Color32(0, 0, 0, 255));
+    Draw2D_Rect(14.0f, 56.0f, 0.98f, 292.0f, 128.0f, Draw2D_Color32(40, 70, 120, 255));
+    Draw2D_Rect(16.0f, 58.0f, 0.99f, 288.0f, 124.0f, Draw2D_Color32(10, 14, 24, 255));
+    for (k = 0; title && title[k] && k + 1 < sizeof(upper); ++k)
+        upper[k] = (title[k] >= 'a' && title[k] <= 'z') ? (char)(title[k] - 32) : title[k];
+    upper[k] = '\0';
+    DrawTextCentered(160.0f, 68.0f, 1.0f, upper, Draw2D_Color32(255, 215, 0, 255));
+
+    Draw2D_Rect(24.0f, 92.0f, 0.991f, 272.0f, 22.0f, Draw2D_Color32(70, 130, 210, 255));
+    Draw2D_Rect(25.0f, 93.0f, 0.992f, 270.0f, 20.0f, Draw2D_Color32(4, 8, 16, 255));
+    if (n + 1 > room) from = n + 1 - room;
+    for (k = 0; from + k < n && k + 1 < sizeof(line); ++k) {
+        const char c = text[from + k];
+        line[k] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
+    }
+    line[k] = '\0';
+    if (password) {
+        /* A dot a character (the font has no star). */
+        for (size_t i = 0; i < k; ++i) Draw2D_Rect(31.0f + 6.0f * (float)i, 102.0f, 0.993f, 3.0f, 3.0f, white);
+    } else {
+        DrawText(30.0f, 100.0f, 1.0f, line, white);
+    }
+    Draw2D_Rect(30.0f + 6.0f * (float)k, 107.0f, 0.993f, 5.0f, 1.0f, white); /* the cursor */
+
+    if (hint1) DrawTextCentered(160.0f, 130.0f, 1.0f, hint1, Draw2D_Color32(190, 210, 235, 255));
+    if (hint2) DrawTextCentered(160.0f, 150.0f, 1.0f, hint2, Draw2D_Color32(130, 140, 160, 255));
+}
+
 /* A button with the pad key it answers to in a round badge at its left ("A" / "B"), as in the
  * other ports' dialogs. The label is centred in what is left of the button. */
 static void DrawKeyButton(float x, float y, float w, float h, char key, const char* label,

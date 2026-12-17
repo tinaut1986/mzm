@@ -198,9 +198,10 @@ static void InstallCrashHandler(void) {
 #endif
 
 static void HandleInterrupt(int sig) {
-    (void)sig;
-    Platform_PC_Cleanup();
-    exit(0);
+    /* The game loop quits at the end of the frame (platform_pc.c), saving as on a closed window.
+     * A second signal, or one while the game is not running frames (stuck), ends it at once. */
+    if (gPlatformPcInterrupted) _exit(128 + sig);
+    gPlatformPcInterrupted = 1;
 }
 
 /* ---- Paths ----------------------------------------------------------------------- */
@@ -685,6 +686,21 @@ int main(int argc, char** argv) {
         Port_LoadSram();
     }
 
+#ifdef PORT_PC_GL
+    /* A run someone plays: mzm-pc-data/ next to mzm.sav (save states, RetroAchievements' badges,
+     * the updater's download), RetroAchievements and the updater, as on the Vita. Never in a
+     * replay, a trace or a picture run (no settingsPath): those stay offline and alone. */
+    if (gPcOptions.settingsPath) {
+        extern int Port_Paths_Ensure(void);
+        Port_Paths_Ensure();
+#ifdef PORT_PC_NET
+        extern void Port_Updater_Init(void);
+        extern void Port_RA_Init(void);
+        Port_Updater_Init();
+        Port_RA_Init();
+#endif
+    }
+#endif
 #if defined(__WIIU__) || defined(__vita__)
     /* The self-updater's check at boot (port_updater_console.c), as the 3DS does once its
      * config is loaded. Not during a replay: a test run stays offline. */

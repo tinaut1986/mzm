@@ -8,9 +8,10 @@
  *   The PC with the GPU renderer keeps them in mzm-pc.ini next to the binary, but only for a
  *   run someone plays (gPcOptions.settingsPath, main_pc.c): a replay, a trace or a picture run
  *   never reads or writes it, so it never depends on a settings file.
- * - Save states, RetroAchievements, the updater, FTP and the DSP firmware
- *   prompt do not exist on PC: they report "not available" / idle, so the UI
- *   shows them disabled or empty instead of acting.
+ * - Save states (the Vita, Linux), RetroAchievements and the updater (the Vita, the Wii U's
+ *   updater, Linux with PORT_PC_NET) run the 3DS's code or port_updater_console.c; elsewhere,
+ *   and FTP and the DSP firmware prompt everywhere, they report "not available" / idle, so the
+ *   UI shows them disabled or empty instead of acting.
  * - The gameplay helpers (auto bomb, ...) keep their switch; the 3DS hooks
  *   that use them are not part of this build.
  *
@@ -275,7 +276,7 @@ extern bool FrontendSdl_GpuOn(void);
 bool PortServicesPc_SavedFullscreen(void) { return sPcFullscreen; }
 bool PortServicesPc_SavedGpu(void) { return sPcGpu; }
 #endif
-#ifdef __vita__
+#if defined(__vita__) || defined(PORT_PC_NET)
 static bool sRaEnabled, sRaSound = true; /* copies of RetroAchievements' switches, for the file */
 #endif
 
@@ -298,7 +299,7 @@ static const struct { const char* key; bool* value; } kBoolKeys[] = {
     { "auto_hide_hud", &sAutoHideHud }, { "hide_spoilers", &sHideSpoilers },  { "wide_ai", &sWideAi },
     { "wide_ai_asked", &sWideAiAsked }, { "auto_bomb_jump", &sAutoBomb },     { "auto_space_jump", &sAutoSpaceJump },
     { "charge_pull", &sChargePull },
-#ifdef __vita__
+#if defined(__vita__) || defined(PORT_PC_NET)
     { "ra_enabled", &sRaEnabled },      { "ra_sound", &sRaSound },
 #endif
 #ifdef PORT_PC_GL
@@ -320,7 +321,7 @@ static void ConfigSnapshot(int* out) {
     sPcFullscreen = FrontendSdl_Fullscreen();
     sPcGpu = FrontendSdl_GpuOn();
 #endif
-#ifdef __vita__
+#if defined(__vita__) || defined(PORT_PC_NET)
     sRaEnabled = Port_RA_IsEnabled();
     sRaSound = Port_RA_GetNotificationSound();
 #endif
@@ -354,7 +355,7 @@ void Port_Config_Save(void) {
     for (size_t i = 0; i < sizeof(kIntKeys) / sizeof(kIntKeys[0]); ++i) fprintf(f, "%s=%d\n", kIntKeys[i].key, *kIntKeys[i].value);
     for (size_t i = 0; i < sizeof(kBoolKeys) / sizeof(kBoolKeys[0]); ++i)
         fprintf(f, "%s=%d\n", kBoolKeys[i].key, *kBoolKeys[i].value ? 1 : 0);
-#ifdef __vita__
+#if defined(__vita__) || defined(PORT_PC_NET)
     /* The account: the name and the session token RetroAchievements gave at the login (never
      * the password). */
     fprintf(f, "ra_username=%s\nra_token=%s\n", Port_RA_GetUsername(), Port_RA_GetToken());
@@ -374,7 +375,7 @@ void PortServicesPc_LoadConfig(void) {
         char* eq = strchr(line, '=');
         if (line[0] == '#' || !eq) continue;
         *eq = '\0';
-#ifdef __vita__
+#if defined(__vita__) || defined(PORT_PC_NET)
         if (!strcmp(line, "ra_username") || !strcmp(line, "ra_token")) {
             char* value = eq + 1;
             value[strcspn(value, "\r\n")] = '\0';
@@ -408,8 +409,8 @@ void PortServicesPc_LoadConfig(void) {
     Port_AutoBomb_SetEnabled(sAutoBomb);
     Port_AutoSpaceJump_SetEnabled(sAutoSpaceJump);
     Port_ChargePull_SetEnabled(sChargePull);
-#ifdef __vita__
-    /* Port_RA_Init (frontend_vita.c, after this) logs in with the saved token when it is on. */
+#if defined(__vita__) || defined(PORT_PC_NET)
+    /* Port_RA_Init (frontend_vita.c, main_pc.c on the PC; after this) logs in with the saved token when it is on. */
     Port_RA_SetNotificationSound(sRaSound);
     Port_RA_SetEnabled(sRaEnabled);
 #endif
@@ -418,7 +419,18 @@ void PortServicesPc_LoadConfig(void) {
 #endif
     if (sLanguage >= 0) Port_Lang_Set((PortTextLanguage)sLanguage);
     if (sBottomTab >= 0 && sBottomTab < BOTTOM_TAB_COUNT) Port_BottomUI_SetTab((PortBottomTab)sBottomTab);
+#ifdef PORT_PC_GL
+    {
+        /* The window is not open yet: the snapshot would take its full screen and renderer for
+         * the file's, which frontend_sdl.c reads next (PortServicesPc_SavedGpu ...). */
+        const bool fullscreen = sPcFullscreen, gpu = sPcGpu;
+        ConfigSnapshot(sSavedConfig);
+        sPcFullscreen = fullscreen;
+        sPcGpu = gpu;
+    }
+#else
     ConfigSnapshot(sSavedConfig);
+#endif
 }
 #else
 void Port_Config_Save(void) {}
@@ -547,9 +559,9 @@ void Port_Config_ResetButtonMappingDefault(void) {
 
 /* The assists' switches: port/port_auto_bomb.c, port_auto_space_jump.c, port_charge_pull.c. */
 
-/* ---- Save states: the PS Vita has them (platform/3ds/source/port_save_state.c); not elsewhere -- */
+/* ---- Save states: the PS Vita and Linux have them (platform/3ds/source/port_save_state.c) ---- */
 
-#ifndef __vita__
+#ifndef PORT_PC_STATES
 bool Port_SaveState_Available(void) { return false; }
 void Port_SaveState_RequestScan(void) {}
 void Port_SaveState_RequestSaveNew(void) {}
@@ -573,9 +585,9 @@ void PortStateThumb_Draw(float x, float y, float w, float h, float depth) {
 }
 #endif
 
-/* ---- RetroAchievements: disabled (the Vita runs the 3DS's, port_retroachievements_3ds.c) -- */
+/* ---- RetroAchievements: disabled (the Vita and Linux run the 3DS's, port_retroachievements_3ds.c) */
 
-#ifndef __vita__
+#if !defined(__vita__) && !defined(PORT_PC_NET)
 
 static RetroAchievementSort sRaSort = RA_SORT_DEFAULT;
 static bool sRaDescending, sRaSound = true, sRaOnTop = true;
@@ -618,11 +630,11 @@ bool Port_RA_GetNotificationSound(void) { return sRaSound; }
 void Port_RA_SetNotificationSound(bool sound) { sRaSound = sound; }
 bool Port_RA_GetNotifyOnTopScreen(void) { return sRaOnTop; }
 void Port_RA_SetNotifyOnTopScreen(bool onTop) { sRaOnTop = onTop; }
-#endif /* !__vita__ */
+#endif /* !__vita__ && !PORT_PC_NET */
 
-/* ---- Updater: idle (the Wii U and the Vita have their own, port_updater_console.c) ------- */
+/* ---- Updater: idle (the Wii U, the Vita and Linux have their own, port_updater_console.c) - */
 
-#if !defined(__WIIU__) && !defined(__vita__)
+#if !defined(__WIIU__) && !defined(__vita__) && !defined(PORT_PC_NET)
 
 UpdaterPrompt Port_Updater_GetPrompt(void) { return UPDATER_PROMPT_NONE; }
 bool Port_Updater_KeptCia(void) { return false; }
@@ -642,7 +654,7 @@ bool Port_Updater_GetAuto(void) { return false; }
 void Port_Updater_SetAuto(bool enabled) { (void)enabled; }
 bool Port_Updater_GetBeta(void) { return false; }
 void Port_Updater_SetBeta(bool enabled) { (void)enabled; }
-#endif /* !__WIIU__ && !__vita__ */
+#endif /* !__WIIU__ && !__vita__ && !PORT_PC_NET */
 
 /* ---- FTP install server and DSP firmware prompt: not on PC ----------------------------- */
 

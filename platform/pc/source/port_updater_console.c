@@ -15,15 +15,28 @@
  * installer (a failure leaves the old one) and opens the game, which uninstalls the helper at
  * its next start. The same scheme as VSA's updater. If the helper cannot be
  * installed (the system installer needs an unsafe homebrew: vita-make-fself -s), the VPK stays
- * in the update folder and the message says to install it with VitaShell. */
-#if defined(__WIIU__) || defined(__vita__)
+ * in the update folder and the message says to install it with VitaShell.
+ *
+ * Linux (the Steam Deck package, PORT_PC_NET): the release's mzm-linux-vX.Y.Z.tar.gz (the
+ * package's folder: the binary, its launcher and libraries, no ROM, save or settings) is
+ * downloaded to mzm-pc-data/update/mzm-linux.tar.gz.part and renamed once whole. The game cannot
+ * swap its own binary or the launcher running it, so the launcher (steamdeck/mzm-deck.sh) does it:
+ * RESTART exits with UPDATER_RESTART_CODE, and the launcher unpacks the file over its folder and
+ * starts the new version; an update left there when the game was closed is applied at the next
+ * start. Only the package can do that: started otherwise (no MZM_PACKAGE in the environment) the
+ * game checks but does not download. libcurl is opened at run time (pc_net.c). */
+#if defined(__WIIU__) || defined(__vita__) || defined(PORT_PC_NET)
 
 #include <SDL.h>
+#ifdef PORT_PC_NET
+#include "pc_net.h"
+#else
 #include <curl/curl.h>
+#endif
 #ifdef __WIIU__
 #include <nn/ac.h>
 #include <sysapp/launch.h>
-#else
+#elif defined(__vita__)
 #include <psp2/appmgr.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
@@ -63,6 +76,12 @@
 #define UPDATER_PART_PATH WIIU_DATA_DIR "/mzm-wiiu.wuhb.part"
 #define UPDATER_OLD_PATH WIIU_DATA_DIR "/mzm-wiiu.wuhb.old"
 #define UPDATER_SETTINGS_PATH WIIU_DATA_DIR "/updater.ini"
+#elif defined(PORT_PC_NET)
+#define UPDATER_AGENT "mzm-linux-updater/"
+#define UPDATER_TAR_PATH PORT_UPDATE_DIR "/mzm-linux.tar.gz" /* steamdeck/mzm-deck.sh unpacks it */
+#define UPDATER_PART_PATH PORT_UPDATE_DIR "/mzm-linux.tar.gz.part"
+#define UPDATER_SETTINGS_PATH PORT_APP_DIR "/updater.ini"
+#define UPDATER_RESTART_CODE 42 /* the launcher: apply the update and start again */
 #else
 #ifndef VITA_TITLE_ID
 #define VITA_TITLE_ID "MZMV00001"
@@ -202,6 +221,18 @@ static void NetDown(void) {
         sNetUp = false;
     }
 }
+#elif defined(PORT_PC_NET)
+static bool NetUp(void) {
+    if (!sNetUp) sNetUp = PortPcNet_Acquire();
+    return sNetUp;
+}
+
+static void NetDown(void) {
+    if (sNetUp) {
+        PortPcNet_Release();
+        sNetUp = false;
+    }
+}
 #else
 #define VITA_NET_MEM (1024 * 1024)
 static uint8_t* sNetMem;
@@ -287,10 +318,12 @@ static int HttpGet(const char* url, const HttpSink* sink) {
     curl_easy_setopt(curl, CURLOPT_USERAGENT, UPDATER_AGENT MZM_PORT_VERSION);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
+#ifndef PORT_PC_NET
     /* No CA bundle on the console, as on the 3DS: the download is a release asset the
-     * player chose to install from this repository's page. */
+     * player chose to install from this repository's page. The PC checks with the system's. */
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+#endif
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);
@@ -668,10 +701,21 @@ static void VitaUpdaterBoot(void) {
 }
 #endif
 
+#ifdef PORT_PC_NET
+/* Started by the Steam Deck package's launcher, which applies the update (the top of this file). */
+static bool Packaged(void) { return getenv("MZM_PACKAGE") != NULL; }
+#endif
+
 static void DoInstall(void) {
     FileSink fs;
     HttpSink sink = { FileBegin, FileData, &fs };
     int rc;
+#ifdef PORT_PC_NET
+    if (!Packaged()) {
+        Fail("START IT WITH MZM-DECK.SH TO UPDATE");
+        return;
+    }
+#endif
 
     memset(&fs, 0, sizeof(fs));
     sProgress = 0;
@@ -685,7 +729,14 @@ static void DoInstall(void) {
         if (sState != UPDATER_ERROR) Fail("DOWNLOAD CUT");
         return;
     }
-#ifdef __vita__
+#ifdef PORT_PC_NET
+    /* Whole: the launcher takes it from here (RESTART, or the next start). */
+    remove(UPDATER_TAR_PATH);
+    if (rename(UPDATER_PART_PATH, UPDATER_TAR_PATH) != 0) {
+        Fail("CANNOT WRITE THE UPDATE");
+        return;
+    }
+#elif defined(__vita__)
     remove(UPDATER_VPK_PATH);
     if (rename(UPDATER_PART_PATH, UPDATER_VPK_PATH) != 0) {
         Fail("CANNOT WRITE SD");
@@ -744,10 +795,17 @@ void Port_Updater_Init(void) {
 #ifdef __vita__
     VitaUpdaterBoot();
 #endif
+#ifdef PORT_PC_NET
+    remove(UPDATER_PART_PATH); /* a download the last run did not finish */
+#endif
     LoadSettings();
     fprintf(stderr, "[UPDATER] %s, auto %d, beta %d%s%s\n", MZM_PORT_VERSION, sAuto ? 1 : 0, sBeta ? 1 : 0,
             sUrlOverride[0] ? ", from " : "", sUrlOverride);
-#ifndef PORT_WIIU_DEBUG
+#if defined(PORT_PC_NET)
+    /* Only the package can apply an update: started otherwise, UPDATES > CHECK still says what
+     * there is. */
+    if (sAuto && Packaged()) StartJob(JOB_AUTO_CHECK);
+#elif !defined(PORT_WIIU_DEBUG)
     if (sAuto) StartJob(JOB_AUTO_CHECK);
 #else
     /* A debug build (DEBUG_TOOLS=1) is a test build sent to one tester: offering them a
@@ -765,6 +823,17 @@ void Port_Updater_Install(void) {
 #ifdef __WIIU__
 /* Back to the Wii U menu: Aroma starts the new WUHB from there. */
 void Port_Updater_Restart(void) { SYSLaunchMenu(); }
+#elif defined(PORT_PC_NET)
+/* The launcher applies the update and starts the game again (the top of this file). The save
+ * and the settings are written first. */
+void Port_Updater_Restart(void) {
+    extern void Port_FlushSramWait(void);
+    extern void Port_Config_Save(void);
+    Port_FlushSramWait();
+    Port_Config_Save();
+    fprintf(stderr, "[UPDATER] restarting into the new version\n");
+    exit(UPDATER_RESTART_CODE);
+}
 #else
 /* The Vita: an update is staged for the helper, which installs it once this app is closed and
  * opens the game again. */
@@ -832,4 +901,4 @@ void Port_Updater_SetUrlOverride(const char* url) {
     SaveSettings();
 }
 
-#endif /* __WIIU__ || __vita__ */
+#endif /* __WIIU__ || __vita__ || PORT_PC_NET */
