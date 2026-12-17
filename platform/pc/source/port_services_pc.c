@@ -394,6 +394,8 @@ void PortServicesPc_LoadConfig(void) {
     if (sAspectRatio != 1 && sAspectRatio != 3) sAspectRatio = 1;
 #ifdef __vita__
     if (sDisplayStyle < 0 || sDisplayStyle > 4) sDisplayStyle = 1; /* 3, 4: PIXEL PERFECT X2, 1:1 */
+#elif defined(PORT_PC_GL)
+    if (sDisplayStyle < 0 || sDisplayStyle > 6) sDisplayStyle = 0; /* 3-6: PIXEL PERFECT, 1-4 steps less */
 #else
     if (sDisplayStyle < 0 || sDisplayStyle > 4) sDisplayStyle = 0; /* 3, 4: PIXEL PERFECT X3, X2 */
 #endif
@@ -479,13 +481,25 @@ int Port_Config_Get3DSDisplayStyle(void) { return sDisplayStyle; }
  * and 1:1, on the Wii U's TV X4, X3 and X2, on the PC the window's largest whole scale and the
  * two below it (port/gpu/port_wide_view.c). */
 void Port_Config_Cycle3DSDisplayStyle(void) {
+#ifdef PORT_PC_GL
+    /* The PC goes on down to X1 (5, 6: three and four steps less), skipping a step the window
+     * has no room for (the same scale as the one before it). */
+    extern int PortPc_PixelPerfectScale(int style);
+    static const int kNext[7] = { 3, 2, 0, 4, 5, 6, 1 };
+    int next = kNext[sDisplayStyle >= 0 && sDisplayStyle < 7 ? sDisplayStyle : 0];
+    while ((next == 5 || next == 6) && PortPc_PixelPerfectScale(next) > 0 &&
+           PortPc_PixelPerfectScale(next) >= PortPc_PixelPerfectScale(next - 1))
+        next = kNext[next];
+    sDisplayStyle = next;
+#else
     static const int kNext[5] = { 3, 2, 0, 4, 1 };
     sDisplayStyle = kNext[sDisplayStyle];
+#endif
 }
 #ifdef PORT_PC_GL
 /* --style (main_pc.c). */
 void PortServicesPc_SetDisplayStyle(int style) {
-    if (style >= 0 && style <= 4) sDisplayStyle = style;
+    if (style >= 0 && style <= 6) sDisplayStyle = style;
 }
 /* --original / --wide / --wide-ai and --style, over whatever mzm-pc.ini said (main_pc.c after the
  * command line, frontend_sdl.c again after reading the file). */
@@ -504,8 +518,8 @@ const char* PortUi_DisplayStyleName(int style) {
 #ifdef PORT_PC_GL
     /* The scale depends on the window (screens_pc.c); stacked and side by side fix it. */
     extern int PortPc_PixelPerfectScale(int style);
-    static char sNames[5][32];
-    if (style == 0 || style == 3 || style == 4) {
+    static char sNames[7][32];
+    if (style == 0 || (style >= 3 && style <= 6)) {
         const int n = PortPc_PixelPerfectScale(style);
         if (n <= 0) return NULL;
         snprintf(sNames[style], sizeof(sNames[style]), "PIXEL PERFECT X%d", n);

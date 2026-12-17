@@ -317,8 +317,8 @@ static void Usage(const char* argv0) {
            "                        which otherwise use the PPU; the GPU is the default in a window\n"
            "  --original, --wide, --wide-ai  start in ORIGINAL, WIDE or WIDE + AI (the generated\n"
            "                        scene art); F3 cycles\n"
-           "  --style N             display style: 0 PIXEL PERFECT, 3 and 4 one and two steps\n"
-           "                        smaller (in play), 1 SCALED, 2 BLUR; F4 cycles\n"
+           "  --style N             display style: 0 PIXEL PERFECT, 3 to 6 one to four steps\n"
+           "                        smaller, down to X1 (in play), 1 SCALED, 2 BLUR; F4 cycles\n"
            "  --fullscreen          full screen (F11 or Alt+Enter switches)\n"
            "  --window-size WxH     the main window's size in pixels (e.g. 1280x800)\n"
            "  --no-settings         neither read nor write mzm-pc.ini (the settings a played run\n"
@@ -547,7 +547,7 @@ int main(int argc, char** argv) {
             gPcOptions.wideChoice = strcmp(a, "--wide-ai") == 0 ? 2 : 1;
         } else if (strcmp(a, "--style") == 0 && hasValue) {
             uint32_t style;
-            if (!ParseUInt(argv[++i], &style) || style > 4) { Usage(argv[0]); return 2; }
+            if (!ParseUInt(argv[++i], &style) || style > 6) { Usage(argv[0]); return 2; }
             gPcOptions.styleChoice = (int)style;
         } else if (strcmp(a, "--fullscreen") == 0) {
             gPcOptions.fullscreenChoice = true;

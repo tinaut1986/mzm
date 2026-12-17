@@ -251,15 +251,18 @@ The GL functions are loaded through SDL, so nothing more is linked or shipped.
 | Key | |
 |---|---|
 | F3 | aspect: ORIGINAL, WIDE, WIDE + AI (the generated scene art) |
-| F4 | display style: PIXEL PERFECT (the largest whole scale that fits), the same one and two steps smaller (in play only), SCALED, BLUR |
+| F4 | display style: PIXEL PERFECT (the largest whole scale that fits), the same one to four steps smaller, down to X1 (in play only), SCALED, BLUR |
 | F5 | GPU / PPU |
 | F11, Alt+Enter | full screen |
 | F1 | the options overlay (game-only layout) |
 
 WIDE shows the world past the GBA frame, as much as the window holds at the style's scale
-(`PortPc_WideMargins` in `source/screens_pc.c`), up to 360 GBA px a side and 192 above and
+(`PortPc_WideMargins` in `source/screens_pc.c`), up to 520 GBA px a side and 320 above and
 below. With the game alone in a window: a Steam Deck's 1280x800 shows 8 GBA px more a side at
-PIXEL PERFECT X5, 40 and 20 at X4, 93 and 53 at X3; a 1920x1080 screen 40 at X6. Stacked, the
+PIXEL PERFECT X5, 40 and 20 at X4, 93 and 53 at X3, 200 and 120 at X2, and at X1 the whole
+screen (520 and 320: most rooms whole); a 1920x1080 screen 40 at X6. At X1 the HUD and the
+banners are drawn at X2, as on the PS Vita's 1:1. A step the window has no room for (the same
+scale as the one before) is skipped. Stacked, the
 game's row is the bottom screen's width: 40 more a side. `mzm-pc.ini` keeps them (above);
 `--original`, `--wide`, `--wide-ai` and `--style N` set them for one run.
 
@@ -313,7 +316,7 @@ trace's picture checksum at 0 (`--gpu --trace`); the game's state is the same ei
 | `--ppu` | draw every frame with the software PPU (F5 switches) |
 | `--gpu` | draw with the GPU even with `--trace`, `--shot` or `--dump`, which otherwise use the PPU |
 | `--original`, `--wide`, `--wide-ai` | start in ORIGINAL, WIDE or WIDE + AI |
-| `--style N` | display style: 0 PIXEL PERFECT, 3 and 4 one and two steps smaller, 1 SCALED, 2 BLUR |
+| `--style N` | display style: 0 PIXEL PERFECT, 3 to 6 one to four steps smaller, 1 SCALED, 2 BLUR |
 | `--fullscreen` | full screen |
 | `--window-size WxH` | the main window's size in pixels (`1280x800`: a Steam Deck's screen) |
 | `--no-settings` | neither read nor write `mzm-pc.ini` |

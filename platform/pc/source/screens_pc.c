@@ -228,7 +228,8 @@ void Screens_CycleLayout(void) {
  * for the display style `style` (PortWide_DisplayStyle). Stacked and side by side keep the
  * layout's integer scale: the game's row is the UI's width when stacked (320 GBA px: 40 more a
  * side in WIDE), just the frame side by side. The game alone in a window: PIXEL PERFECT is the
- * largest whole scale that fits (style 0), one less (3) or two less (4); SCALED and BLUR fill it.
+ * largest whole scale that fits (style 0), one less (3), two (4), three (5) or four less (6), down
+ * to X1; SCALED and BLUR fill it.
  * The WIDE margins are what the area holds past the frame at that scale (PortPc_WideMargins). */
 static void GameView(int style, SDL_Rect* area, float* scale, bool* smooth) {
     int ww = TOP_W, wh = TOP_H;
@@ -253,6 +254,8 @@ static void GameView(int style, SDL_Rect* area, float* scale, bool* smooth) {
         case 0: *scale = (float)n; break;
         case 3: *scale = (float)(n > 1 ? n - 1 : 1); break;
         case 4: *scale = (float)(n > 2 ? n - 2 : 1); break;
+        case 5: *scale = (float)(n > 3 ? n - 3 : 1); break;
+        case 6: *scale = (float)(n > 4 ? n - 4 : 1); break;
         default:
             *scale = fit > 0.0f ? fit : 1.0f;
             *smooth = style == 2;

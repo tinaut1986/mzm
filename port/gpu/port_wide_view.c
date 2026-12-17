@@ -129,7 +129,8 @@ static bool ViewActive(void) { return PortWide_GameActive() || PortWide_SceneAct
  * smaller they sit small in the middle of the screen. */
 int PortWide_DisplayStyle(void) {
     const int style = Port_Config_Get3DSDisplayStyle();
-    if (style != STYLE_PIXEL_PERFECT_SMALLER && style != STYLE_PIXEL_PERFECT_SMALLEST) return style;
+    /* 3 and up: the smaller steps (the PC goes on to 5 and 6, down to X1). */
+    if (style < STYLE_PIXEL_PERFECT_SMALLER) return style;
     return gMainGameMode == GM_INGAME || gMainGameMode == GM_DEMO ? style : STYLE_PIXEL_PERFECT;
 }
 #endif

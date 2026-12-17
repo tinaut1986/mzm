@@ -6,7 +6,7 @@
  *
  *  - The atlas, the affine BG2 and the paint textures are RGBA5551 rows the CPU writes (a copy
  *    stays on the CPU, gl_support.h), the layer maps and the haze target RGBA8 render targets.
- *  - The frame is composed at the GBA's own size in the canvas, a 1024x576 render target, the
+ *  - The frame is composed at the GBA's own size in the canvas, a 1344x832 render target, the
  *    GBA frame at (CANVAS_FX, CANVAS_FY). The GBA frame and its WIDE margins are read back and
  *    go to the screens like the software frame (Screens_PresentGame), which scale them onto the
  *    window: drawing each tile scaled rounds tile edges on their own.
@@ -64,8 +64,9 @@ static const uint8_t kSwizzle[64] = {
 static uint8_t sUnswizzleX[64], sUnswizzleY[64];
 
 /* The frame is composed at the GBA's own size into the canvas, the GBA frame at (CANVAS_FX,
- * CANVAS_FY). 1024x576 holds the widest view (PORT_PC_WIDE_MAX_X/Y a side, screens_pc.h). */
-enum { CANVAS_W = 1024, CANVAS_H = 576, CANVAS_FX = 392, CANVAS_FY = 208 };
+ * CANVAS_FY). 1344x832 holds the widest view (PORT_PC_WIDE_MAX_X/Y a side, screens_pc.h, and 32 / 16
+ * px to spare). */
+enum { CANVAS_W = 1344, CANVAS_H = 832, CANVAS_FX = 552, CANVAS_FY = 336 };
 static const float kBlack[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 
 /* The read-back frame: the GBA frame and this frame's margins. */
@@ -476,6 +477,15 @@ void Port_GpuRenderer_DrawFrame(void) {
     const float worldBaseY = screenBaseY - (float)sWideView.shiftY;
     const float hudBaseY = screenBaseY - (float)PortWide_MarginY();
     const bool hudOverMasks = sWideOn || PortWide_MarginY() > 0;
+    /* PIXEL PERFECT X1 with a view at least three GBA frames wide (a Steam Deck's 1280x800, in
+     * play only: PortWide_DisplayStyle): the HUD and the overlay text (item and area banners, the
+     * escape countdown) are too small to read at the GBA's own size. They are drawn at X2, as on
+     * the PS Vita's 1:1 (port_gpu_vita.c): the HUD in the view's corners, the text centred on the
+     * GBA frame. */
+    extern int PortPc_PixelPerfectScale(int style);
+    const int ppStyle = PortWide_DisplayStyle();
+    const bool textX2 = sWideOn && (ppStyle == 0 || ppStyle >= 3) && PortPc_PixelPerfectScale(ppStyle) == 1 &&
+                        PortWide_MarginX() >= 240;
 
     /* Offscreen first: their own targets, finished before the canvas samples them. */
     DrawLayerMaps();
@@ -532,6 +542,7 @@ void Port_GpuRenderer_DrawFrame(void) {
             const DrawItem* item = &sDrawItems[sDrawOrder[oi]];
             if (!ItemPassesWindow(windowPasses, item->winVis, insidePass)) continue;
             if (hudOverMasks && item->isHud) continue; /* over the masks, below */
+            if (textX2 && item->screenFixed) continue; /* at X2, below */
             if (item->blendAlpha != blendActive) {
                 ++sLastBlendTransitions;
                 blendActive = item->blendAlpha;
@@ -551,7 +562,25 @@ void Port_GpuRenderer_DrawFrame(void) {
 
     if (sWideOn) DrawWideRoomMasks(screenBaseX, screenBaseY, scale);
 
-    if (hudOverMasks) {
+    if (textX2) {
+        const float ts = 2.0f;
+        const float viewL = screenBaseX - (float)PortWide_MarginX(), viewT = hudBaseY;
+        const float viewR = screenBaseX + 240.0f + (float)PortWide_MarginX();
+        for (int oi = 0; oi < sDrawOrderCount; ++oi) {
+            const DrawItem* item = &sDrawItems[sDrawOrder[oi]];
+            if (!item->screenFixed) continue;
+            if (item->isHud) {
+                const PcGlState hs = ItemState(item->img.tex, 0, false);
+                PcGl_SetState(&hs);
+                ItemQuad(item, item->x < 176.0f ? viewL : viewR - 240.0f * ts, viewT, ts, 240.0f);
+            } else {
+                const PcGlState ts2 = ItemState(item->img.tex, item->gpuFx, item->blendAlpha);
+                PcGl_SetState(&ts2);
+                ItemQuad(item, screenBaseX + 120.0f - 120.0f * ts, screenBaseY + 80.0f - 80.0f * ts, ts, 1e9f);
+            }
+            ++drawCount;
+        }
+    } else if (hudOverMasks) {
         /* The HUD goes to the view's corners: energy and ammo (GBA x < 176) to the left edge, the
          * minimap to the right one. */
         const float hudShiftX = sWideOn ? (float)PortWide_MarginX() : 0.0f;

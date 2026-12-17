@@ -58,7 +58,8 @@ void Screens_PresentCanvas(const float src[4], const float dst[4], const float f
 #ifdef PORT_PC_GL
 /* The PC's GPU renderer (port_gpu_gl.c). The WIDE view's extent, a side (GBA px): its canvas
  * holds no more. */
-enum { PORT_PC_WIDE_MAX_X = 360, PORT_PC_WIDE_MAX_Y = 192 };
+/* A Steam Deck's whole 1280x800 at X1: (1280 - 240) / 2 and (800 - 160) / 2. */
+enum { PORT_PC_WIDE_MAX_X = 520, PORT_PC_WIDE_MAX_Y = 320 };
 /* How much more than the GBA frame the main window shows a side (GBA px) with display style
  * `style` (port/gpu/port_wide_view.c asks, for the WIDE margins). */
 void PortPc_WideMargins(int style, int* mx, int* my);

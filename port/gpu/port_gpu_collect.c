@@ -1530,7 +1530,9 @@ static int sWideMarginX, sWideMarginY;
 
 /* The coverage mask of CollectBgLayer: rows of COV_WORDS 64-bit words, enough tile positions
  * for the widest view (the 3DS: ~54 by ~32; the Vita's 1:1 WIDE: ~123 by ~70). */
-#ifdef PORT_GPU_LARGE_VIEW
+#if defined(PORT_GPU_HUGE_VIEW)
+enum { COV_ROWS = 112, COV_WORDS = 3 }; /* the PC's X1 on a Steam Deck: ~163 by ~103 */
+#elif defined(PORT_GPU_LARGE_VIEW)
 enum { COV_ROWS = 80, COV_WORDS = 2 };
 #else
 enum { COV_ROWS = 40, COV_WORDS = 1 };
@@ -3288,6 +3290,11 @@ static void ComputeWideView(void) {
     if (v->shiftX > sWideMarginX) v->shiftX = sWideMarginX;
     if (v->shiftY < -sWideMarginY) v->shiftY = -sWideMarginY;
     if (v->shiftY > sWideMarginY) v->shiftY = sWideMarginY;
+    /* Samus's death puts her in the middle of the GBA frame on a black screen: the view is
+     * centred on the frame, so she is in the middle of the screen too, whatever the room's edge
+     * had slid the view by (at X1 most rooms slide it). */
+    enum { SUB_GAME_MODE_DYING = 5 };
+    if (gSubGameMode1 == SUB_GAME_MODE_DYING) v->shiftX = v->shiftY = 0;
     v->maskL = v->loX - v->originX; v->maskR = v->hiX - v->originX;
     v->maskT = v->loY - v->originY; v->maskB = v->hiY - v->originY;
 

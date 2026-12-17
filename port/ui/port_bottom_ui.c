@@ -2819,7 +2819,7 @@ static const char* GetAspectRatioDisplayName(int lang) {
     int ar = Port_Config_Get3DSAspectRatio();
     if (ar == 3) return Port_Config_GetWideAi() ? wideAiL[lang] : wideL[lang];
     const int ds = Port_Config_Get3DSDisplayStyle();
-    return (ds == 0 || ds == 3 || ds == 4) ? originalPixelL[lang] : originalL[lang]; /* 3, 4: the Vita's X2, 1:1 */
+    return (ds == 0 || ds >= 3) ? originalPixelL[lang] : originalL[lang]; /* 3 and up: the smaller steps (the Vita's X2, 1:1; the PC down to X1) */
 }
 
 static const char* GetDisplayStyleDisplayName(int lang) {

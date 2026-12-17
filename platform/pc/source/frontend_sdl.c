@@ -68,10 +68,11 @@ static bool StartGpu(void) {
 static void SayDisplay(void) {
     const int style = Port_Config_Get3DSDisplayStyle();
     const char* name = PortUi_DisplayStyleName(style);
-    static const char* const kStyles[5] = { "PIXEL PERFECT", "SCALED", "BLUR", "PIXEL PERFECT -1", "PIXEL PERFECT -2" };
+    static const char* const kStyles[7] = { "PIXEL PERFECT", "SCALED", "BLUR", "PIXEL PERFECT -1", "PIXEL PERFECT -2",
+                                            "PIXEL PERFECT -3", "PIXEL PERFECT -4" };
     printf("[PC] %s, %s, %s renderer\n",
            Port_Config_Get3DSAspectRatio() == 3 ? (Port_Config_GetWideAi() ? "WIDE + AI" : "WIDE") : "ORIGINAL",
-           name ? name : kStyles[style >= 0 && style < 5 ? style : 0],
+           name ? name : kStyles[style >= 0 && style < 7 ? style : 0],
            (sGpuStarted && Port_GpuRenderer_IsActive()) ? "GPU" : "PPU");
     fflush(stdout);
 }
