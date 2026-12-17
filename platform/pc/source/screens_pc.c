@@ -56,6 +56,12 @@ static int sWindowW, sWindowH; /* --window-size: the main window's size, 0 for t
 /* Stylus: the mouse button went down on the UI and is still held. */
 static bool sTouchHeld, sTouchNew, sTouchReleased;
 static int sTouchX, sTouchY;
+#ifdef PORT_PC_GL
+/* The options overlay (frontend_sdl.c): the UI over the game, in the game-only layout. A press
+ * in the window's bottom-right corner while it is shut, or outside it while it is open, is the
+ * frontend's to act on (Screens_TakeCornerTap, Screens_TakeOutsideTap). */
+static bool sOverlay, sCornerTap, sOutsideTap;
+#endif
 
 static const char* const kLayoutNames[SCREENS_LAYOUT_COUNT] = {
     "stacked", "side by side", "two windows", "game only",
@@ -328,6 +334,13 @@ static void PlaceRects(ScreenWindow* sw, bool second) {
                 GameView(PortWide_DisplayStyle(), &area, &fs, &smooth);
                 const int w = (int)(TOP_W * fs + 0.5f), h = (int)(TOP_H * fs + 0.5f);
                 sw->topRect = (SDL_Rect){ area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h };
+                /* The options overlay: the UI at the largest whole scale the window holds, centred. */
+                sw->bottomRect = (SDL_Rect){ 0, 0, 0, 0 };
+                if (sOverlay && sLayout == SCREENS_GAME_ONLY && sw->bottom) {
+                    int k = ww / BOTTOM_W < wh / BOTTOM_H ? ww / BOTTOM_W : wh / BOTTOM_H;
+                    if (k < 1) k = 1;
+                    sw->bottomRect = (SDL_Rect){ (ww - BOTTOM_W * k) / 2, (wh - BOTTOM_H * k) / 2, BOTTOM_W * k, BOTTOM_H * k };
+                }
             }
 #endif
 #ifdef __WIIU__
@@ -370,31 +383,118 @@ static bool ToBottom(Uint32 windowId, int wx, int wy, int* bx, int* by, bool cla
     return *bx >= 0 && *by >= 0 && *bx < BOTTOM_W && *by < BOTTOM_H;
 }
 
+#ifdef PORT_PC_GL
+/* A press that missed the UI, in the main window's points: the overlay's corner or its outside. */
+static void MissedPress(Uint32 windowId, int wx, int wy) {
+    int lw, lh;
+    if (!sMain.window || windowId != SDL_GetWindowID(sMain.window) || sLayout != SCREENS_GAME_ONLY) return;
+    if (sOverlay) {
+        sOutsideTap = true;
+        return;
+    }
+    SDL_GetWindowSize(sMain.window, &lw, &lh);
+    const int corner = lh / 8 > 48 ? lh / 8 : 48;
+    if (wx >= lw - corner && wy >= lh - corner) sCornerTap = true;
+}
+
+bool Screens_TakeCornerTap(void) {
+    const bool tap = sCornerTap;
+    sCornerTap = false;
+    return tap;
+}
+
+bool Screens_TakeOutsideTap(void) {
+    const bool tap = sOutsideTap;
+    sOutsideTap = false;
+    return tap;
+}
+
+void Screens_SetOverlay(bool open) {
+    sOverlay = open;
+    sCornerTap = sOutsideTap = false;
+    if (sTouchHeld) {
+        sTouchHeld = false;
+        sTouchReleased = true;
+    }
+    if (open && sMain.window && !sMain.bottom) {
+        sMain.bottom = SDL_CreateTexture(sMain.renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING,
+                                         BOTTOM_W, BOTTOM_H);
+        if (!sMain.bottom) fprintf(stderr, "[Screens] No texture for the options: %s\n", SDL_GetError());
+    }
+    if (sMain.window) PlaceRects(&sMain, false);
+}
+#endif
+
+static void PointerDown(Uint32 windowId, int wx, int wy) {
+    int bx, by;
+    if (ToBottom(windowId, wx, wy, &bx, &by, false)) {
+        sTouchHeld = true;
+        sTouchNew = true;
+        sTouchX = bx;
+        sTouchY = by;
+        return;
+    }
+#ifdef PORT_PC_GL
+    MissedPress(windowId, wx, wy);
+#endif
+}
+
+static void PointerMove(Uint32 windowId, int wx, int wy) {
+    int bx, by;
+    if (sTouchHeld && ToBottom(windowId, wx, wy, &bx, &by, true)) {
+        sTouchX = bx;
+        sTouchY = by;
+    }
+}
+
+static void PointerUp(void) {
+    if (sTouchHeld) {
+        sTouchHeld = false;
+        sTouchReleased = true;
+    }
+}
+
 bool Screens_HandleEvent(const void* event) {
     const SDL_Event* ev = (const SDL_Event*)event;
     int bx, by;
+    (void)bx;
+    (void)by;
     switch (ev->type) {
         case SDL_MOUSEBUTTONDOWN:
-            if (ev->button.button == SDL_BUTTON_LEFT &&
-                ToBottom(ev->button.windowID, ev->button.x, ev->button.y, &bx, &by, false)) {
-                sTouchHeld = true;
-                sTouchNew = true;
-                sTouchX = bx;
-                sTouchY = by;
-            }
+#ifdef PORT_PC_GL
+            if (ev->button.which == SDL_TOUCH_MOUSEID) break; /* a finger: SDL_FINGERDOWN has it */
+#endif
+            if (ev->button.button == SDL_BUTTON_LEFT) PointerDown(ev->button.windowID, ev->button.x, ev->button.y);
             break;
         case SDL_MOUSEMOTION:
-            if (sTouchHeld && ToBottom(ev->motion.windowID, ev->motion.x, ev->motion.y, &bx, &by, true)) {
-                sTouchX = bx;
-                sTouchY = by;
-            }
+#ifdef PORT_PC_GL
+            if (ev->motion.which == SDL_TOUCH_MOUSEID) break;
+#endif
+            PointerMove(ev->motion.windowID, ev->motion.x, ev->motion.y);
             break;
         case SDL_MOUSEBUTTONUP:
-            if (ev->button.button == SDL_BUTTON_LEFT && sTouchHeld) {
-                sTouchHeld = false;
-                sTouchReleased = true;
-            }
+#ifdef PORT_PC_GL
+            if (ev->button.which == SDL_TOUCH_MOUSEID) break;
+#endif
+            if (ev->button.button == SDL_BUTTON_LEFT) PointerUp();
             break;
+#ifdef PORT_PC_GL
+        /* A touch screen (a Steam Deck's): positions from 0 to 1 over the main window. */
+        case SDL_FINGERDOWN:
+        case SDL_FINGERMOTION: {
+            int lw, lh;
+            if (!sMain.window) break;
+            SDL_GetWindowSize(sMain.window, &lw, &lh);
+            const Uint32 id = SDL_GetWindowID(sMain.window);
+            const int wx = (int)(ev->tfinger.x * (float)lw), wy = (int)(ev->tfinger.y * (float)lh);
+            if (ev->type == SDL_FINGERDOWN) PointerDown(id, wx, wy);
+            else PointerMove(id, wx, wy);
+            break;
+        }
+        case SDL_FINGERUP:
+            PointerUp();
+            break;
+#endif
 #ifdef __WIIU__
         /* The GamePad's touch screen: positions from 0 to 1 over the GamePad,
          * which shows the UI's window (or the only one). */
@@ -502,6 +602,21 @@ static bool Screens_GameSmooth(void) {
 }
 #endif
 
+/* The UI, where the layout puts it; the options overlay dims the game under it. */
+static void DrawBottom(ScreenWindow* sw, const uint32_t* bottom) {
+    if (!sw->bottom || !bottom || sw->bottomRect.w == 0) return;
+#ifdef PORT_PC_GL
+    if (sOverlay && sw == &sMain && sLayout == SCREENS_GAME_ONLY) {
+        SDL_SetRenderDrawBlendMode(sw->renderer, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(sw->renderer, 0, 0, 0, 160);
+        SDL_RenderFillRect(sw->renderer, NULL);
+        SDL_SetRenderDrawBlendMode(sw->renderer, SDL_BLENDMODE_NONE);
+    }
+#endif
+    SDL_UpdateTexture(sw->bottom, NULL, bottom, BOTTOM_W * (int)sizeof(uint32_t));
+    SDL_RenderCopy(sw->renderer, sw->bottom, NULL, &sw->bottomRect);
+}
+
 static void PresentWindow(ScreenWindow* sw, bool second, const uint32_t* top, const uint32_t* bottom) {
     if (!sw->window) return;
     PlaceRects(sw, second);
@@ -522,10 +637,7 @@ static void PresentWindow(ScreenWindow* sw, bool second, const uint32_t* top, co
         SDL_UpdateTexture(sw->top, NULL, top, TOP_W * (int)sizeof(uint32_t));
         SDL_RenderCopy(sw->renderer, sw->top, NULL, &sw->topRect);
     }
-    if (sw->bottom && bottom) {
-        SDL_UpdateTexture(sw->bottom, NULL, bottom, BOTTOM_W * (int)sizeof(uint32_t));
-        SDL_RenderCopy(sw->renderer, sw->bottom, NULL, &sw->bottomRect);
-    }
+    DrawBottom(sw, bottom);
     if (sReadbackWindow == (second ? 1 : 0)) Readback(sw);
     SDL_RenderPresent(sw->renderer);
 }
@@ -609,10 +721,7 @@ void Screens_PresentGame(const uint32_t* pixels, int w, int h, int mx, int my, c
         SDL_RenderCopyF(sw->renderer, sw->wide, NULL, &dst);
         SDL_RenderSetClipRect(sw->renderer, NULL);
     }
-    if (sw->bottom && bottom) {
-        SDL_UpdateTexture(sw->bottom, NULL, bottom, BOTTOM_W * (int)sizeof(uint32_t));
-        SDL_RenderCopy(sw->renderer, sw->bottom, NULL, &sw->bottomRect);
-    }
+    DrawBottom(sw, bottom);
     if (sReadbackWindow == 0) Readback(sw);
     SDL_RenderPresent(sw->renderer);
     PresentWindow(&sSecond, true, NULL, bottom);

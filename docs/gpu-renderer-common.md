@@ -455,6 +455,15 @@ picture identical.
      `eu_cutscene_ridley_in_space`: the ship leaves through the margins, the ship seen from the
      front no longer waits in plain view); its replay trace identical to before.
    - From the branch, the 3DS (prod CIA), the Vita (VPK) and the Wii U (WUHB) still build.
+   - The options overlay on the PC (`frontend_sdl.c`, as the Vita's): in the game-only layout the
+     bottom screen opens over the game with a tap or click in the bottom-right corner, F1, R3 or
+     SELECT + START, and works by touch, mouse or buttons. The buttons go through the player's
+     mapping (`port/port_input.c`, the ZL / ZR slots are the triggers), the right stick is the
+     C-stick, L1 + R1 + SELECT / START switch GPU / PPU and the aspect. A played run keeps the
+     settings in `mzm-pc.ini` next to the binary; replay, trace and picture runs never touch it
+     and keep the fixed buttons (traces identical, headless and windowed). Checked in a window
+     with scripted buttons (open, move, DISPLAY, language, back, close, file written); on the
+     Deck, the touch corner is still to be tried by the owner.
 
 ## Next
 

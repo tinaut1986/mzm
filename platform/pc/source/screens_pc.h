@@ -71,6 +71,13 @@ void Screens_SetFullscreen(bool on);
 bool Screens_Fullscreen(void);
 /* Before Screens_Open: the main window's size in pixels (--window-size), whatever the layout. */
 void Screens_SetWindowSize(int width, int height);
+/* The options overlay (frontend_sdl.c): in the game-only layout, the UI over the game, dimmed,
+ * at the largest whole scale the window holds; the mouse or a finger on it is the stylus. */
+void Screens_SetOverlay(bool open);
+/* Once each: a press (mouse or finger) in the bottom-right corner of the game-only window while
+ * the overlay is shut, and one outside the UI while it is open. */
+bool Screens_TakeCornerTap(void);
+bool Screens_TakeOutsideTap(void);
 #endif
 
 /* What a window really shows: its whole picture as composed for the display

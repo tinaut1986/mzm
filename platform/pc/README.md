@@ -183,7 +183,36 @@ first one):
 
 The mouse on the bottom screen is the stylus (click, drag). The tabs work as on
 the 3DS; what needs a 3DS service (save states, achievements, updates) shows as
-empty or does nothing, and the Options settings are kept in memory only.
+empty or does nothing.
+
+### The options overlay and the settings file
+
+In the `game-only` layout the bottom screen opens over the game, as on the PS Vita: a click or a
+tap in the window's bottom-right corner, F1, the right stick pressed in (R3) or SELECT + START
+together. The game waits while it is open. Mouse or finger on it, or the buttons: the d-pad or
+the left stick moves the focus, A presses, B goes back (or closes it), L1 / R1 change tab,
+START, F1 or Esc close it; on the map the d-pad scrolls. A tap outside it closes it too. Its
+OPTIONS > DISPLAY page has what the PC does: language, aspect, display style, hide spoilers.
+
+A run someone plays keeps the settings in `mzm-pc.ini` next to the binary (`SDL_GetBasePath`):
+the aspect and style, the button mapping and C-stick (OPTIONS > CONTROLS), the assists, the last
+tab, full screen and GPU / PPU. It is read when the window opens and written when the overlay
+closes and after F3, F4, F5 or F11. The options on the command line win over it. A run that
+replays, traces, writes pictures or taps by itself (`--replay`, `--trace`, `--shot`, `--dump`,
+`--bottom-shot`, `--tap`, `--test`, `--shot-pairs`, `--bottom`) neither reads nor writes it,
+and keeps the fixed buttons; `--no-settings` does the same for any run.
+
+The buttons go through the mapping by slot (`port/port_input.c`), as on the 3DS and the Vita:
+
+| Slot | Controller | Keyboard |
+|---|---|---|
+| A, B, X, Y | A, B, X, Y | Z, X, C, V |
+| L, R | L1, R1 (LB, RB) | A, S |
+| ZL, ZR | L2, R2 (the triggers) | Q, W |
+| START, SELECT | START, SELECT (BACK) | Enter, Backspace |
+
+The right stick is the 3DS's C-stick (OPTIONS > CONTROLS > C-STICK). L1 + R1 + SELECT switches
+between the GPU and the PPU, L1 + R1 + START cycles the aspect.
 
 ### GPU renderer and WIDE
 
@@ -199,13 +228,14 @@ The GL functions are loaded through SDL, so nothing more is linked or shipped.
 | F4 | display style: PIXEL PERFECT (the largest whole scale that fits), the same one and two steps smaller (in play only), SCALED, BLUR |
 | F5 | GPU / PPU |
 | F11, Alt+Enter | full screen |
+| F1 | the options overlay (game-only layout) |
 
 WIDE shows the world past the GBA frame, as much as the window holds at the style's scale
 (`PortPc_WideMargins` in `source/screens_pc.c`), up to 360 GBA px a side and 192 above and
 below. With the game alone in a window: a Steam Deck's 1280x800 shows 8 GBA px more a side at
 PIXEL PERFECT X5, 40 and 20 at X4, 93 and 53 at X3; a 1920x1080 screen 40 at X6. Stacked, the
-game's row is the bottom screen's width: 40 more a side. The settings are kept in memory only
-(the PC saves nothing), so `--wide`, `--wide-ai` and `--style N` set them at the start.
+game's row is the bottom screen's width: 40 more a side. `mzm-pc.ini` keeps them (above);
+`--original`, `--wide`, `--wide-ai` and `--style N` set them for one run.
 
 To check the renderer against the PPU, `--shot-pairs N DIR` writes, every Nth frame the GPU
 draws, its picture and the PPU's of the same frame (`fNNNNNN-gpu.ppm`, `-ppu.ppm`, and with
@@ -256,10 +286,11 @@ trace's picture checksum at 0 (`--gpu --trace`); the game's state is the same ei
 | `--quiet` | no progress lines |
 | `--ppu` | draw every frame with the software PPU (F5 switches) |
 | `--gpu` | draw with the GPU even with `--trace`, `--shot` or `--dump`, which otherwise use the PPU |
-| `--wide`, `--wide-ai` | start in WIDE (WIDE + AI) |
+| `--original`, `--wide`, `--wide-ai` | start in ORIGINAL, WIDE or WIDE + AI |
 | `--style N` | display style: 0 PIXEL PERFECT, 3 and 4 one and two steps smaller, 1 SCALED, 2 BLUR |
 | `--fullscreen` | full screen |
 | `--window-size WxH` | the main window's size in pixels (`1280x800`: a Steam Deck's screen) |
+| `--no-settings` | neither read nor write `mzm-pc.ini` |
 | `--shot-pairs N DIR [FIRST LAST]` | every Nth GPU frame (FIRST..LAST), also the PPU's picture (above) |
 
 A frame is one VBlank. Without a display, the VCOUNT/DISPSTAT registers

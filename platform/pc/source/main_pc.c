@@ -8,6 +8,10 @@
 #include "port_rom.h"
 #include "port_gba_mem.h"
 #include "port_lang.h"
+#ifdef PORT_PC_GL
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
+#endif
 
 #ifdef MZM_PORT_VERSION
 #define MZM_PORT_VERSION_STRING MZM_PORT_VERSION
@@ -310,11 +314,14 @@ static void Usage(const char* argv0) {
            "  --ppu                 draw every frame with the software PPU (F5 switches)\n"
            "  --gpu                 draw with the GPU (OpenGL 3.3) even with --trace or --shot,\n"
            "                        which otherwise use the PPU; the GPU is the default in a window\n"
-           "  --wide, --wide-ai     start in WIDE (WIDE + AI: the generated scene art); F3 cycles\n"
+           "  --original, --wide, --wide-ai  start in ORIGINAL, WIDE or WIDE + AI (the generated\n"
+           "                        scene art); F3 cycles\n"
            "  --style N             display style: 0 PIXEL PERFECT, 3 and 4 one and two steps\n"
            "                        smaller (in play), 1 SCALED, 2 BLUR; F4 cycles\n"
            "  --fullscreen          full screen (F11 or Alt+Enter switches)\n"
            "  --window-size WxH     the main window's size in pixels (e.g. 1280x800)\n"
+           "  --no-settings         neither read nor write mzm-pc.ini (the settings a played run\n"
+           "                        keeps next to the binary; the options above win over it)\n"
            "  --shot-pairs N DIR [FIRST LAST]  every Nth GPU frame (FIRST..LAST), also the\n"
            "                        PPU's picture: DIR/fNNNNNN-gpu.ppm and -ppu.ppm\n"
 #endif
@@ -342,6 +349,8 @@ int main(int argc, char** argv) {
     bool testMode = false;
 #ifdef PORT_PC_GL
     int gpuChoice = -1; /* --gpu 1, --ppu 0, else by the run */
+    bool noSettings = false;
+    gPcOptions.wideChoice = gPcOptions.styleChoice = gPcOptions.gpuChoice = -1;
 #endif
 #ifdef PORT_WIIU_DEBUG
     bool debugStartSave = false;
@@ -493,6 +502,7 @@ int main(int argc, char** argv) {
             if (strcmp(name, "pt_br") == 0) Port_Lang_Set(PORT_TEXT_LANGUAGE_PT_BR);
             else if (strcmp(name, "game") == 0) Port_Lang_Set(PORT_TEXT_LANGUAGE_GAME);
             else { Usage(argv[0]); return 2; }
+            gPcOptions.langChoice = true;
         } else if (strcmp(a, "--bottom") == 0) {
             gPcOptions.bottomAlways = true;
         } else if (strcmp(a, "--bottom-shot") == 0 && i + 2 < argc) {
@@ -530,20 +540,18 @@ int main(int argc, char** argv) {
             gpuChoice = 0;
         } else if (strcmp(a, "--gpu") == 0) {
             gpuChoice = 1;
+        } else if (strcmp(a, "--original") == 0) {
+            gPcOptions.wideChoice = 0;
         } else if (strcmp(a, "--wide") == 0 || strcmp(a, "--wide-ai") == 0) {
-            extern int Port_Config_Get3DSAspectRatio(void);
-            extern void Port_Config_Cycle3DSAspectRatio(void);
-            extern bool Port_Config_GetWideAi(void);
-            const bool ai = strcmp(a, "--wide-ai") == 0;
-            /* ORIGINAL -> WIDE -> WIDE + AI */
-            while (Port_Config_Get3DSAspectRatio() != 3 || Port_Config_GetWideAi() != ai) Port_Config_Cycle3DSAspectRatio();
+            gPcOptions.wideChoice = strcmp(a, "--wide-ai") == 0 ? 2 : 1;
         } else if (strcmp(a, "--style") == 0 && hasValue) {
-            extern void PortServicesPc_SetDisplayStyle(int style);
             uint32_t style;
             if (!ParseUInt(argv[++i], &style) || style > 4) { Usage(argv[0]); return 2; }
-            PortServicesPc_SetDisplayStyle((int)style);
+            gPcOptions.styleChoice = (int)style;
         } else if (strcmp(a, "--fullscreen") == 0) {
-            Screens_SetFullscreen(true);
+            gPcOptions.fullscreenChoice = true;
+        } else if (strcmp(a, "--no-settings") == 0) {
+            noSettings = true;
         } else if (strcmp(a, "--window-size") == 0 && hasValue) {
             int w = 0, h = 0;
             if (sscanf(argv[++i], "%dx%d", &w, &h) != 2 || w < 240 || h < 160) { Usage(argv[0]); return 2; }
@@ -579,6 +587,23 @@ int main(int argc, char** argv) {
     if (gpuChoice >= 0) gPcOptions.gpu = gpuChoice == 1;
     else gPcOptions.gpu = !tracePath && gPcOptions.shotCount == 0 && gPcOptions.dumpCount == 0;
     if (gPcOptions.shotPairEvery > 0 && gpuChoice != 0) gPcOptions.gpu = true;
+    gPcOptions.gpuChoice = gpuChoice;
+    {
+        extern void PortServicesPc_ApplyCommandLine(void);
+        PortServicesPc_ApplyCommandLine();
+    }
+    /* mzm-pc.ini, next to the binary, for a run someone plays: not for one that replays, traces,
+     * writes pictures or presses buttons by itself, whose result must not depend on the file
+     * (frontend_sdl.c reads it when the window opens). */
+    if (!noSettings && !replayPath && !tracePath && !testMode && gPcOptions.shotCount == 0 &&
+        gPcOptions.dumpCount == 0 && gPcOptions.bottomShotCount == 0 && gPcOptions.tapCount == 0 &&
+        gPcOptions.shotPairEvery == 0 && !gPcOptions.bottomAlways) {
+        static char sSettingsPath[1024];
+        char* base = SDL_GetBasePath();
+        snprintf(sSettingsPath, sizeof(sSettingsPath), "%smzm-pc.ini", base ? base : "");
+        SDL_free(base);
+        gPcOptions.settingsPath = sSettingsPath;
+    }
 #endif
 
     if (replayPath) {

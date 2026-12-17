@@ -5,7 +5,9 @@
  *   the 3DS display ones change nothing here. The PS Vita keeps them in
  *   VITA_DATA_DIR/mzm-vita.ini and the Wii U in WIIU_DATA_DIR/mzm-wiiu.ini
  *   (PortServicesPc_LoadConfig at start, Port_Config_Save after each change);
- *   the PC does not save them, so a replay never depends on a settings file.
+ *   The PC with the GPU renderer keeps them in mzm-pc.ini next to the binary, but only for a
+ *   run someone plays (gPcOptions.settingsPath, main_pc.c): a replay, a trace or a picture run
+ *   never reads or writes it, so it never depends on a settings file.
  * - Save states, RetroAchievements, the updater, FTP and the DSP firmware
  *   prompt do not exist on PC: they report "not available" / idle, so the UI
  *   shows them disabled or empty instead of acting.
@@ -82,6 +84,13 @@ int PortUi_WifiStrength(void) { return 3; }
  * or frame pacing there yet; its SHOW FPS box is frontend_vita.c's. The PC keeps them all, so
  * its bottom screen stays what the 3DS shows. */
 bool PortUi_DisplayOptionUsable(int cell) {
+#ifdef PORT_PC_GL
+    /* A played run (the options overlay, frontend_sdl.c): LANGUAGE, ASPECT, STYLE and HIDE
+     * SPOILERS. The GPU renderer draws none of the 3DS's GBA colour, grid, vignette, top-border HUD
+     * or GBA frame, and the window's own pace is the display's. The reference runs keep the
+     * 3DS's page, so their bottom-screen pictures stay what they were. */
+    if (gPcOptions.settingsPath) return cell <= 2 || cell == 5;
+#endif
 #ifdef __vita__
     /* Not AUTO-HIDE HUD (4): it hides the top screen's HUD while the bottom screen shows the
      * same, and the Vita has one screen (src/hud.c only reads it on the 3DS, so the Vita's HUD
@@ -130,6 +139,12 @@ const char* PortUi_RemapSlotName(int slot) {
     static const char* const kNames[11] = { "CIRCLE", "CROSS", "TRIANGLE", "SQUARE", "L", "R",
                                             "(NO ZL)", "(NO ZR)", "START", "SELECT", "RIGHT STICK" };
     if (slot == 0 || slot == 1) return kNames[slot ^ (PortServicesPc_ConfirmCross() ? 1 : 0)];
+    return (slot >= 0 && slot < 11) ? kNames[slot] : NULL;
+#elif defined(PORT_PC_GL)
+    /* A controller's buttons (an Xbox pad's names, a Steam Deck's L1 / R1 / L2 / R2), the
+     * keyboard's in brackets (frontend_sdl.c). */
+    static const char* const kNames[11] = { "A (Z)", "B (X)", "X (C)", "Y (V)", "L1 (A)", "R1 (S)",
+                                            "L2 (Q)", "R2 (W)", "START (ENTER)", "SELECT (BKSP)", "RIGHT STICK" };
     return (slot >= 0 && slot < 11) ? kNames[slot] : NULL;
 #else
     (void)slot;
@@ -227,10 +242,15 @@ static bool sAutoHideHud, sHideSpoilers, sHudOutside, sGbaBezel, sWideAi;
 static const int kDefaultButtonMap[BUTTON_SLOTS] = { 4, 3, 1, 2, 6, 7, 6, 7, 8, 5 };
 static int sButtonMap[BUTTON_SLOTS] = { 4, 3, 1, 2, 6, 7, 6, 7, 8, 5 };
 
-#if defined(__vita__) || defined(__WIIU__)
+#if defined(__vita__) || defined(__WIIU__) || defined(PORT_PC_GL)
 #include "port_lang.h"
 #include "port_bottom_ui.h"
-#ifdef __vita__
+#ifdef PORT_PC_GL
+/* NULL for runs that must not depend on a file (main_pc.c): nothing is read or written. */
+#define CONFIG_FILE gPcOptions.settingsPath
+#define CONFIG_LOG "[PC]"
+#define CONFIG_SYSTEM "PC"
+#elif defined(__vita__)
 #include "vita_support.h"
 #define CONFIG_FILE VITA_DATA_DIR "/mzm-vita.ini"
 #define CONFIG_LOG "[VITA]"
@@ -247,6 +267,14 @@ static int sButtonMap[BUTTON_SLOTS] = { 4, 3, 1, 2, 6, 7, 6, 7, 8, 5 };
 #include "port_charge_pull.h"
 
 static bool sAutoBomb, sAutoSpaceJump, sChargePull; /* copies of the assists' switches, for the file */
+#ifdef PORT_PC_GL
+/* The window's full screen and the renderer (frontend_sdl.c keeps them; copies for the file). */
+static bool sPcFullscreen, sPcGpu = true;
+extern bool FrontendSdl_Fullscreen(void);
+extern bool FrontendSdl_GpuOn(void);
+bool PortServicesPc_SavedFullscreen(void) { return sPcFullscreen; }
+bool PortServicesPc_SavedGpu(void) { return sPcGpu; }
+#endif
 #ifdef __vita__
 static bool sRaEnabled, sRaSound = true; /* copies of RetroAchievements' switches, for the file */
 #endif
@@ -262,6 +290,9 @@ static const struct { const char* key; int* value; } kIntKeys[] = {
 #ifdef __vita__
     { "confirm_cross", &sConfirmCross },
 #endif
+#ifdef PORT_PC_GL
+    { "btn_map_zl", &sButtonMap[6] },    { "btn_map_zr", &sButtonMap[7] },
+#endif
 };
 static const struct { const char* key; bool* value; } kBoolKeys[] = {
     { "auto_hide_hud", &sAutoHideHud }, { "hide_spoilers", &sHideSpoilers },  { "wide_ai", &sWideAi },
@@ -269,6 +300,9 @@ static const struct { const char* key; bool* value; } kBoolKeys[] = {
     { "charge_pull", &sChargePull },
 #ifdef __vita__
     { "ra_enabled", &sRaEnabled },      { "ra_sound", &sRaSound },
+#endif
+#ifdef PORT_PC_GL
+    { "fullscreen", &sPcFullscreen },   { "gpu_renderer", &sPcGpu },
 #endif
 };
 
@@ -282,6 +316,10 @@ static void ConfigSnapshot(int* out) {
     sAutoBomb = Port_AutoBomb_Enabled();
     sAutoSpaceJump = Port_AutoSpaceJump_Enabled();
     sChargePull = Port_ChargePull_Enabled();
+#ifdef PORT_PC_GL
+    sPcFullscreen = FrontendSdl_Fullscreen();
+    sPcGpu = FrontendSdl_GpuOn();
+#endif
 #ifdef __vita__
     sRaEnabled = Port_RA_IsEnabled();
     sRaSound = Port_RA_GetNotificationSound();
@@ -298,12 +336,14 @@ void Port_Config_Save(void);
  * "save now": the frontend calls this now and then, and it writes the file when a value
  * moved since the last write. */
 void PortServicesPc_SaveConfigIfChanged(void) {
+    if (!CONFIG_FILE) return;
     int now[CONFIG_KEY_COUNT];
     ConfigSnapshot(now);
     if (memcmp(now, sSavedConfig, sizeof(now)) != 0) Port_Config_Save();
 }
 
 void Port_Config_Save(void) {
+    if (!CONFIG_FILE) return;
     ConfigSnapshot(sSavedConfig);
     FILE* f = fopen(CONFIG_FILE, "w");
     if (!f) {
@@ -323,6 +363,7 @@ void Port_Config_Save(void) {
 }
 
 void PortServicesPc_LoadConfig(void) {
+    if (!CONFIG_FILE) return;
     FILE* f = fopen(CONFIG_FILE, "r");
     char line[160];
     sAutoBomb = Port_AutoBomb_Enabled();
@@ -355,9 +396,11 @@ void PortServicesPc_LoadConfig(void) {
 #else
     if (sDisplayStyle < 0 || sDisplayStyle > 4) sDisplayStyle = 0; /* 3, 4: PIXEL PERFECT X3, X2 */
 #endif
-#ifdef __vita__
+#if defined(__vita__) || defined(PORT_PC_GL)
     if (sFpsPosition < 0 || sFpsPosition > 4) sFpsPosition = 0;
     if (sCstickMode < 0 || sCstickMode > 3) sCstickMode = 0;
+#endif
+#ifdef __vita__
     if (sConfirmCross > 1) sConfirmCross = -1;
 #endif
     for (int i = 0; i < BUTTON_SLOTS; ++i)
@@ -369,6 +412,9 @@ void PortServicesPc_LoadConfig(void) {
     /* Port_RA_Init (frontend_vita.c, after this) logs in with the saved token when it is on. */
     Port_RA_SetNotificationSound(sRaSound);
     Port_RA_SetEnabled(sRaEnabled);
+#endif
+#ifdef PORT_PC_GL
+    if (gPcOptions.langChoice) sLanguage = -1; /* --text-language wins */
 #endif
     if (sLanguage >= 0) Port_Lang_Set((PortTextLanguage)sLanguage);
     if (sBottomTab >= 0 && sBottomTab < BOTTOM_TAB_COUNT) Port_BottomUI_SetTab((PortBottomTab)sBottomTab);
@@ -428,6 +474,18 @@ void Port_Config_Cycle3DSDisplayStyle(void) {
 /* --style (main_pc.c). */
 void PortServicesPc_SetDisplayStyle(int style) {
     if (style >= 0 && style <= 4) sDisplayStyle = style;
+}
+/* --original / --wide / --wide-ai and --style, over whatever mzm-pc.ini said (main_pc.c after the
+ * command line, frontend_sdl.c again after reading the file). */
+void PortServicesPc_ApplyCommandLine(void) {
+    if (gPcOptions.wideChoice == 0) {
+        sAspectRatio = 1;
+        sWideAi = false;
+    } else if (gPcOptions.wideChoice > 0) {
+        sAspectRatio = 3;
+        sWideAi = gPcOptions.wideChoice == 2;
+    }
+    if (gPcOptions.styleChoice >= 0) PortServicesPc_SetDisplayStyle(gPcOptions.styleChoice);
 }
 #endif
 const char* PortUi_DisplayStyleName(int style) {

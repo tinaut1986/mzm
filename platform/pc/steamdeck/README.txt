@@ -10,6 +10,11 @@ Metroid: Zero Mission, PC build with the GPU renderer, for the Steam Deck
    controller template "Gamepad" (A = A, B = B, L1/R1 = L/R, Start, Select).
    To quit: the Steam button > Exit game.
 
-The save is mzm.sav in this folder, the log mzm-log.txt. To change WIDE / the
-display style, edit OPTIONS in mzm-deck.sh (--wide, --wide-ai, --style 0..4,
---ppu for the software renderer).
+The options (aspect, display style, button mapping, assists): tap the
+bottom-right corner of the screen, or press the right stick in (R3), or
+SELECT + START. D-pad / stick to move, A to press, B back, L1/R1 change tab,
+START closes. L1 + R1 + SELECT switches GPU / software renderer.
+
+The save is mzm.sav in this folder, the settings mzm-pc.ini (WIDE at PIXEL
+PERFECT X4 the first time), the log mzm-log.txt. Options in OPTIONS in
+mzm-deck.sh win over mzm-pc.ini.
