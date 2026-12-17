@@ -38,6 +38,13 @@ typedef struct {
     /* The Wii U debug build's session folder (main_pc.c): the debug snapshot
      * combo writes there. NULL elsewhere. */
     const char* debugSessionDir;
+    /* The PC's GPU renderer (port_gpu_gl.c): whether it draws the frames it can (--gpu / --ppu;
+     * main_pc.c turns it off for runs that write a trace or shots unless --gpu). */
+    bool gpu;
+    /* --shot-pairs N DIR [FIRST LAST]: every Nth frame the GPU draws, also the PPU's picture of
+     * it: DIR/fNNNNNN-gpu.ppm and -ppu.ppm (and -gpu-wide.ppm with WIDE). */
+    uint32_t shotPairEvery, shotPairFirst, shotPairLast;
+    const char* shotPairDir;
 } PcOptions;
 
 extern PcOptions gPcOptions;

@@ -16,6 +16,41 @@
 
 #include <stdio.h>
 
+#ifdef PORT_PC_GL
+#include "platform_pc_options.h"
+#include "port_bottom_ui.h"
+#include "port_gpu_gl.h"
+#include "port_gpu_renderer.h"
+extern void Port_Config_Cycle3DSAspectRatio(void); /* port_services_pc.c */
+extern void Port_Config_Cycle3DSDisplayStyle(void);
+extern int Port_Config_Get3DSAspectRatio(void);
+extern int Port_Config_Get3DSDisplayStyle(void);
+extern bool Port_Config_GetWideAi(void);
+extern const char* PortUi_DisplayStyleName(int style);
+extern void PlatformPc_TakeRenderMs(double* collectMs, double* ppuMs, unsigned* gpuFrames); /* platform_pc.c */
+static bool sGpuStarted, sGpuFailed;
+
+/* The GPU renderer, the first time it is wanted (at the start, or F5 after --ppu). */
+static bool StartGpu(void) {
+    if (sGpuStarted) return true;
+    if (sGpuFailed) return false;
+    sGpuStarted = PortGpuGl_Start();
+    sGpuFailed = !sGpuStarted;
+    if (sGpuFailed) fprintf(stderr, "[PC] The GPU renderer did not start; every frame comes from the PPU\n");
+    return sGpuStarted;
+}
+
+static void SayDisplay(void) {
+    const int style = Port_Config_Get3DSDisplayStyle();
+    const char* name = PortUi_DisplayStyleName(style);
+    static const char* const kStyles[5] = { "PIXEL PERFECT", "SCALED", "BLUR", "PIXEL PERFECT -1", "PIXEL PERFECT -2" };
+    printf("[PC] %s, %s, %s renderer\n",
+           Port_Config_Get3DSAspectRatio() == 3 ? (Port_Config_GetWideAi() ? "WIDE + AI" : "WIDE") : "ORIGINAL",
+           name ? name : kStyles[style >= 0 && style < 5 ? style : 0],
+           (sGpuStarted && Port_GpuRenderer_IsActive()) ? "GPU" : "PPU");
+    fflush(stdout);
+}
+#endif
 #ifdef __WIIU__
 #include "port_gpu_renderer.h"
 #include "port_gpu_wiiu.h"
@@ -47,6 +82,10 @@ bool Frontend_Open(int scale, int layout) {
      * the PPU. */
     if (!PortGpuWiiu_Start()) fprintf(stderr, "[Wii U] The GPU renderer did not start; every frame comes from the PPU\n");
 #endif
+#ifdef PORT_PC_GL
+    if (gPcOptions.gpu) StartGpu();
+    SayDisplay();
+#endif
     sOpen = true;
     sNextFrameDeadline = SDL_GetPerformanceCounter();
     return true;
@@ -59,6 +98,10 @@ void Frontend_Close(void) {
 #ifdef __WIIU__
         Port_Config_Save(); /* anything the UI did not save itself */
         Port_GpuRenderer_Shutdown();
+#endif
+#ifdef PORT_PC_GL
+        if (sGpuStarted) Port_GpuRenderer_Shutdown();
+        sGpuStarted = false;
 #endif
         Screens_Close();
         SDL_Quit();
@@ -132,6 +175,28 @@ uint16_t Frontend_Poll(bool* quit) {
                     Screens_CycleLayout();
                     sLayoutChanged = true;
                 }
+#ifdef PORT_PC_GL
+                /* F3 aspect (ORIGINAL, WIDE, WIDE + AI), F4 display style, F5 GPU / PPU,
+                 * F11 or Alt+Enter full screen. */
+                if (down && !ev.key.repeat) {
+                    const SDL_Scancode sc = ev.key.keysym.scancode;
+                    bool changed = true;
+                    if (sc == SDL_SCANCODE_F3) Port_Config_Cycle3DSAspectRatio();
+                    else if (sc == SDL_SCANCODE_F4) Port_Config_Cycle3DSDisplayStyle();
+                    else if (sc == SDL_SCANCODE_F5) {
+                        if (sGpuStarted && Port_GpuRenderer_IsActive()) Port_GpuRenderer_SetActive(false);
+                        else if (StartGpu()) Port_GpuRenderer_SetActive(true);
+                    } else if (sc == SDL_SCANCODE_F11 ||
+                               (sc == SDL_SCANCODE_RETURN && (ev.key.keysym.mod & KMOD_ALT)))
+                        Screens_SetFullscreen(!Screens_Fullscreen());
+                    else changed = false;
+                    if (changed) {
+                        Port_BottomUI_MarkDirty();
+                        SayDisplay();
+                    }
+                    if (sc == SDL_SCANCODE_RETURN && (ev.key.keysym.mod & KMOD_ALT)) break; /* not START */
+                }
+#endif
                 if (down) sKeyboardKeys |= KeyForScancode(ev.key.keysym.scancode);
                 else sKeyboardKeys &= (uint16_t)~KeyForScancode(ev.key.keysym.scancode);
                 break;
@@ -196,8 +261,55 @@ static void PaceFrame(void) {
     }
 }
 
+#ifdef PORT_PC_GL
+/* Where the time goes, every 10 s: the game's logic (from one present to the next, the frame's
+ * collect and PPU included), the GPU's draw (read-back included) and the present. */
+static Uint64 sStatStart, sLastPaced;
+static double sLogicMs, sPresentMs;
+static unsigned sStatFrames;
+
+static void LogStats(Uint64 presentStart) {
+    const double freq = (double)SDL_GetPerformanceFrequency();
+    const Uint64 now = SDL_GetPerformanceCounter();
+    if (sLastPaced) sLogicMs += (double)(presentStart - sLastPaced) * 1000.0 / freq;
+    sPresentMs += (double)(now - presentStart) * 1000.0 / freq;
+    ++sStatFrames;
+    if (!sStatStart) sStatStart = now;
+    const double seconds = (double)(now - sStatStart) / freq;
+    if (seconds < 10.0) return;
+    double collectMs, ppuMs, drawMs = 0.0;
+    unsigned gpuFrames, drawn = 0;
+    PlatformPc_TakeRenderMs(&collectMs, &ppuMs, &gpuFrames);
+    if (sGpuStarted) drawMs = PortGpuGl_TakeDrawMs(&drawn);
+    if (!gPcOptions.quiet) {
+        const double f = (double)sStatFrames;
+        printf("[PC] %.1f fps | logic %.2f ms (collect %.2f, PPU %.2f) | GPU draw %.2f ms | present %.2f ms | "
+               "%u of %u frames on the GPU\n",
+               f / seconds, sLogicMs / f, collectMs, ppuMs, drawMs, sPresentMs / f, gpuFrames, sStatFrames);
+        fflush(stdout);
+    }
+    sStatStart = now;
+    sLogicMs = sPresentMs = 0.0;
+    sStatFrames = 0;
+}
+#endif
+
 void Frontend_PresentAndPace(const uint32_t* top, const uint32_t* bottom) {
     if (!sOpen) return;
+#ifdef PORT_PC_GL
+    const Uint64 presentStart = SDL_GetPerformanceCounter();
+    if (!top) {
+        /* No picture: the GPU renderer collected this frame (platform_pc.c) and draws it now. */
+        Port_GpuRenderer_DrawFrame();
+        if (!PortGpuGl_Present(bottom)) Screens_Present(NULL, bottom);
+    } else {
+        Screens_Present(top, bottom);
+    }
+    LogStats(presentStart);
+    PaceFrame();
+    sLastPaced = SDL_GetPerformanceCounter();
+    return;
+#endif
 #ifdef __WIIU__
     {
         /* A changed setting reaches mzm-wiiu.ini within a second. */

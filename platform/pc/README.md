@@ -11,9 +11,14 @@ can use too.
 The bottom screen is the 3DS one (`port/ui/port_bottom_ui.c`, shared), drawn
 in software (`port/ui/port_draw2d_soft.c`). The sound engine is the C
 translation of the assembly (`port/audio`, see below). None of the 3DS-only
-features are here: Wide view, save states, RetroAchievements, FTP
+features are here: save states, RetroAchievements, FTP
 (`source/port_hooks_pc.c` and `source/port_services_pc.c` answer for them as
 "off" / "not available"). The updater is only on the Wii U (below).
+
+With a window, the frames are drawn by the **GPU renderer** (OpenGL 3.3, see "GPU renderer"
+below), which also brings the WIDE view; the software PPU stays for `--ppu`, the frames the GPU
+renderer does not take, and every run that writes a trace or pictures, so the reference stays
+the reference.
 
 ## Sound
 
@@ -180,6 +185,41 @@ The mouse on the bottom screen is the stylus (click, drag). The tabs work as on
 the 3DS; what needs a 3DS service (save states, achievements, updates) shows as
 empty or does nothing, and the Options settings are kept in memory only.
 
+### GPU renderer and WIDE
+
+In a window the game is drawn by the common GPU renderer (`port/gpu`, the half every console
+shares) and its OpenGL backend (`source/port_gpu_gl.c`, `source/gl_support.c`;
+`docs/gpu-renderer-common.md`, step 8). It needs an OpenGL 3.3 core context (any GPU of the last
+ten years, Mesa's llvmpipe included); without one every frame comes from the PPU, as before.
+The GL functions are loaded through SDL, so nothing more is linked or shipped.
+
+| Key | |
+|---|---|
+| F3 | aspect: ORIGINAL, WIDE, WIDE + AI (the generated scene art) |
+| F4 | display style: PIXEL PERFECT (the largest whole scale that fits), the same one and two steps smaller (in play only), SCALED, BLUR |
+| F5 | GPU / PPU |
+| F11, Alt+Enter | full screen |
+
+WIDE shows the world past the GBA frame, as much as the window holds at the style's scale
+(`PortPc_WideMargins` in `source/screens_pc.c`), up to 360 GBA px a side and 192 above and
+below. With the game alone in a window: a Steam Deck's 1280x800 shows 8 GBA px more a side at
+PIXEL PERFECT X5, 40 and 20 at X4, 93 and 53 at X3; a 1920x1080 screen 40 at X6. Stacked, the
+game's row is the bottom screen's width: 40 more a side. The settings are kept in memory only
+(the PC saves nothing), so `--wide`, `--wide-ai` and `--style N` set them at the start.
+
+To check the renderer against the PPU, `--shot-pairs N DIR` writes, every Nth frame the GPU
+draws, its picture and the PPU's of the same frame (`fNNNNNN-gpu.ppm`, `-ppu.ppm`, and with
+WIDE `-gpu-wide.ppm`); `compare_shot_pairs.py DIR` compares them in the GBA's 5-bit levels:
+
+```sh
+./mzm-linux --rom ROM --replay replays/eu_new_game_walk.txt --window --layout game-only \
+    --shot-pairs 60 /tmp/pairs && python3 compare_shot_pairs.py /tmp/pairs --tolerance 1
+```
+
+Every 10 seconds the log has the frame rate and where the time goes (`logic`, the game and
+collecting the GPU frame; `GPU draw`, read-back included; `present`). The GPU's frames leave the
+trace's picture checksum at 0 (`--gpu --trace`); the game's state is the same either way.
+
 ## Options
 
 | Option | |
@@ -204,6 +244,13 @@ empty or does nothing, and the Options settings are kept in memory only.
 | `--mute` | no sound device (the engine still runs) |
 | `--wav PATH` | also write the sound to a WAV file |
 | `--quiet` | no progress lines |
+| `--ppu` | draw every frame with the software PPU (F5 switches) |
+| `--gpu` | draw with the GPU even with `--trace`, `--shot` or `--dump`, which otherwise use the PPU |
+| `--wide`, `--wide-ai` | start in WIDE (WIDE + AI) |
+| `--style N` | display style: 0 PIXEL PERFECT, 3 and 4 one and two steps smaller, 1 SCALED, 2 BLUR |
+| `--fullscreen` | full screen |
+| `--window-size WxH` | the main window's size in pixels (`1280x800`: a Steam Deck's screen) |
+| `--shot-pairs N DIR [FIRST LAST]` | every Nth GPU frame (FIRST..LAST), also the PPU's picture (above) |
 
 A frame is one VBlank. Without a display, the VCOUNT/DISPSTAT registers
 advance one scanline per read instead of following a clock, so a run never

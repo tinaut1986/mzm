@@ -55,6 +55,24 @@ void Screens_PresentCanvas(const float src[4], const float dst[4], const float f
                            const uint32_t* bottom);
 #endif
 
+#ifdef PORT_PC_GL
+/* The PC's GPU renderer (port_gpu_gl.c). The WIDE view's extent, a side (GBA px): its canvas
+ * holds no more. */
+enum { PORT_PC_WIDE_MAX_X = 360, PORT_PC_WIDE_MAX_Y = 192 };
+/* How much more than the GBA frame the main window shows a side (GBA px) with display style
+ * `style` (port/gpu/port_wide_view.c asks, for the WIDE margins). */
+void PortPc_WideMargins(int style, int* mx, int* my);
+/* The whole scale a PIXEL PERFECT style draws at in this window; 0 when the layout fixes it. */
+int PortPc_PixelPerfectScale(int style);
+/* Presents as Screens_Present does, the game being `pixels` (w x h, 0xAABBGGRR): the GBA frame
+ * with `mx` and `my` more a side, the frame where the software one would be. */
+void Screens_PresentGame(const uint32_t* pixels, int w, int h, int mx, int my, const uint32_t* bottom);
+void Screens_SetFullscreen(bool on);
+bool Screens_Fullscreen(void);
+/* Before Screens_Open: the main window's size in pixels (--window-size), whatever the layout. */
+void Screens_SetWindowSize(int width, int height);
+#endif
+
 /* What a window really shows: its whole picture as composed for the display
  * (scaled, both screens placed), read back from the renderer just before the
  * next present. window 0 is the main one (the TV on the Wii U), 1 the second

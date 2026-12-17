@@ -132,9 +132,9 @@ else
   $(error OS_TARGET must be linux, windows, linux-ppc, wiiu or vita)
 endif
 
-# The GPU renderer's backend: the Vita (port_gpu_vita.c, through SceGxm) and the Wii U
-# (port_gpu_wiiu.c, through GX2) have one, the rest link the null one and draw every frame
-# with the software PPU.
+# The GPU renderer's backend: the Vita (port_gpu_vita.c, through SceGxm), the Wii U
+# (port_gpu_wiiu.c, through GX2) and the PC with a window (port_gpu_gl.c, through OpenGL) have
+# one, the rest link the null one and draw every frame with the software PPU.
 GPU_BACKEND_SRCS := $(CURDIR)/source/port_gpu_null.c
 
 ifeq ($(NO_SDL),1)
@@ -151,6 +151,12 @@ else
     # The game through GX2 (docs/gpu-renderer-common.md, step 7), beside SDL's screens.
     GPU_BACKEND_SRCS := $(CURDIR)/source/port_gpu_wiiu.c $(CURDIR)/source/wiiu_gx2.c
   endif
+  ifneq ($(filter linux windows,$(OS_TARGET)),)
+    # The game through OpenGL 3.3 (docs/gpu-renderer-common.md, step 8), beside SDL's screens;
+    # --ppu keeps the software PPU. The GL entry points come through SDL: nothing more to link.
+    GPU_BACKEND_SRCS := $(CURDIR)/source/port_gpu_gl.c $(CURDIR)/source/gl_support.c
+    GPU_DEFS := -DPORT_PC_GL
+  endif
 endif
 
 # No -std: the compiler's default dialect, as in the 3DS build (the port
@@ -164,7 +170,7 @@ CFLAGS := $(ARCH_FLAGS) $(OPT_FLAGS) -g -fcommon -fno-omit-frame-pointer \
 	-Wall -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-function \
 	-Wno-format-overflow -Wno-array-bounds -Wno-address-of-packed-member \
 	-Wno-comment -Wno-strict-aliasing -Wno-implicit-function-declaration \
-	-Wno-implicit-int -Wno-builtin-declaration-mismatch -Wno-discarded-qualifiers
+	-Wno-implicit-int -Wno-builtin-declaration-mismatch -Wno-discarded-qualifiers $(GPU_DEFS)
 
 # Shown by the bottom-screen UI (Options footer); the 3DS derives it from the
 # release branch, here the git description is enough.

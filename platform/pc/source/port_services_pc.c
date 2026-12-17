@@ -416,14 +416,33 @@ void Port_Config_Cycle3DSAspectRatio(void) {
     }
 }
 int Port_Config_Get3DSDisplayStyle(void) { return sDisplayStyle; }
-#if defined(__vita__) || defined(__WIIU__)
+#if defined(__vita__) || defined(__WIIU__) || defined(PORT_PC_GL)
 /* The three PIXEL PERFECT steps (0, 3, 4), SCALED (1), BLUR (2), and round: on the Vita X3, X2
- * and 1:1, on the Wii U's TV X4, X3 and X2 (port/gpu/port_wide_view.c). */
+ * and 1:1, on the Wii U's TV X4, X3 and X2, on the PC the window's largest whole scale and the
+ * two below it (port/gpu/port_wide_view.c). */
 void Port_Config_Cycle3DSDisplayStyle(void) {
     static const int kNext[5] = { 3, 2, 0, 4, 1 };
     sDisplayStyle = kNext[sDisplayStyle];
 }
+#ifdef PORT_PC_GL
+/* --style (main_pc.c). */
+void PortServicesPc_SetDisplayStyle(int style) {
+    if (style >= 0 && style <= 4) sDisplayStyle = style;
+}
+#endif
 const char* PortUi_DisplayStyleName(int style) {
+#ifdef PORT_PC_GL
+    /* The scale depends on the window (screens_pc.c); stacked and side by side fix it. */
+    extern int PortPc_PixelPerfectScale(int style);
+    static char sNames[5][32];
+    if (style == 0 || style == 3 || style == 4) {
+        const int n = PortPc_PixelPerfectScale(style);
+        if (n <= 0) return NULL;
+        snprintf(sNames[style], sizeof(sNames[style]), "PIXEL PERFECT X%d", n);
+        return sNames[style];
+    }
+    return NULL;
+#endif
     switch (style) {
 #ifdef __vita__
         case 0: return "PIXEL PERFECT X3";

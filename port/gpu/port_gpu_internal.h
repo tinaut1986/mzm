@@ -19,9 +19,10 @@
 #include "port_scene_pictures.h"
 
 /* The consoles whose WIDE view reaches far past the 3DS's 400x240 GBA pixels: the PS Vita
- * (PIXEL PERFECT 1:1, 960x544) and the Wii U (PIXEL PERFECT X2, 640x360). The atlas, the layer
- * maps, the haze target and the item list are sized for them. */
-#if defined(__vita__) || defined(__WIIU__)
+ * (PIXEL PERFECT 1:1, 960x544), the Wii U (PIXEL PERFECT X2, 640x360) and the PC (up to 960x544,
+ * platform/pc/source/screens_pc.h). The atlas, the layer maps, the haze target and the item list
+ * are sized for them. */
+#if defined(__vita__) || defined(__WIIU__) || defined(PORT_PC_GL)
 #define PORT_GPU_LARGE_VIEW 1
 #endif
 

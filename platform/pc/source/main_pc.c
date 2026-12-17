@@ -306,6 +306,18 @@ static void Usage(const char* argv0) {
            "  --mute                no sound (the sound engine still runs)\n"
            "  --wav PATH            also write the sound to a WAV file\n"
            "  --quiet               no progress lines\n"
+#ifdef PORT_PC_GL
+           "  --ppu                 draw every frame with the software PPU (F5 switches)\n"
+           "  --gpu                 draw with the GPU (OpenGL 3.3) even with --trace or --shot,\n"
+           "                        which otherwise use the PPU; the GPU is the default in a window\n"
+           "  --wide, --wide-ai     start in WIDE (WIDE + AI: the generated scene art); F3 cycles\n"
+           "  --style N             display style: 0 PIXEL PERFECT, 3 and 4 one and two steps\n"
+           "                        smaller (in play), 1 SCALED, 2 BLUR; F4 cycles\n"
+           "  --fullscreen          full screen (F11 or Alt+Enter switches)\n"
+           "  --window-size WxH     the main window's size in pixels (e.g. 1280x800)\n"
+           "  --shot-pairs N DIR [FIRST LAST]  every Nth GPU frame (FIRST..LAST), also the\n"
+           "                        PPU's picture: DIR/fNNNNNN-gpu.ppm and -ppu.ppm\n"
+#endif
            "See platform/pc/README.md.\n", argv0);
 }
 
@@ -328,6 +340,9 @@ int main(int argc, char** argv) {
     bool forceWindow = false;
     bool framesGiven = false;
     bool testMode = false;
+#ifdef PORT_PC_GL
+    int gpuChoice = -1; /* --gpu 1, --ppu 0, else by the run */
+#endif
 #ifdef PORT_WIIU_DEBUG
     bool debugStartSave = false;
 #endif
@@ -510,6 +525,44 @@ int main(int argc, char** argv) {
             }
         } else if (strcmp(a, "--quiet") == 0) {
             gPcOptions.quiet = true;
+#ifdef PORT_PC_GL
+        } else if (strcmp(a, "--ppu") == 0) {
+            gpuChoice = 0;
+        } else if (strcmp(a, "--gpu") == 0) {
+            gpuChoice = 1;
+        } else if (strcmp(a, "--wide") == 0 || strcmp(a, "--wide-ai") == 0) {
+            extern int Port_Config_Get3DSAspectRatio(void);
+            extern void Port_Config_Cycle3DSAspectRatio(void);
+            extern bool Port_Config_GetWideAi(void);
+            const bool ai = strcmp(a, "--wide-ai") == 0;
+            /* ORIGINAL -> WIDE -> WIDE + AI */
+            while (Port_Config_Get3DSAspectRatio() != 3 || Port_Config_GetWideAi() != ai) Port_Config_Cycle3DSAspectRatio();
+        } else if (strcmp(a, "--style") == 0 && hasValue) {
+            extern void PortServicesPc_SetDisplayStyle(int style);
+            uint32_t style;
+            if (!ParseUInt(argv[++i], &style) || style > 4) { Usage(argv[0]); return 2; }
+            PortServicesPc_SetDisplayStyle((int)style);
+        } else if (strcmp(a, "--fullscreen") == 0) {
+            Screens_SetFullscreen(true);
+        } else if (strcmp(a, "--window-size") == 0 && hasValue) {
+            int w = 0, h = 0;
+            if (sscanf(argv[++i], "%dx%d", &w, &h) != 2 || w < 240 || h < 160) { Usage(argv[0]); return 2; }
+            Screens_SetWindowSize(w, h);
+        } else if (strcmp(a, "--shot-pairs") == 0 && i + 2 < argc) {
+            if (!ParseUInt(argv[i + 1], &gPcOptions.shotPairEvery)) { Usage(argv[0]); return 2; }
+            gPcOptions.shotPairDir = Absolute(argv[i + 2]);
+            MakeDir(gPcOptions.shotPairDir);
+            gPcOptions.shotPairFirst = 0;
+            gPcOptions.shotPairLast = 0xFFFFFFFFu;
+            i += 2;
+            if (i + 2 < argc && argv[i + 1][0] != '-' && argv[i + 2][0] != '-') {
+                if (!ParseUInt(argv[i + 1], &gPcOptions.shotPairFirst) || !ParseUInt(argv[i + 2], &gPcOptions.shotPairLast)) {
+                    Usage(argv[0]);
+                    return 2;
+                }
+                i += 2;
+            }
+#endif
         } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
             Usage(argv[0]);
             return 0;
@@ -520,6 +573,13 @@ int main(int argc, char** argv) {
         }
     }
     if (forceWindow) headless = false;
+#ifdef PORT_PC_GL
+    /* The PC is the deterministic reference: a run that writes a trace or pictures draws with the
+     * PPU unless told otherwise (the GPU's frames are not in the trace's picture checksums). */
+    if (gpuChoice >= 0) gPcOptions.gpu = gpuChoice == 1;
+    else gPcOptions.gpu = !tracePath && gPcOptions.shotCount == 0 && gPcOptions.dumpCount == 0;
+    if (gPcOptions.shotPairEvery > 0 && gpuChoice != 0) gPcOptions.gpu = true;
+#endif
 
     if (replayPath) {
         if (!Trace_LoadReplay(replayPath)) return 2;

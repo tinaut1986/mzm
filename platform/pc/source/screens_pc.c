@@ -12,6 +12,10 @@
 #include <gx2/event.h>
 #include "port_gpu_wiiu.h"
 #endif
+#ifdef PORT_PC_GL
+#include <math.h>
+#include "port_wide_view.h"
+#endif
 
 #define TOP_W 240
 #define TOP_H 160
@@ -29,6 +33,10 @@ typedef struct {
     void* canvasImage;
     int canvasPitch;
 #endif
+#ifdef PORT_PC_GL
+    SDL_Texture* wide; /* the GPU renderer's frame with its WIDE margins (Screens_PresentGame) */
+    int wideW, wideH;
+#endif
 } ScreenWindow;
 
 #ifdef __WIIU__
@@ -40,6 +48,10 @@ static unsigned sCanvasGeneration;
 static ScreenWindow sMain, sSecond;
 static ScreensLayout sLayout;
 static int sScale;
+#ifdef PORT_PC_GL
+static bool sFullscreen;
+static int sWindowW, sWindowH; /* --window-size: the main window's size, 0 for the layout's */
+#endif
 
 /* Stylus: the mouse button went down on the UI and is still held. */
 static bool sTouchHeld, sTouchNew, sTouchReleased;
@@ -98,6 +110,11 @@ fail:
 }
 
 static void DestroyWindow(ScreenWindow* sw) {
+#ifdef PORT_PC_GL
+    if (sw->wide) SDL_DestroyTexture(sw->wide);
+    sw->wide = NULL;
+    sw->wideW = sw->wideH = 0;
+#endif
 #ifdef __WIIU__
     if (sw->canvas) SDL_DestroyTexture(sw->canvas);
     sw->canvas = NULL;
@@ -137,8 +154,19 @@ static bool CreateLayout(ScreensLayout layout) {
     ok = CreateWindow(&sMain, "Metroid: Zero Mission", 960, 544, 0, true,
                       layout == SCREENS_STACKED || layout == SCREENS_SIDE);
 #else
-    ok = CreateWindow(&sMain, "Metroid: Zero Mission (PC reference build)", cw * sScale, ch * sScale,
-                      SDL_WINDOW_RESIZABLE, true, layout == SCREENS_STACKED || layout == SCREENS_SIDE);
+    {
+        Uint32 flags = SDL_WINDOW_RESIZABLE;
+#ifdef PORT_PC_GL
+        if (sFullscreen) flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+        if (sWindowW > 0 && sWindowH > 0) {
+            cw = sWindowW;
+            ch = sWindowH;
+            sScale = 1;
+        }
+#endif
+        ok = CreateWindow(&sMain, "Metroid: Zero Mission (PC reference build)", cw * sScale, ch * sScale, flags,
+                          true, layout == SCREENS_STACKED || layout == SCREENS_SIDE);
+    }
     if (ok && layout == SCREENS_TWO_WINDOWS) {
         ok = CreateWindow(&sSecond, "Bottom screen", BOTTOM_W * sScale, BOTTOM_H * sScale, SDL_WINDOW_RESIZABLE,
                           false, true);
@@ -189,6 +217,79 @@ void Screens_CycleLayout(void) {
     Port_BottomUI_MarkDirty();
 }
 
+#ifdef PORT_PC_GL
+/* Where the game may draw in the main window (output pixels) and the size of a GBA pixel there,
+ * for the display style `style` (PortWide_DisplayStyle). Stacked and side by side keep the
+ * layout's integer scale: the game's row is the UI's width when stacked (320 GBA px: 40 more a
+ * side in WIDE), just the frame side by side. The game alone in a window: PIXEL PERFECT is the
+ * largest whole scale that fits (style 0), one less (3) or two less (4); SCALED and BLUR fill it.
+ * The WIDE margins are what the area holds past the frame at that scale (PortPc_WideMargins). */
+static void GameView(int style, SDL_Rect* area, float* scale, bool* smooth) {
+    int ww = TOP_W, wh = TOP_H;
+    *smooth = false;
+    if (sMain.renderer) SDL_GetRendererOutputSize(sMain.renderer, &ww, &wh);
+    if (sLayout == SCREENS_STACKED || sLayout == SCREENS_SIDE) {
+        int cw, ch, s;
+        CanvasSize(sLayout, &cw, &ch);
+        s = ww / cw < wh / ch ? ww / cw : wh / ch;
+        if (s < 1) s = 1;
+        const int ox = (ww - cw * s) / 2, oy = (wh - ch * s) / 2;
+        if (sLayout == SCREENS_STACKED) *area = (SDL_Rect){ ox, oy, BOTTOM_W * s, TOP_H * s };
+        else *area = (SDL_Rect){ ox, oy + (BOTTOM_H - TOP_H) / 2 * s, TOP_W * s, TOP_H * s };
+        *scale = (float)s;
+        return;
+    }
+    *area = (SDL_Rect){ 0, 0, ww, wh };
+    const float fit = (float)ww / TOP_W < (float)wh / TOP_H ? (float)ww / TOP_W : (float)wh / TOP_H;
+    int n = (int)fit;
+    if (n < 1) n = 1;
+    switch (style) {
+        case 0: *scale = (float)n; break;
+        case 3: *scale = (float)(n > 1 ? n - 1 : 1); break;
+        case 4: *scale = (float)(n > 2 ? n - 2 : 1); break;
+        default:
+            *scale = fit > 0.0f ? fit : 1.0f;
+            *smooth = style == 2;
+            break;
+    }
+}
+
+void PortPc_WideMargins(int style, int* mx, int* my) {
+    SDL_Rect area;
+    float scale;
+    bool smooth;
+    GameView(style, &area, &scale, &smooth);
+    *mx = (int)ceilf(((float)area.w / scale - (float)TOP_W) * 0.5f - 0.001f);
+    *my = (int)ceilf(((float)area.h / scale - (float)TOP_H) * 0.5f - 0.001f);
+    if (*mx < 0) *mx = 0;
+    if (*my < 0) *my = 0;
+    if (*mx > PORT_PC_WIDE_MAX_X) *mx = PORT_PC_WIDE_MAX_X;
+    if (*my > PORT_PC_WIDE_MAX_Y) *my = PORT_PC_WIDE_MAX_Y;
+}
+
+int PortPc_PixelPerfectScale(int style) {
+    SDL_Rect area;
+    float scale;
+    bool smooth;
+    if (sLayout == SCREENS_STACKED || sLayout == SCREENS_SIDE) return 0;
+    GameView(style, &area, &scale, &smooth);
+    return (int)scale;
+}
+
+void Screens_SetFullscreen(bool on) {
+    sFullscreen = on;
+    if (sMain.window) SDL_SetWindowFullscreen(sMain.window, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    Port_BottomUI_MarkDirty();
+}
+
+bool Screens_Fullscreen(void) { return sFullscreen; }
+
+void Screens_SetWindowSize(int width, int height) {
+    sWindowW = width;
+    sWindowH = height;
+}
+#endif
+
 /* Integer-scaled placement of the canvas inside the window, centred. */
 static void PlaceRects(ScreenWindow* sw, bool second) {
     int ww, wh, cw, ch, scale, ox, oy;
@@ -218,6 +319,17 @@ static void PlaceRects(ScreenWindow* sw, bool second) {
             break;
         default:
             sw->topRect = (SDL_Rect){ ox, oy, TOP_W * scale, TOP_H * scale };
+#ifdef PORT_PC_GL
+            /* The game alone in the window: where the display style puts it (GameView). */
+            {
+                SDL_Rect area;
+                float fs;
+                bool smooth;
+                GameView(PortWide_DisplayStyle(), &area, &fs, &smooth);
+                const int w = (int)(TOP_W * fs + 0.5f), h = (int)(TOP_H * fs + 0.5f);
+                sw->topRect = (SDL_Rect){ area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h };
+            }
+#endif
 #ifdef __WIIU__
             /* The game alone on the TV: where the display style puts it, as the GPU frames. */
             {
@@ -380,6 +492,16 @@ static void Readback(ScreenWindow* sw) {
     sReadbackWindow = -1;
 }
 
+#ifdef PORT_PC_GL
+static bool Screens_GameSmooth(void) {
+    SDL_Rect area;
+    float scale;
+    bool smooth;
+    GameView(PortWide_DisplayStyle(), &area, &scale, &smooth);
+    return smooth;
+}
+#endif
+
 static void PresentWindow(ScreenWindow* sw, bool second, const uint32_t* top, const uint32_t* bottom) {
     if (!sw->window) return;
     PlaceRects(sw, second);
@@ -393,6 +515,9 @@ static void PresentWindow(ScreenWindow* sw, bool second, const uint32_t* top, co
             PortGpuWiiu_FrameRect(&bx, &by, &fs, &smooth);
             SDL_SetTextureScaleMode(sw->top, smooth && !second ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
         }
+#endif
+#ifdef PORT_PC_GL
+        SDL_SetTextureScaleMode(sw->top, !second && Screens_GameSmooth() ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
 #endif
         SDL_UpdateTexture(sw->top, NULL, top, TOP_W * (int)sizeof(uint32_t));
         SDL_RenderCopy(sw->renderer, sw->top, NULL, &sw->topRect);
@@ -443,6 +568,47 @@ void Screens_PresentCanvas(const float src[4], const float dst[4], const float f
     }
     SDL_SetTextureScaleMode(sw->canvas, smooth ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
     SDL_RenderCopyF(sw->renderer, sw->canvas, &s, &d);
+    if (sw->bottom && bottom) {
+        SDL_UpdateTexture(sw->bottom, NULL, bottom, BOTTOM_W * (int)sizeof(uint32_t));
+        SDL_RenderCopy(sw->renderer, sw->bottom, NULL, &sw->bottomRect);
+    }
+    if (sReadbackWindow == 0) Readback(sw);
+    SDL_RenderPresent(sw->renderer);
+    PresentWindow(&sSecond, true, NULL, bottom);
+}
+#endif
+
+#ifdef PORT_PC_GL
+void Screens_PresentGame(const uint32_t* pixels, int w, int h, int mx, int my, const uint32_t* bottom) {
+    ScreenWindow* sw = &sMain;
+    if (!sw->window || !sw->top) {
+        Screens_Present(NULL, bottom);
+        return;
+    }
+    PlaceRects(sw, false);
+    SDL_SetRenderDrawColor(sw->renderer, 0, 0, 0, 255);
+    SDL_RenderClear(sw->renderer);
+    if (!sw->wide || sw->wideW != w || sw->wideH != h) {
+        if (sw->wide) SDL_DestroyTexture(sw->wide);
+        sw->wide = SDL_CreateTexture(sw->renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+        sw->wideW = sw->wide ? w : 0;
+        sw->wideH = sw->wide ? h : 0;
+        if (sw->wide) SDL_SetTextureBlendMode(sw->wide, SDL_BLENDMODE_NONE);
+    }
+    if (sw->wide) {
+        SDL_Rect area;
+        float scale;
+        bool smooth;
+        GameView(PortWide_DisplayStyle(), &area, &scale, &smooth);
+        const float s = (float)sw->topRect.w / (float)TOP_W;
+        const SDL_FRect dst = { (float)sw->topRect.x - (float)mx * s, (float)sw->topRect.y - (float)my * s, (float)w * s,
+                                (float)h * s };
+        SDL_SetTextureScaleMode(sw->wide, smooth ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+        SDL_UpdateTexture(sw->wide, NULL, pixels, w * (int)sizeof(uint32_t));
+        SDL_RenderSetClipRect(sw->renderer, &area);
+        SDL_RenderCopyF(sw->renderer, sw->wide, NULL, &dst);
+        SDL_RenderSetClipRect(sw->renderer, NULL);
+    }
     if (sw->bottom && bottom) {
         SDL_UpdateTexture(sw->bottom, NULL, bottom, BOTTOM_W * (int)sizeof(uint32_t));
         SDL_RenderCopy(sw->renderer, sw->bottom, NULL, &sw->bottomRect);
