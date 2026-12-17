@@ -1,0 +1,17 @@
+#!/bin/bash
+# Builds the Steam Deck folder (mzm-deck/) from the Linux build, in WSL: the binary, the
+# launcher and Ubuntu's i386 SDL2 with the libraries SteamOS's /usr/lib32 lacks (checked on a
+# Deck with SteamOS on 2026-12-17). No ROM: the player copies theirs in.
+#   cd platform/pc && make && steamdeck/make_package.sh [OUT_DIR]
+set -e
+HERE="$(cd "$(dirname "$0")" && pwd)"
+OUT="${1:-$HERE/../build/mzm-deck}"
+rm -rf "$OUT"
+mkdir -p "$OUT/lib"
+cp "$HERE/../mzm-linux" "$HERE/mzm-deck.sh" "$HERE/README.txt" "$OUT/"
+chmod +x "$OUT/mzm-linux" "$OUT/mzm-deck.sh"
+for l in libSDL2-2.0.so.0 libsamplerate.so.0 libXcursor.so.1 libXi.so.6 libXrandr.so.2 libXrender.so.1 \
+         libxkbcommon.so.0 libdecor-0.so.0; do
+    cp -L "/usr/lib/i386-linux-gnu/$l" "$OUT/lib/"
+done
+echo "$OUT"
