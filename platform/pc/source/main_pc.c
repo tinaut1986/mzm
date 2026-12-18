@@ -8,6 +8,10 @@
 #include "port_rom.h"
 #include "port_gba_mem.h"
 #include "port_lang.h"
+#ifdef PORT_PC_GL
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
+#endif
 
 #ifdef MZM_PORT_VERSION
 #define MZM_PORT_VERSION_STRING MZM_PORT_VERSION
@@ -194,9 +198,10 @@ static void InstallCrashHandler(void) {
 #endif
 
 static void HandleInterrupt(int sig) {
-    (void)sig;
-    Platform_PC_Cleanup();
-    exit(0);
+    /* The game loop quits at the end of the frame (platform_pc.c), saving as on a closed window.
+     * A second signal, or one while the game is not running frames (stuck), ends it at once. */
+    if (gPlatformPcInterrupted) _exit(128 + sig);
+    gPlatformPcInterrupted = 1;
 }
 
 /* ---- Paths ----------------------------------------------------------------------- */
@@ -306,6 +311,21 @@ static void Usage(const char* argv0) {
            "  --mute                no sound (the sound engine still runs)\n"
            "  --wav PATH            also write the sound to a WAV file\n"
            "  --quiet               no progress lines\n"
+#ifdef PORT_PC_GL
+           "  --ppu                 draw every frame with the software PPU (F5 switches)\n"
+           "  --gpu                 draw with the GPU (OpenGL 3.3) even with --trace or --shot,\n"
+           "                        which otherwise use the PPU; the GPU is the default in a window\n"
+           "  --original, --wide, --wide-ai  start in ORIGINAL, WIDE or WIDE + AI (the generated\n"
+           "                        scene art); F3 cycles\n"
+           "  --style N             display style: 0 PIXEL PERFECT, 3 to 6 one to four steps\n"
+           "                        smaller, down to X1 (in play), 1 SCALED, 2 BLUR; F4 cycles\n"
+           "  --fullscreen          full screen (F11 or Alt+Enter switches)\n"
+           "  --window-size WxH     the main window's size in pixels (e.g. 1280x800)\n"
+           "  --no-settings         neither read nor write mzm-pc.ini (the settings a played run\n"
+           "                        keeps next to the binary; the options above win over it)\n"
+           "  --shot-pairs N DIR [FIRST LAST]  every Nth GPU frame (FIRST..LAST), also the\n"
+           "                        PPU's picture: DIR/fNNNNNN-gpu.ppm and -ppu.ppm\n"
+#endif
            "See platform/pc/README.md.\n", argv0);
 }
 
@@ -328,6 +348,11 @@ int main(int argc, char** argv) {
     bool forceWindow = false;
     bool framesGiven = false;
     bool testMode = false;
+#ifdef PORT_PC_GL
+    int gpuChoice = -1; /* --gpu 1, --ppu 0, else by the run */
+    bool noSettings = false;
+    gPcOptions.wideChoice = gPcOptions.styleChoice = gPcOptions.gpuChoice = -1;
+#endif
 #ifdef PORT_WIIU_DEBUG
     bool debugStartSave = false;
 #endif
@@ -478,6 +503,7 @@ int main(int argc, char** argv) {
             if (strcmp(name, "pt_br") == 0) Port_Lang_Set(PORT_TEXT_LANGUAGE_PT_BR);
             else if (strcmp(name, "game") == 0) Port_Lang_Set(PORT_TEXT_LANGUAGE_GAME);
             else { Usage(argv[0]); return 2; }
+            gPcOptions.langChoice = true;
         } else if (strcmp(a, "--bottom") == 0) {
             gPcOptions.bottomAlways = true;
         } else if (strcmp(a, "--bottom-shot") == 0 && i + 2 < argc) {
@@ -510,6 +536,42 @@ int main(int argc, char** argv) {
             }
         } else if (strcmp(a, "--quiet") == 0) {
             gPcOptions.quiet = true;
+#ifdef PORT_PC_GL
+        } else if (strcmp(a, "--ppu") == 0) {
+            gpuChoice = 0;
+        } else if (strcmp(a, "--gpu") == 0) {
+            gpuChoice = 1;
+        } else if (strcmp(a, "--original") == 0) {
+            gPcOptions.wideChoice = 0;
+        } else if (strcmp(a, "--wide") == 0 || strcmp(a, "--wide-ai") == 0) {
+            gPcOptions.wideChoice = strcmp(a, "--wide-ai") == 0 ? 2 : 1;
+        } else if (strcmp(a, "--style") == 0 && hasValue) {
+            uint32_t style;
+            if (!ParseUInt(argv[++i], &style) || style > 6) { Usage(argv[0]); return 2; }
+            gPcOptions.styleChoice = (int)style;
+        } else if (strcmp(a, "--fullscreen") == 0) {
+            gPcOptions.fullscreenChoice = true;
+        } else if (strcmp(a, "--no-settings") == 0) {
+            noSettings = true;
+        } else if (strcmp(a, "--window-size") == 0 && hasValue) {
+            int w = 0, h = 0;
+            if (sscanf(argv[++i], "%dx%d", &w, &h) != 2 || w < 240 || h < 160) { Usage(argv[0]); return 2; }
+            Screens_SetWindowSize(w, h);
+        } else if (strcmp(a, "--shot-pairs") == 0 && i + 2 < argc) {
+            if (!ParseUInt(argv[i + 1], &gPcOptions.shotPairEvery)) { Usage(argv[0]); return 2; }
+            gPcOptions.shotPairDir = Absolute(argv[i + 2]);
+            MakeDir(gPcOptions.shotPairDir);
+            gPcOptions.shotPairFirst = 0;
+            gPcOptions.shotPairLast = 0xFFFFFFFFu;
+            i += 2;
+            if (i + 2 < argc && argv[i + 1][0] != '-' && argv[i + 2][0] != '-') {
+                if (!ParseUInt(argv[i + 1], &gPcOptions.shotPairFirst) || !ParseUInt(argv[i + 2], &gPcOptions.shotPairLast)) {
+                    Usage(argv[0]);
+                    return 2;
+                }
+                i += 2;
+            }
+#endif
         } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
             Usage(argv[0]);
             return 0;
@@ -520,6 +582,30 @@ int main(int argc, char** argv) {
         }
     }
     if (forceWindow) headless = false;
+#ifdef PORT_PC_GL
+    /* The PC is the deterministic reference: a run that writes a trace or pictures draws with the
+     * PPU unless told otherwise (the GPU's frames are not in the trace's picture checksums). */
+    if (gpuChoice >= 0) gPcOptions.gpu = gpuChoice == 1;
+    else gPcOptions.gpu = !tracePath && gPcOptions.shotCount == 0 && gPcOptions.dumpCount == 0;
+    if (gPcOptions.shotPairEvery > 0 && gpuChoice != 0) gPcOptions.gpu = true;
+    gPcOptions.gpuChoice = gpuChoice;
+    {
+        extern void PortServicesPc_ApplyCommandLine(void);
+        PortServicesPc_ApplyCommandLine();
+    }
+    /* mzm-pc.ini, next to the binary, for a run someone plays: not for one that replays, traces,
+     * writes pictures or presses buttons by itself, whose result must not depend on the file
+     * (frontend_sdl.c reads it when the window opens). */
+    if (!noSettings && !replayPath && !tracePath && !testMode && gPcOptions.shotCount == 0 &&
+        gPcOptions.dumpCount == 0 && gPcOptions.bottomShotCount == 0 && gPcOptions.tapCount == 0 &&
+        gPcOptions.shotPairEvery == 0 && !gPcOptions.bottomAlways) {
+        static char sSettingsPath[1024];
+        char* base = SDL_GetBasePath();
+        snprintf(sSettingsPath, sizeof(sSettingsPath), "%smzm-pc.ini", base ? base : "");
+        SDL_free(base);
+        gPcOptions.settingsPath = sSettingsPath;
+    }
+#endif
 
     if (replayPath) {
         if (!Trace_LoadReplay(replayPath)) return 2;
@@ -600,6 +686,21 @@ int main(int argc, char** argv) {
         Port_LoadSram();
     }
 
+#ifdef PORT_PC_GL
+    /* A run someone plays: mzm-pc-data/ next to mzm.sav (save states, RetroAchievements' badges,
+     * the updater's download), RetroAchievements and the updater, as on the Vita. Never in a
+     * replay, a trace or a picture run (no settingsPath): those stay offline and alone. */
+    if (gPcOptions.settingsPath) {
+        extern int Port_Paths_Ensure(void);
+        Port_Paths_Ensure();
+#ifdef PORT_PC_NET
+        extern void Port_Updater_Init(void);
+        extern void Port_RA_Init(void);
+        Port_Updater_Init();
+        Port_RA_Init();
+#endif
+    }
+#endif
 #if defined(__WIIU__) || defined(__vita__)
     /* The self-updater's check at boot (port_updater_console.c), as the 3DS does once its
      * config is loaded. Not during a replay: a test run stays offline. */

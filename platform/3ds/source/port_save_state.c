@@ -23,6 +23,9 @@
 #include "constants/game_state.h" /* GM_INGAME, SUB_GAME_MODE_PLAYING */
 #include "port_paths.h"
 #include "port_sram_legacy.h"   /* saves from before issue #37 */
+#ifdef PORT_PC_GL
+#include "platform_pc_options.h" /* gPcOptions.settingsPath */
+#endif
 
 /* Decomp globals used only for the "am I in gameplay" gate and the slot
  * label -- extern'd rather than pulling in the big struct headers. */
@@ -539,6 +542,11 @@ static void SsWriteCensus(uint32_t id) {
 /* ------------------------------------------------------------------------- */
 
 bool Port_SaveState_Available(void) {
+#ifdef PORT_PC_GL
+    /* The PC: only in a run someone plays (main_pc.c), never in a replay, a trace or a picture
+     * run, so those stay what they were. */
+    if (!gPcOptions.settingsPath) return false;
+#endif
     return gMainGameMode == GM_INGAME && gSubGameMode1 == SUB_GAME_MODE_PLAYING;
 }
 

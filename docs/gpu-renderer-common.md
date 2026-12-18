@@ -32,7 +32,8 @@ and "Next": a compacted or new session starts from here.
   screenshots, presses buttons, launches and kills apps (`Repos/VSA/tools/vsadev.py`).
   VitaSDK is in WSL at `~/vitasdk` (SDL2, vitaGL, vita2d); `Repos/RSDKv5-vita` is a working
   Vita port by the same owner to copy the VPK packaging and deploy scripts from.
-- PC reference build: `platform/pc`, `make` / `make OS_TARGET=windows` from WSL.
+- PC reference build: `platform/pc`, `make` / `make OS_TARGET=windows` from WSL. With a window
+  it draws with OpenGL (step 8); `--ppu` for the software PPU.
 
 ## Where the line goes
 
@@ -235,8 +236,9 @@ picture identical.
      sprite.c, particle.c, projectile_util.c, pause_screen.c), the frame reset and the
      keep-alive in the margins. They now build on every port (`PORT_NATIVE`); the keep-alive
      does nothing where no GPU frame is drawn (`Port_WideMarginSubPixelX/Y` are 0), so the
-     PC replays stay identical. Ridley in space's WIDE ship is `__3DS__ || __vita__` (it
-     moves how the ship is drawn, which the Wii U's PPU must not see). And the tags only
+     PC replays stay identical. Ridley in space's WIDE ship is `__3DS__ || __vita__ || __WIIU__ ||
+     PORT_PC_GL` (it moves how the ship is drawn; it starts only when `PortWide_MarginX/Y` are
+     not 0, and on the PC they are 0 while the PPU draws, so the traces stay identical). And the tags only
      reach the renderer through `Port_Wide_MergeTags`, which the 3DS calls from its OAM
      merge (port_bios.c); `platform_pc.c` now passes the live tags before each GPU frame.
      Debugging aid: with WIDE the shot pairs also write `fNNNNNN-gpu-wide.ppm` (the whole
@@ -397,6 +399,71 @@ picture identical.
    - Left for the console: does it boot, the WIDE room masks, fades and windows, the haze, a
      power bomb, the GamePad UI over the TV frame; `--shot` and the debug snapshot still read
      the software framebuffer (stale on GPU frames); no GPU/PPU toggle combo; no shot pairs.
+8. **The PC on the GPU** (2026-12-17, branch `feat/pc-gl-renderer`, worktree
+   `Repos/mzm-pc-gl`): Linux and Windows draw with OpenGL 3.3 core when there is a window.
+   `platform/pc/source/port_gpu_gl.c` is `port_gpu_wiiu.c` ported; `gl_support.c` the thin GL
+   layer under it (the Wii U's `wiiu_gx2.c`). How it fits with SDL:
+   - Our own GL context on a hidden SDL window; the GL entry points are loaded through
+     `SDL_GL_GetProcAddress`, so no GL header or library is needed (MinGW included). SDL's
+     renderer (Direct3D on Windows, OpenGL on Linux, which re-binds its own context before it
+     draws) keeps the windows, the layouts and the bottom-screen UI.
+   - The frame is composed at 1:1 in a 1024x576 render target (the GBA frame at 392,208, as the
+     Wii U); the GBA frame and this frame's margins are read back (`glReadPixels`, at most
+     960x544) and handed to `Screens_PresentGame`, which scales them like the software frame.
+     The read-back costs little (draw + read-back 1.1 ms on an RTX 3060) and makes the shots
+     exact.
+   - One program: `rgb = texel * mul + add`, `alpha = texel.a * mul.a + add.a`, with mul and add
+     per vertex, so fades and blend factors do not break batches; the GBA blend is
+     `ONE, SRC_ALPHA` with EVB in the alpha, as on the Vita. Rows are not flipped anywhere
+     (target row y is texture row y and comes back first from `glReadPixels`).
+   - WIDE margins follow the window (`PortPc_WideMargins` in `screens_pc.c`,
+     `PORT_WIDE_DYNAMIC` in `port_wide_view.c`): the display style's scale (PIXEL PERFECT = the
+     largest whole scale that fits, styles 3 and 4 one and two less in play, SCALED/BLUR fill)
+     and whatever the window holds past the frame, capped at 360x192 a side (the canvas). Stacked
+     layout: the game row is 320 GBA px wide, 40 a side. `PORT_GPU_LARGE_VIEW` is on for the PC.
+   - The PC stays the deterministic reference: the GPU only runs with a window, and a run with
+     `--trace`, `--shot` or `--dump` uses the PPU unless `--gpu`; `--ppu` and F5 force it. Checked:
+     the three replays' traces headless and windowed `--ppu` identical to main; with `--gpu` the
+     game state columns are identical too (only the picture checksum is 0). F3/F4/F11 cycle the
+     aspect, the style and full screen; `--wide`, `--wide-ai`, `--style`, `--fullscreen`,
+     `--window-size` set them at the start (the PC keeps no settings file).
+   - Shot pairs (`--shot-pairs N DIR`, `platform/pc/compare_shot_pairs.py`), Mesa llvmpipe in WSL
+     and the RTX 3060 on Windows give the same results: `eu_new_game_walk` 43/43 within one
+     level (36 identical); title demos 38/40, the Mother Brain close-up 26/28, the escape ship
+     148/150. The pairs left are the ones the Vita found, the same frames (the intro ship over
+     the fire, the close-up's white arc, f000900 / f001800 of the escape): the common half's
+     blending, "Open questions".
+   - Steam Deck (2026-12-17, SSH `deck@192.168.1.141` with this PC's key, Game Mode running):
+     SteamOS has 32-bit Mesa (radeonsi) and glibc in `/usr/lib32` but no 32-bit SDL2, so the
+     test folder `~/mzm-pc-gl-test` carries Ubuntu 24.04's i386 `libSDL2-2.0.so.0` and the seven
+     libraries it needs that `/usr/lib32` lacks (libsamplerate, libXcursor, libXi, libXrandr,
+     libXrender, libxkbcommon, libdecor), run with `LD_LIBRARY_PATH=lib DISPLAY=:0`; nothing
+     installed on the system. Headless trace identical to the PC's; GL 4.6 radeonsi; full screen
+     1280x800: walk ORIGINAL X5 at 59.7 fps, draw + read-back 2.3 ms, 43/43 pairs within one
+     level; Kraid in WIDE X4 (320x200 GBA px) 59.7 fps, draw 2.6 ms, collect 0.2 ms (the PPU
+     takes 1.6 ms a frame there). Not seen on the screen itself: gamescope shows Steam's focused
+     app, the frames were checked through the pairs.
+   - Deck package (`platform/pc/steamdeck/`): `make_package.sh` builds the folder (binary,
+     `mzm-deck.sh` launcher, the i386 libraries), deployed as `/home/deck/mzm-deck`; sound
+     works through pulseaudio, 59.9 fps. `steam-art/add_to_steam.sh` adds it to Steam as a
+     non-Steam game with library art (`make_art.py`: logo cut out of the title screen as the
+     difference of two WIDE + AI frames, the scenery at whole scales, "PC PORT" plate and the
+     Tinaut1986 credit; icon = the Vita bubble). Steam is shut down and the shortcut written
+     before the session's restarted Steam reads it; shortcuts.vdf and grid/ are backed up
+     first. Done on the Deck 2026-12-17 (app id 2456964533): it shows in Game Mode with its art.
+   - Ridley in space's WIDE ship ghost is on for the PC too (WIDE + AI pairs of
+     `eu_cutscene_ridley_in_space`: the ship leaves through the margins, the ship seen from the
+     front no longer waits in plain view); its replay trace identical to before.
+   - From the branch, the 3DS (prod CIA), the Vita (VPK) and the Wii U (WUHB) still build.
+   - The options overlay on the PC (`frontend_sdl.c`, as the Vita's): in the game-only layout the
+     bottom screen opens over the game with a tap or click in the bottom-right corner, F1, R3 or
+     SELECT + START, and works by touch, mouse or buttons. The buttons go through the player's
+     mapping (`port/port_input.c`, the ZL / ZR slots are the triggers), the right stick is the
+     C-stick, L1 + R1 + SELECT / START switch GPU / PPU and the aspect. A played run keeps the
+     settings in `mzm-pc.ini` next to the binary; replay, trace and picture runs never touch it
+     and keep the fixed buttons (traces identical, headless and windowed). Checked in a window
+     with scripted buttons (open, move, DISPLAY, language, back, close, file written); on the
+     Deck, the touch corner is still to be tried by the owner.
 
 ## Next
 
@@ -406,6 +473,10 @@ a WIDE + AI scene picture (record them on the PC with `--record`, or warp a save
 `tools/mzm_save.py`), then run them through the shot pairs. Then try a remapped button in play.
 
 Step 7: run the Wii U build on the console (see its "Left for the console" list).
+
+Step 8, what is left: play it on the Deck in Game Mode (the controller template, the feel of
+the WIDE styles at 1280x800); a Steam Input template shipped with the shortcut if "Gamepad"
+is not right.
 
 Releases for the Vita (done, not yet run on GitHub): `build-release.yml` has a `build-vita`
 job (image `vitasdk/vitasdk:2026.08`, as the owner's RSDKv5-vita) and the `vita-vX.Y.Z`

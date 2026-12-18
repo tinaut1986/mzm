@@ -53,6 +53,19 @@ enum {
     STYLE_PIXEL_PERFECT_SMALLEST = 4,
     MARGIN_X_PIXEL_PERFECT_SMALLEST = 200,
     MARGIN_Y_PIXEL_PERFECT_SMALLEST = 100,
+#elif defined(PORT_PC_GL)
+/* The PC's window (platform/pc/source/screens_pc.c, PortPc_WideMargins): whatever its size, the
+ * margins are what it holds past the GBA frame at the style's scale. PIXEL PERFECT is the
+ * largest whole scale that fits (style 0), one less (3) or two less (4); SCALED and BLUR fill the
+ * window. A Steam Deck's 1280x800 shows 8 GBA px more a side at 5x, 40 and 20 at 4x (X3: 93 and
+ * 53); a 1920x1080 screen 40 and 0 at 6x. */
+#define PORT_WIDE_PLAY_STYLES 1
+#define PORT_WIDE_DYNAMIC 1
+extern void PortPc_WideMargins(int style, int* mx, int* my);
+extern bool Port_GpuRenderer_IsActive(void);
+enum {
+    STYLE_PIXEL_PERFECT_SMALLER = 3,
+    STYLE_PIXEL_PERFECT_SMALLEST = 4,
 #else
 /* SCALED draws at 1.5x, so the 400px screen holds 400 / 1.5 = 266.7 GBA px:
  * 13.3 more on each side, rounded up. PIXEL PERFECT holds 400x240 outright. */
@@ -116,33 +129,50 @@ static bool ViewActive(void) { return PortWide_GameActive() || PortWide_SceneAct
  * smaller they sit small in the middle of the screen. */
 int PortWide_DisplayStyle(void) {
     const int style = Port_Config_Get3DSDisplayStyle();
-    if (style != STYLE_PIXEL_PERFECT_SMALLER && style != STYLE_PIXEL_PERFECT_SMALLEST) return style;
+    /* 3 and up: the smaller steps (the PC goes on to 5 and 6, down to X1). */
+    if (style < STYLE_PIXEL_PERFECT_SMALLER) return style;
     return gMainGameMode == GM_INGAME || gMainGameMode == GM_DEMO ? style : STYLE_PIXEL_PERFECT;
 }
 #endif
 
 int PortWide_MarginX(void) {
     if (!ViewActive()) return 0;
-#ifdef PORT_WIDE_PLAY_STYLES
+#ifdef PORT_WIDE_DYNAMIC
+    /* None while the PPU draws (--ppu, F5): it has no margins to show them in. */
+    if (!Port_GpuRenderer_IsActive()) return 0;
+    int mx, my;
+    PortPc_WideMargins(PortWide_DisplayStyle(), &mx, &my);
+    return mx;
+#elif defined(PORT_WIDE_PLAY_STYLES)
     const int style = PortWide_DisplayStyle();
     if (style == STYLE_PIXEL_PERFECT_SMALLER) return MARGIN_X_PIXEL_PERFECT_SMALLER;
     if (style == STYLE_PIXEL_PERFECT_SMALLEST) return MARGIN_X_PIXEL_PERFECT_SMALLEST;
 #else
     const int style = Port_Config_Get3DSDisplayStyle();
 #endif
+#ifndef PORT_WIDE_DYNAMIC
     return style == STYLE_PIXEL_PERFECT ? MARGIN_X_PIXEL_PERFECT : MARGIN_X_SCALED;
+#endif
 }
 
 int PortWide_MarginY(void) {
     if (!ViewActive()) return 0;
-#ifdef PORT_WIDE_PLAY_STYLES
+#ifdef PORT_WIDE_DYNAMIC
+    /* None while the PPU draws (--ppu, F5): it has no margins to show them in. */
+    if (!Port_GpuRenderer_IsActive()) return 0;
+    int mx, my;
+    PortPc_WideMargins(PortWide_DisplayStyle(), &mx, &my);
+    return my;
+#elif defined(PORT_WIDE_PLAY_STYLES)
     const int style = PortWide_DisplayStyle();
     if (style == STYLE_PIXEL_PERFECT_SMALLER) return MARGIN_Y_PIXEL_PERFECT_SMALLER;
     if (style == STYLE_PIXEL_PERFECT_SMALLEST) return MARGIN_Y_PIXEL_PERFECT_SMALLEST;
 #else
     const int style = Port_Config_Get3DSDisplayStyle();
 #endif
+#ifndef PORT_WIDE_DYNAMIC
     return style == STYLE_PIXEL_PERFECT ? MARGIN_Y_PIXEL_PERFECT : MARGIN_Y_SCALED;
+#endif
 }
 
 void PortWide_SetFrameDrawn(bool drawn) { sFrameDrawn = drawn; }

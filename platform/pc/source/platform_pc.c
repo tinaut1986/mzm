@@ -57,6 +57,25 @@ static unsigned VitaShotInterval(void) {
 #ifdef __WIIU__
 #include "port_gpu_renderer.h"
 #endif
+#ifdef PORT_PC_GL
+#include "port_gpu_renderer.h"
+#include "port_gpu_gl.h"
+#include <sys/stat.h>
+extern uint64_t PortGpu_Ticks(void); /* port_gpu_gl.c */
+extern double PortGpu_TicksPerMs(void);
+/* Time spent collecting GPU frames and drawing PPU ones, for the frontend's log
+ * (PlatformPc_TakeRenderMs). */
+static uint64_t sCollectTicks, sPpuTicks;
+static unsigned sStatFrames, sStatGpuFrames;
+void PlatformPc_TakeRenderMs(double* collectMs, double* ppuMs, unsigned* gpuFrames) {
+    const double f = sStatFrames ? (double)sStatFrames : 1.0;
+    *collectMs = (double)sCollectTicks / PortGpu_TicksPerMs() / f;
+    *ppuMs = (double)sPpuTicks / PortGpu_TicksPerMs() / f;
+    *gpuFrames = sStatGpuFrames;
+    sCollectTicks = sPpuTicks = 0;
+    sStatFrames = sStatGpuFrames = 0;
+}
+#endif
 #if defined(__WIIU__) && defined(PORT_WIIU_DEBUG)
 #include "structs/connection.h"
 #include "structs/samus.h"
@@ -71,6 +90,7 @@ static unsigned VitaShotInterval(void) {
 
 static bool sHeadless = false;
 static bool sQuit = false;
+volatile int gPlatformPcInterrupted;
 static u16 sFrameKeys = 0;     /* keys the game sees this frame */
 static uint32_t sFrame = 0;    /* frames finished so far; the current one is sFrame */
 static bool sRenderEveryFrame = false;
@@ -181,6 +201,7 @@ void Platform_PC_ScanlineTick(void) {
 
 u16 Platform_PC_PollKeys(void) {
     const u16 liveKeys = Frontend_Poll(&sQuit);
+    if (gPlatformPcInterrupted) sQuit = true;
     if (Frontend_TakeLayoutChanged()) sBottomValid = false;
     Frontend_PumpTouch();
     if (BottomActive()) {
@@ -305,7 +326,10 @@ void Platform_PC_AfterVBlank(void) {
     /* The Vita and the Wii U draw the frames the GPU renderer can take with it (frontend_vita.c,
      * frontend_sdl.c, docs/gpu-renderer-common.md): collected here, drawn when presented. */
     bool gpuFrame = false;
-#if defined(__vita__) || defined(__WIIU__)
+#if defined(__vita__) || defined(__WIIU__) || defined(PORT_PC_GL)
+#ifdef PORT_PC_GL
+    const uint64_t collectStart = PortGpu_Ticks();
+#endif
 #ifdef __vita__
     extern void Frontend_Vita_LogicEnd(void);
     extern void Frontend_Vita_AddDrawUs(unsigned long long us);
@@ -332,7 +356,34 @@ void Platform_PC_AfterVBlank(void) {
 #ifdef __vita__
     Frontend_Vita_AddDrawUs(PortGpu_Ticks() - collectStart);
 #endif
+#ifdef PORT_PC_GL
+    if (gpuFrame) sCollectTicks += PortGpu_Ticks() - collectStart;
+    ++sStatFrames;
+    if (gpuFrame) ++sStatGpuFrames;
 #endif
+#endif
+#ifdef PORT_PC_GL
+    /* --shot-pairs: the PPU's picture of a frame the GPU draws, both written out. */
+    if (gpuFrame && gPcOptions.shotPairEvery > 0 && sFrame % gPcOptions.shotPairEvery == 0 &&
+        sFrame >= gPcOptions.shotPairFirst && sFrame <= gPcOptions.shotPairLast) {
+        char path[512];
+        RenderFrame();
+        snprintf(path, sizeof(path), "%s/f%06u-ppu.ppm", gPcOptions.shotPairDir, (unsigned)sFrame);
+        Trace_WritePpm(path, sFramebuffer);
+        snprintf(path, sizeof(path), "%s/f%06u-gpu.ppm", gPcOptions.shotPairDir, (unsigned)sFrame);
+        PortGpuGl_RequestShot(path);
+    }
+    if (!gpuFrame) {
+        /* The PPU's frame has no WIDE margins: nothing is kept alive out there (port_wide_view.c). */
+        extern void PortWide_SetFrameDrawn(bool drawn);
+        PortWide_SetFrameDrawn(false);
+    }
+    if (sRenderEveryFrame && !gpuFrame) {
+        const uint64_t ppuStart = PortGpu_Ticks();
+        RenderFrame();
+        sPpuTicks += PortGpu_Ticks() - ppuStart;
+    }
+#else
 #ifdef __vita__
     /* Door shots: from the frame play turns into a door transition (other in-game scenes use
      * that sub mode too, the ship's landing for one), for a second and a half. */
@@ -360,7 +411,8 @@ void Platform_PC_AfterVBlank(void) {
     }
 #endif
     if (sRenderEveryFrame && !gpuFrame) RenderFrame();
-#ifdef __vita__
+#endif
+#if defined(__vita__) || defined(PORT_PC_NET)
     /* RetroAchievements (port_retroachievements_3ds.c), once per game frame as agbmain does on the
      * 3DS; its session pump runs in the UI's tick while the overlay is open. */
     {
@@ -428,6 +480,7 @@ void Platform_PC_AfterVBlank(void) {
     Audio_PC_GameLock();
     while (sWindowOpen && Frontend_HoldsGame() && !Port_SaveState_IsBusy() && !sQuit) {
         (void)Frontend_Poll(&sQuit);
+        if (gPlatformPcInterrupted) sQuit = true;
         if (Frontend_TakeLayoutChanged()) sBottomValid = false;
         Frontend_PumpTouch();
         if (Frontend_ShowsBottom()) RenderBottom();

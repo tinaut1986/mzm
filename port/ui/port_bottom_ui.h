@@ -49,6 +49,11 @@ void Port_BottomUI_MarkDirty(void);
  * bottom UI's own style. Safe to call from the game-logic thread; a new one
  * replaces the one showing. */
 void Port_BottomUI_ShowNotice(const char* title, const char* body);
+
+/* A line being typed, drawn over the whole bottom screen (the PC's text box, frontend_sdl.c):
+ * between Draw2D's begin and end, in place of Port_BottomUI_Render. */
+void Port_BottomUI_RenderTextEntry(const char* title, const char* text, bool password, const char* hint1,
+                                   const char* hint2);
 /* Options > NES Metroid: the GBA hands the machine to an emulator in the ROM
  * that the port cannot run, so the option only says so. */
 void Port_NesMetroid_ShowUnavailable(void);

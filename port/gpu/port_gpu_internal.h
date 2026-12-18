@@ -19,10 +19,17 @@
 #include "port_scene_pictures.h"
 
 /* The consoles whose WIDE view reaches far past the 3DS's 400x240 GBA pixels: the PS Vita
- * (PIXEL PERFECT 1:1, 960x544) and the Wii U (PIXEL PERFECT X2, 640x360). The atlas, the layer
- * maps, the haze target and the item list are sized for them. */
-#if defined(__vita__) || defined(__WIIU__)
+ * (PIXEL PERFECT 1:1, 960x544), the Wii U (PIXEL PERFECT X2, 640x360) and the PC (up to 960x544,
+ * platform/pc/source/screens_pc.h). The atlas, the layer maps, the haze target and the item list
+ * are sized for them. */
+#if defined(__vita__) || defined(__WIIU__) || defined(PORT_PC_GL)
 #define PORT_GPU_LARGE_VIEW 1
+#endif
+/* The PC goes further: PIXEL PERFECT X1 on a Steam Deck shows its whole 1280x800 in GBA pixels
+ * (PORT_PC_WIDE_MAX_X / Y, screens_pc.h). The layer maps, the haze target, the coverage grid and
+ * the item list grow with it. */
+#if defined(PORT_PC_GL)
+#define PORT_GPU_HUGE_VIEW 1
 #endif
 
 /* Emulated GBA memory (port/port_gba_mem.c). */
@@ -64,7 +71,9 @@ enum {
     ATLAS_MAX_SLOTS = ATLAS_TILES_PER_ROW * ATLAS_SLOT_ROWS,
     /* Sized for the WIDE view, which collects every layer over a 400x240
      * area instead of 240x160 (the Vita's 1:1, 960x544). */
-#ifdef PORT_GPU_LARGE_VIEW
+#if defined(PORT_GPU_HUGE_VIEW)
+    MAX_DRAW_ITEMS = 49152,
+#elif defined(PORT_GPU_LARGE_VIEW)
     MAX_DRAW_ITEMS = 24576,
 #else
     MAX_DRAW_ITEMS = 6144,
@@ -173,7 +182,9 @@ typedef uint16_t AtlasTexel;
  * after a haze room (the attract demos, the title after them) never reached
  * the atlas. */
 enum {
-#ifdef PORT_GPU_LARGE_VIEW
+#if defined(PORT_GPU_HUGE_VIEW)
+    HAZE_RT_W = 2048, HAZE_RT_H = 1024,
+#elif defined(PORT_GPU_LARGE_VIEW)
     HAZE_RT_W = 1024, HAZE_RT_H = 576,
 #else
     HAZE_RT_W = 512, HAZE_RT_H = 256,
@@ -181,7 +192,9 @@ enum {
     HAZE_MARGIN = 8,
     /* WIDE Pixel Perfect reaches 54 tile columns by 32 rows (see
      * CollectHazeBg3), the Vita's 1:1 124 by 71; the plain frame needs 34 by 21. */
-#ifdef PORT_GPU_LARGE_VIEW
+#if defined(PORT_GPU_HUGE_VIEW)
+    HAZE_MAX_TILES = 172 * 104,
+#elif defined(PORT_GPU_LARGE_VIEW)
     HAZE_MAX_TILES = 124 * 71,
 #else
     HAZE_MAX_TILES = 56 * 33,
@@ -224,7 +237,9 @@ typedef struct { PortGpuImage img; float x, y; } HazeTile;
 /* The PS Vita's WIDE PIXEL PERFECT 1:1 shows the whole 960x544 screen in GBA pixels
  * (port_wide_view.c): its layers need 1024x1024. */
 enum {
-#ifdef PORT_GPU_LARGE_VIEW
+#if defined(PORT_GPU_HUGE_VIEW)
+    LM_W = 2048, LM_H = 1024,
+#elif defined(PORT_GPU_LARGE_VIEW)
     LM_W = 1024, LM_H = 1024,
 #else
     LM_W = 512, LM_H = 256,

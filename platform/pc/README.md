@@ -11,9 +11,14 @@ can use too.
 The bottom screen is the 3DS one (`port/ui/port_bottom_ui.c`, shared), drawn
 in software (`port/ui/port_draw2d_soft.c`). The sound engine is the C
 translation of the assembly (`port/audio`, see below). None of the 3DS-only
-features are here: Wide view, save states, RetroAchievements, FTP
+features are here: save states, RetroAchievements, FTP
 (`source/port_hooks_pc.c` and `source/port_services_pc.c` answer for them as
 "off" / "not available"). The updater is only on the Wii U (below).
+
+With a window, the frames are drawn by the **GPU renderer** (OpenGL 3.3, see "GPU renderer"
+below), which also brings the WIDE view; the software PPU stays for `--ppu`, the frames the GPU
+renderer does not take, and every run that writes a trace or pictures, so the reference stays
+the reference.
 
 ## Sound
 
@@ -178,7 +183,111 @@ first one):
 
 The mouse on the bottom screen is the stylus (click, drag). The tabs work as on
 the 3DS; what needs a 3DS service (save states, achievements, updates) shows as
-empty or does nothing, and the Options settings are kept in memory only.
+empty or does nothing.
+
+### The options overlay and the settings file
+
+In the `game-only` layout the bottom screen opens over the game, as on the PS Vita: a click or a
+tap in the window's bottom-right corner, F1, the right stick pressed in (R3) or SELECT + START
+together. The game waits while it is open. Mouse or finger on it, or the buttons: the d-pad or
+the left stick moves the focus, A presses, B goes back (or closes it), L1 / R1 change tab,
+START, F1 or Esc close it; on the map the d-pad scrolls. A tap outside it closes it too. Its
+OPTIONS > DISPLAY page has what the PC does: language, aspect, display style, hide spoilers.
+
+A run someone plays keeps the settings in `mzm-pc.ini` next to the binary (`SDL_GetBasePath`):
+the aspect and style, the button mapping and C-stick (OPTIONS > CONTROLS), the assists, the last
+tab, full screen and GPU / PPU. It is read when the window opens and written when the overlay
+closes and after F3, F4, F5 or F11. The options on the command line win over it. A run that
+replays, traces, writes pictures or taps by itself (`--replay`, `--trace`, `--shot`, `--dump`,
+`--bottom-shot`, `--tap`, `--test`, `--shot-pairs`, `--bottom`) neither reads nor writes it,
+and keeps the fixed buttons; `--no-settings` does the same for any run.
+
+The buttons go through the mapping by slot (`port/port_input.c`), as on the 3DS and the Vita:
+
+| Slot | Controller | Keyboard |
+|---|---|---|
+| A, B, X, Y | A, B, X, Y | Z, X, C, V |
+| L, R | L1, R1 (LB, RB) | A, S |
+| ZL, ZR | L2, R2 (the triggers) | Q, W |
+| START, SELECT | START, SELECT (BACK) | Enter, Backspace |
+
+The right stick is the 3DS's C-stick (OPTIONS > CONTROLS > C-STICK). L1 + R1 + SELECT switches
+between the GPU and the PPU, L1 + R1 + START cycles the aspect.
+
+### Save states, RetroAchievements and updates (Linux)
+
+The Linux build (the Steam Deck package) has three more things from the consoles, only in a run
+someone plays (the same runs that use `mzm-pc.ini`): replays, traces and pictures never see
+them, so the traces stay the same. Their files go to `mzm-pc-data/`, in the folder the game is
+started from (next to `mzm.sav`). The Windows build has none of them yet.
+
+- **Save states**, as on the PS Vita: the SAVE STATES tab, with slots and a picture of each.
+  `mzm-pc-data/states/`. The variables are found by name after the link
+  (`tools/gen_state_vars.py`), between the brackets `linux/save-state-brackets.ld` puts around
+  the game's data and bss.
+- **RetroAchievements** (rcheevos, as on the 3DS and the Vita): OPTIONS > RETROACHIEVEMENTS.
+  The login asks for the user and the password in a box drawn over the game (a keyboard, or on
+  the Steam Deck STEAM + X for the on-screen one); only the token is kept, in `mzm-pc.ini`.
+  Achievement notices are drawn at the top of the window.
+- **Updates**, as on the Wii U and the Vita: UPDATES checks the GitHub releases, takes the
+  general tags (`vX.Y.Z`) and the Linux ones (`linux-vX.Y.Z`), and downloads the package
+  (`.tar.gz`) to `mzm-pc-data/update/` (a `.part` until it is complete). RESTART saves and quits
+  with code 42; `steamdeck/mzm-deck.sh` unpacks the update over the folder and starts the game
+  again. Only a game started by `mzm-deck.sh` (it sets `MZM_PACKAGE`) downloads.
+  `tools/update-mock-server.py --tarball` serves a fake release to try it.
+
+These use libcurl, opened at run time (`libcurl.so.4`, which SteamOS has): without it there are
+no achievements or updates, and the rest works. Building needs the curl headers
+(`libcurl4-openssl-dev`; `CURL_HEADERS=` to point elsewhere).
+
+### GPU renderer and WIDE
+
+In a window the game is drawn by the common GPU renderer (`port/gpu`, the half every console
+shares) and its OpenGL backend (`source/port_gpu_gl.c`, `source/gl_support.c`;
+`docs/gpu-renderer-common.md`, step 8). It needs an OpenGL 3.3 core context (any GPU of the last
+ten years, Mesa's llvmpipe included); without one every frame comes from the PPU, as before.
+The GL functions are loaded through SDL, so nothing more is linked or shipped.
+
+| Key | |
+|---|---|
+| F3 | aspect: ORIGINAL, WIDE, WIDE + AI (the generated scene art) |
+| F4 | display style: PIXEL PERFECT (the largest whole scale that fits), the same one to four steps smaller, down to X1 (in play only), SCALED, BLUR |
+| F5 | GPU / PPU |
+| F11, Alt+Enter | full screen |
+| F1 | the options overlay (game-only layout) |
+
+WIDE shows the world past the GBA frame, as much as the window holds at the style's scale
+(`PortPc_WideMargins` in `source/screens_pc.c`), up to 520 GBA px a side and 320 above and
+below. With the game alone in a window: a Steam Deck's 1280x800 shows 8 GBA px more a side at
+PIXEL PERFECT X5, 40 and 20 at X4, 93 and 53 at X3, 200 and 120 at X2, and at X1 the whole
+screen (520 and 320: most rooms whole); a 1920x1080 screen 40 at X6. At X1 the HUD and the
+banners are drawn at X2, as on the PS Vita's 1:1. A step the window has no room for (the same
+scale as the one before) is skipped. Stacked, the
+game's row is the bottom screen's width: 40 more a side. `mzm-pc.ini` keeps them (above);
+`--original`, `--wide`, `--wide-ai` and `--style N` set them for one run.
+
+To check the renderer against the PPU, `--shot-pairs N DIR` writes, every Nth frame the GPU
+draws, its picture and the PPU's of the same frame (`fNNNNNN-gpu.ppm`, `-ppu.ppm`, and with
+WIDE `-gpu-wide.ppm`); `compare_shot_pairs.py DIR` compares them in the GBA's 5-bit levels:
+
+```sh
+./mzm-linux --rom ROM --replay replays/eu_new_game_walk.txt --window --layout game-only \
+    --shot-pairs 60 /tmp/pairs && python3 compare_shot_pairs.py /tmp/pairs --tolerance 1
+```
+
+On a Steam Deck the Linux build runs at 60 fps with the GPU (2.3-2.6 ms a frame, WIDE X4
+included). SteamOS has the 32-bit Mesa and glibc in `/usr/lib32` but no 32-bit SDL2: put
+Ubuntu's i386 `libSDL2-2.0.so.0` and the libraries `ldd` reports missing (libsamplerate,
+libXcursor, libXi, libXrandr, libXrender, libxkbcommon, libdecor) in a `lib` folder next to
+`mzm-linux` and start it with `LD_LIBRARY_PATH=lib ./mzm-linux --fullscreen --layout game-only`.
+`steamdeck/make_package.sh` builds that folder with a launcher (`mzm-deck.sh`), and its
+`steam-art/add_to_steam.sh`, run on the Deck, adds it to Steam as a non-Steam game with library
+art (`steamdeck/make_art.py` makes the PNGs; `install_steam_shortcut.py` backs up
+`shortcuts.vdf` and `grid/` first).
+
+Every 10 seconds the log has the frame rate and where the time goes (`logic`, the game and
+collecting the GPU frame; `GPU draw`, read-back included; `present`). The GPU's frames leave the
+trace's picture checksum at 0 (`--gpu --trace`); the game's state is the same either way.
 
 ## Options
 
@@ -204,6 +313,14 @@ empty or does nothing, and the Options settings are kept in memory only.
 | `--mute` | no sound device (the engine still runs) |
 | `--wav PATH` | also write the sound to a WAV file |
 | `--quiet` | no progress lines |
+| `--ppu` | draw every frame with the software PPU (F5 switches) |
+| `--gpu` | draw with the GPU even with `--trace`, `--shot` or `--dump`, which otherwise use the PPU |
+| `--original`, `--wide`, `--wide-ai` | start in ORIGINAL, WIDE or WIDE + AI |
+| `--style N` | display style: 0 PIXEL PERFECT, 3 to 6 one to four steps smaller, 1 SCALED, 2 BLUR |
+| `--fullscreen` | full screen |
+| `--window-size WxH` | the main window's size in pixels (`1280x800`: a Steam Deck's screen) |
+| `--no-settings` | neither read nor write `mzm-pc.ini` |
+| `--shot-pairs N DIR [FIRST LAST]` | every Nth GPU frame (FIRST..LAST), also the PPU's picture (above) |
 
 A frame is one VBlank. Without a display, the VCOUNT/DISPSTAT registers
 advance one scanline per read instead of following a clock, so a run never
