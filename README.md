@@ -157,10 +157,11 @@ bottom-right corner of the touch screen. The gameplay shots all show the same sp
 Five touch tabs (a sixth, `DEBUG`, only exists in debug builds):
 
 - **MAP** — The area map in real time with zoom levels, browsing other areas with `<` / `>`, a follow-Samus toggle, and collectibles counts for the area being viewed.
-- **STATUS** — Beams, bombs, suits and abilities, total item collection percentage, and downloaded map stations, localized into the game's seven languages. Tapping the item line opens a collectibles breakdown per area (Energy Tanks, Missiles, Super Missiles, Power Bombs), which can be spoiler-hidden.
+- **STATUS** — Beams, bombs, suits and abilities, total item collection percentage, and downloaded map stations, localized into the game's seven languages. Tapping the item line opens a collectibles breakdown per area (Energy Tanks, Missiles, Super Missiles, Power Bombs), which can be spoiler-hidden. Holding an ability for half a second switches it on or off (or press SELECT on it in the pause status screen); it stays collected.
 - **STATE** — Full-state save management (save states) with an open-ended slot list, room name, in-game stats, timestamp, and visual screenshot thumbnails. Supports instant save, load, overwrite, and delete.
 - **ACHIEVEMENTS** — Dedicated RetroAchievements interface with unlock progress, timestamps, and on-demand badge art cached to the SD card. Account login through the *SETTINGS* modal.
 - **OPTIONS** — Display settings modal (aspect, filters, frame, pacing), button remapping modal, in-app updater (*UPDATES*) with release notes viewer, and soft/hard reset buttons.
+  - **THEME** — `MODERN` (default) or `CLASSIC`, which dresses the bottom screen as Zero Mission's own pause screens: the status screen's panels with Samus's wireframe, the green map grid and its frame. Its art is read from your ROM.
 
 ### Other
 

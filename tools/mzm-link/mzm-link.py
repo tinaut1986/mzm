@@ -10,7 +10,7 @@ SITE commands of platform/3ds/source/debug_link_3ds.h. Standard library only.
     state                     frame, game mode, area, room, Samus's position, energy, ammo
     keys BUTTONS [FRAMES]     hold A+B+LEFT... (3DS names) for N logic frames, default 1
     press BUTTONS [FRAMES]    keys, then wait until those frames have passed
-    touch X Y                 tap the bottom screen (320x240)
+    touch X Y [FRAMES]        tap the bottom screen (320x240), or hold it for N frames
     frames N                  wait until the game has run N more logic frames
     sleep SECONDS             wait on the PC
     savestate [N]             save a new state, or over number N
@@ -187,7 +187,7 @@ def run(link, argv):
         if cmd == 'press':
             link.wait_frames(frames + 1)
     elif cmd == 'touch':
-        print(link.site('TOUCH %d %d' % (int(args[0]), int(args[1]))))
+        print(link.site('TOUCH ' + ' '.join(str(int(a)) for a in args[:3])))
     elif cmd == 'frames':
         link.wait_frames(int(args[0]))
     elif cmd == 'sleep':

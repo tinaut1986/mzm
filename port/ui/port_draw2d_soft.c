@@ -96,6 +96,19 @@ static inline uint32_t Lerp3(uint32_t c0, uint32_t c1, uint32_t c2, float w0, fl
     return out;
 }
 
+void Draw2D_SoftImage5551(const uint16_t* pixels, int srcW, int srcH, int x, int y) {
+    if (!sPixels) return;
+    for (int j = 0; j < srcH; ++j) {
+        if (y + j < 0 || y + j >= sHeight) continue;
+        for (int i = 0; i < srcW; ++i) {
+            const uint16_t p = pixels[j * srcW + i];
+            if (!(p & 1) || x + i < 0 || x + i >= sWidth) continue;
+            sPixels[(size_t)(y + j) * sPitch + x + i] =
+                Draw2D_Color32((p >> 11) * 255 / 31, ((p >> 6) & 31) * 255 / 31, ((p >> 1) & 31) * 255 / 31, 255);
+        }
+    }
+}
+
 void Draw2D_Triangle(float x0, float y0, uint32_t c0, float x1, float y1, uint32_t c1,
                      float x2, float y2, uint32_t c2, float depth) {
     const float area = Edge(x0, y0, x1, y1, x2, y2);

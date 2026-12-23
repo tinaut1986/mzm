@@ -303,6 +303,7 @@ SRCS_ROOT := \
 # versions are in source/port_services_pc.c.
 SRCS_UI := \
 	$(ROOT)/port/ui/port_bottom_ui.c \
+	$(ROOT)/port/ui/port_ui_classic.c \
 	$(ROOT)/port/ui/port_ui_game.c \
 	$(ROOT)/port/ui/port_draw2d_soft.c \
 	$(OS_UI_SRCS)

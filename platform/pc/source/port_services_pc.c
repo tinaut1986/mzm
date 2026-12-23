@@ -282,9 +282,11 @@ static bool sRaEnabled, sRaSound = true; /* copies of RetroAchievements' switche
 
 /* Every saved setting: its key and where it lives. */
 static int sLanguage = -1, sBottomTab = -1;
+static int sBottomTheme; /* 0 MODERN, 1 CLASSIC */
 static const struct { const char* key; int* value; } kIntKeys[] = {
     { "language", &sLanguage },          { "aspect_ratio", &sAspectRatio }, { "display_style", &sDisplayStyle },
     { "fps_position", &sFpsPosition },   { "bottom_tab", &sBottomTab },     { "cstick_mode", &sCstickMode },
+    { "bottom_theme", &sBottomTheme },
     { "btn_map_a", &sButtonMap[0] },     { "btn_map_b", &sButtonMap[1] },   { "btn_map_x", &sButtonMap[2] },
     { "btn_map_y", &sButtonMap[3] },     { "btn_map_l", &sButtonMap[4] },   { "btn_map_r", &sButtonMap[5] },
     { "btn_map_start", &sButtonMap[8] }, { "btn_map_select", &sButtonMap[9] },
@@ -314,6 +316,7 @@ static void ConfigSnapshot(int* out) {
     size_t n = 0;
     sLanguage = (int)Port_Lang_Get();
     sBottomTab = (int)Port_BottomUI_GetTab();
+    sBottomTheme = Port_BottomUI_GetTheme();
     sAutoBomb = Port_AutoBomb_Enabled();
     sAutoSpaceJump = Port_AutoSpaceJump_Enabled();
     sChargePull = Port_ChargePull_Enabled();
@@ -421,6 +424,7 @@ void PortServicesPc_LoadConfig(void) {
 #endif
     if (sLanguage >= 0) Port_Lang_Set((PortTextLanguage)sLanguage);
     if (sBottomTab >= 0 && sBottomTab < BOTTOM_TAB_COUNT) Port_BottomUI_SetTab((PortBottomTab)sBottomTab);
+    Port_BottomUI_SetTheme(sBottomTheme);
 #ifdef PORT_PC_GL
     {
         /* The window is not open yet: the snapshot would take its full screen and renderer for
