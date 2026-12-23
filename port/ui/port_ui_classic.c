@@ -592,24 +592,43 @@ int UiClassic_AmmoAt(const UiClassicStatus* st, int x, int y) {
     return -1;
 }
 
-bool UiClassic_ItemAt(const UiClassicStatus* st, int x, int y, bool* misc, uint8_t* flag) {
-    int rows[G_COUNT] = { 0 };
-    for (int i = 0; i < ITEM_COUNT; ++i) {
-        const Item* it = &kItems[i];
+/* The next item row shown, from item *i on (BOMB comes last): its place, and its bit. */
+static bool NextItemRow(const UiClassicStatus* st, int* i, int rows[G_COUNT], int* x, int* y, int* w, bool* misc,
+                        uint8_t* flag) {
+    while (*i < ITEM_COUNT) {
+        const Item* it = &kItems[(*i)++];
         const Group* g = &kGroups[it->group];
         if (!ItemShown(st, it)) continue;
-        const int top = g->y + 8 + rows[it->group]++ * 8;
-        if (x < g->x || x >= g->x + g->w * 8 || y < top || y >= top + 8) continue;
+        *x = g->x, *w = g->w * 8;
+        *y = g->y + 8 + rows[it->group]++ * 8;
         *misc = it->misc;
         *flag = it->flag;
         return true;
     }
+    if ((*i)++ > ITEM_COUNT || !BombShown(st)) return false;
     const Group* b = &kGroups[G_BOMB];
-    if (BombShown(st) && x >= b->x && y >= b->y + 8 && y < b->y + 16) {
-        *misc = false;
-        *flag = BOMB_FLAG;
-        return true;
-    }
+    *x = b->x, *w = b->w * 8, *y = b->y + 8;
+    *misc = false;
+    *flag = BOMB_FLAG;
+    return true;
+}
+
+bool UiClassic_ItemAt(const UiClassicStatus* st, int x, int y, bool* misc, uint8_t* flag) {
+    int rows[G_COUNT] = { 0 }, i = 0, rx, ry, rw;
+    while (NextItemRow(st, &i, rows, &rx, &ry, &rw, misc, flag))
+        if (x >= rx && x < rx + rw && y >= ry && y < ry + 8) return true;
+    return false;
+}
+
+bool UiClassic_ItemRect(const UiClassicStatus* st, bool misc, uint8_t flag, int* x, int* y, int* w) {
+    int rows[G_COUNT] = { 0 }, i = 0;
+    bool m;
+    uint8_t f;
+    while (NextItemRow(st, &i, rows, x, y, w, &m, &f))
+        if (m == misc && f == flag) {
+            *x += 8, *w -= 16; /* inside the panel's sides */
+            return true;
+        }
     return false;
 }
 

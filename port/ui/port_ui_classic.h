@@ -71,6 +71,8 @@ void UiClassic_DrawStatusNumbers(const UiClassicStatus* st);
 int UiClassic_AmmoAt(const UiClassicStatus* st, int x, int y);
 /* The item row at (x, y): fills its bit of beamBombs (*misc false) or suitMisc (true). */
 bool UiClassic_ItemAt(const UiClassicStatus* st, int x, int y, bool* misc, uint8_t* flag);
+/* The other way round: where that item's row is, inside the panel's sides (it is 8 pixels high). */
+bool UiClassic_ItemRect(const UiClassicStatus* st, bool misc, uint8_t flag, int* x, int* y, int* w);
 
 /* The map's background grid (the pause map's empty tile), over (x, y, w, h), lined up with the map
  * whose top-left corner is at (originX, originY). */

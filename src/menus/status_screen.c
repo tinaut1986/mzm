@@ -3617,6 +3617,64 @@ u32 StatusScreenIsStatusSlotEnabled(u8 statusSlot)
     return enabled;
 }
 
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
+/**
+ * @brief 3DS port: the equipment bit a status slot switches on the regular pause screen
+ *
+ * Every collected ability can be switched off and back on with SELECT, as in Super Metroid.
+ * It stays collected: only the activation bytes the game reads are changed (beamBombsActivation,
+ * suitMiscActivation), never beamBombs / suitMisc, so the item count and percentage do not move.
+ * The unknown items stay locked until the Fully Powered suit; missiles and power bombs are ammo.
+ * Turning the bombs off also stops the power bombs: the game lays both only with BBF_BOMBS on.
+ *
+ * @param statusSlot Status slot
+ * @param ppActivation Receives the activation byte the bit belongs to
+ * @return u32 Bit to switch, 0 if the slot cannot be switched
+ */
+static u32 StatusScreenPortFreeToggleFlag(u8 statusSlot, u8** ppActivation)
+{
+    u32 flag;
+    u8 offset;
+
+    flag = 0;
+    offset = sStatusScreenItemsData[statusSlot].abilityOffset;
+
+    switch (sStatusScreenItemsData[statusSlot].group)
+    {
+        case ABILITY_GROUP_BEAMS:
+            flag = PAUSE_SCREEN_DATA.statusScreenData.beamActivation[offset];
+            *ppActivation = &gEquipment.beamBombsActivation;
+            if (flag == BBF_PLASMA_BEAM && gEquipment.suitType != SUIT_FULLY_POWERED)
+                flag = 0;
+            break;
+
+        case ABILITY_GROUP_BOMBS:
+            if (statusSlot == STATUS_SLOT_BOMB &&
+                PAUSE_SCREEN_DATA.statusScreenData.bombActivation[STATUS_SCREEN_BOMB_OFFSET_NORMAL] & BOMB_ACTIVATION_COLLECTED)
+            {
+                flag = BBF_BOMBS;
+                *ppActivation = &gEquipment.beamBombsActivation;
+            }
+            break;
+
+        case ABILITY_GROUP_SUITS:
+            flag = PAUSE_SCREEN_DATA.statusScreenData.suitActivation[offset];
+            *ppActivation = &gEquipment.suitMiscActivation;
+            if (flag == SMF_GRAVITY_SUIT && gEquipment.suitType != SUIT_FULLY_POWERED)
+                flag = 0;
+            break;
+
+        case ABILITY_GROUP_MISC:
+            flag = PAUSE_SCREEN_DATA.statusScreenData.miscActivation[offset];
+            *ppActivation = &gEquipment.suitMiscActivation;
+            if (flag == SMF_SPACE_JUMP && gEquipment.suitType != SUIT_FULLY_POWERED)
+                flag = 0;
+            break;
+    }
+
+    return flag;
+}
+#endif
 /**
  * @brief 71b2c | 294 | Handles toggling an item
  * 
@@ -3632,12 +3690,23 @@ u32 StatusScreenToggleItem(u8 statusSlot, ItemToggleAction action)
     u8 i;
     u8 isActivated;
     u8 subActivated;
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
+    u8 freeToggle;
+#endif
 
 #ifdef BUGFIX
     pActivation = NULL;
 #endif // BUGFIX
 
     flag = 0;
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
+    // 3DS port: the regular pause screen (no item being collected, Samus in her suit) switches any
+    // collected ability; the item sequences keep the original rules, which only ever switch one on.
+    freeToggle = !(PAUSE_SCREEN_DATA.typeFlags & PAUSE_SCREEN_TYPE_GETTING_NEW_ITEM) && gEquipment.suitType != SUIT_SUITLESS;
+    if (freeToggle)
+        flag = StatusScreenPortFreeToggleFlag(statusSlot, &pActivation);
+    else
+#endif
     switch (sStatusScreenItemsData[statusSlot].group)
     {
         case ABILITY_GROUP_BEAMS:
@@ -3691,7 +3760,11 @@ u32 StatusScreenToggleItem(u8 statusSlot, ItemToggleAction action)
             break;
     }
 
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
+    if (!freeToggle && !(PAUSE_SCREEN_DATA.typeFlags & PAUSE_SCREEN_TYPE_GETTING_SUITLESS) && gPauseScreenFlag != PAUSE_SCREEN_ITEM_ACQUISITION)
+#else
     if (!(PAUSE_SCREEN_DATA.typeFlags & PAUSE_SCREEN_TYPE_GETTING_SUITLESS) && gPauseScreenFlag != PAUSE_SCREEN_ITEM_ACQUISITION)
+#endif
         flag = 0;
 
     if (flag == 0)
@@ -3760,12 +3833,27 @@ u32 StatusScreenToggleItem(u8 statusSlot, ItemToggleAction action)
                     StatusScreenUpdateRow(ABILITY_GROUP_BOMBS, 2, subActivated, TRUE);
                     break;
             }
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
+            // 3DS port: the bombs row is lit only with the morph ball on too, as the screen draws it
+            // (the original only switched the bombs on, and only with the morph ball on)
+            if (freeToggle && sStatusScreenItemsData[statusSlot].group == ABILITY_GROUP_BOMBS)
+            {
+                subActivated = PAUSE_SCREEN_DATA.statusScreenData.bombActivation[STATUS_SCREEN_BOMB_OFFSET_NORMAL] ==
+                    (BOMB_ACTIVATION_MORPH_ACTIVATED | BOMB_ACTIVATION_HAS_AMMO_REMAINING | BOMB_ACTIVATION_ACTIVATED | BOMB_ACTIVATION_COLLECTED);
+                StatusScreenUpdateRow(ABILITY_GROUP_BOMBS, sStatusScreenItemsData[statusSlot].row, subActivated, TRUE);
+            }
+#endif
         }
 
         switch (sStatusScreenItemsData[statusSlot].group)
         {
             case ABILITY_GROUP_BOMBS:
             case ABILITY_GROUP_SUITS:
+#if defined(MZM_3DS) || defined(PORT_NATIVE)
+                // 3DS port: these can be switched both ways now, so they show ON / OFF and play the sound
+                if (freeToggle)
+                    break;
+#endif
                 isActivated = UCHAR_MAX;
                 break;
 
