@@ -51,6 +51,7 @@ static volatile LinkOp sOp;
 static LinkOp sActive; /* a request that takes more than one frame */
 static unsigned sActiveWaited;
 static int sArgA, sArgB;
+static int sTouchFrames; /* how long the stylus stays down */
 static uintptr_t sPokeAddress;
 static uint8_t sPokeBytes[LINK_PEEK_MAX];
 static unsigned sPokeLength;
@@ -259,8 +260,10 @@ bool DebugLink_Command(const char* verb, const char* args, char* reply, unsigned
         return true;
     }
     if (!strcmp(verb, "TOUCH")) {
-        if (sscanf(args, "%d %d", &sArgA, &sArgB) != 2 || sArgA < 0 || sArgA >= 320 || sArgB < 0 || sArgB >= 240) {
-            snprintf(reply, cap, "501 TOUCH <x 0-319> <y 0-239>");
+        sTouchFrames = 1;
+        if (sscanf(args, "%d %d %d", &sArgA, &sArgB, &sTouchFrames) < 2 || sArgA < 0 || sArgA >= 320 || sArgB < 0 ||
+            sArgB >= 240 || sTouchFrames < 1 || sTouchFrames > 300) {
+            snprintf(reply, cap, "501 TOUCH <x 0-319> <y 0-239> [frames 1-300]");
             return true;
         }
         RunOnLogicThread(LINK_OP_TOUCH, reply, cap);
@@ -361,7 +364,7 @@ static bool Start(LinkOp op) {
     switch (op) {
         case LINK_OP_TOUCH:
             Port_BottomUI_HandleTouchDrag(sArgA, sArgB, true);
-            return false; /* released next frame */
+            return false; /* released sTouchFrames later */
         case LINK_OP_SHOT: {
             mkdir(LINK_DEBUG_DIR, 0777);
             const bool ok = PlatformGpu3DS_SaveShots(LINK_DEBUG_DIR "/shot-top.bmp", LINK_DEBUG_DIR "/shot-bottom.bmp");
@@ -426,6 +429,10 @@ static bool Start(LinkOp op) {
 static bool Continue(LinkOp op) {
     switch (op) {
         case LINK_OP_TOUCH:
+            if (--sTouchFrames > 0) {
+                Port_BottomUI_HandleTouchDrag(sArgA, sArgB, false);
+                return false;
+            }
             Port_BottomUI_TouchReleased();
             snprintf(sResult, sizeof(sResult), "200 Tapped %d,%d.", sArgA, sArgB);
             return true;

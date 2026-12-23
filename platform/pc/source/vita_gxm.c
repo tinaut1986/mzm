@@ -4,6 +4,7 @@
 #include "vita_gxm.h"
 #include "vita_support.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -771,6 +772,69 @@ void VitaGxm_DrawSoftFrame(const uint32_t* pixels, int width, int height, float 
     VitaGxm_SetState(&s);
     VitaGxm_Rect(x, y, w, h, 0.0f, 0.0f, 1.0f, 1.0f);
     VitaGxm_Flush();
+}
+
+const SceGxmTexture* VitaGxm_SoftTexture(const uint32_t* pixels, int width, int height) {
+    const int stride = (width + 7) & ~7;
+    uint32_t* copy = (uint32_t*)VitaGxm_FrameAlloc((size_t)stride * height * 4, 16);
+    SceGxmTexture* tex = (SceGxmTexture*)VitaGxm_FrameAlloc(sizeof(SceGxmTexture), 16);
+    if (!copy || !tex) return NULL;
+    for (int row = 0; row < height; ++row) memcpy(copy + (size_t)row * stride, pixels + (size_t)row * width, (size_t)width * 4);
+    sceGxmTextureInitLinearStrided(tex, copy, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, (uint32_t)width, (uint32_t)height,
+                                   (uint32_t)stride * 4);
+    sceGxmTextureSetMinFilter(tex, SCE_GXM_TEXTURE_FILTER_POINT);
+    sceGxmTextureSetMagFilter(tex, SCE_GXM_TEXTURE_FILTER_POINT);
+    sceGxmTextureSetUAddrMode(tex, SCE_GXM_TEXTURE_ADDR_CLAMP);
+    sceGxmTextureSetVAddrMode(tex, SCE_GXM_TEXTURE_ADDR_CLAMP);
+    return tex;
+}
+
+/* A copy of a texture header with bilinear filtering, living as long as this frame's draws. */
+static const SceGxmTexture* LinearCopy(const SceGxmTexture* src) {
+    SceGxmTexture* tex = (SceGxmTexture*)VitaGxm_FrameAlloc(sizeof(SceGxmTexture), 16);
+    if (!tex) return src;
+    *tex = *src;
+    sceGxmTextureSetMinFilter(tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
+    sceGxmTextureSetMagFilter(tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
+    return tex;
+}
+
+/* SHARP's whole-multiple picture: the widest view (WIDE SCALED, about 283x160 GBA pixels) x4. */
+enum { PRESCALE_W = 1152, PRESCALE_H = 648 };
+static VitaGxmTarget sPrescale;
+static bool sPrescaleTried, sPrescaleReady;
+
+VitaGxmScaled VitaGxm_PrepareScaled(const SceGxmTexture* src, int texW, int texH, float sx, float sy, float sw,
+                                    float sh, float scale, VitaGxmScaleFilter filter) {
+    VitaGxmScaled r = { src, sx / (float)texW, sy / (float)texH, (sx + sw) / (float)texW, (sy + sh) / (float)texH };
+    if (!src || filter == VITA_GXM_SCALE_NEAREST) return r;
+    const bool whole = fabsf(scale - roundf(scale)) < 0.001f;
+    if (filter == VITA_GXM_SCALE_SHARP && whole) return r; /* nearest is already sharp and even */
+    if (filter == VITA_GXM_SCALE_SHARP) {
+        int k = (int)ceilf(scale);
+        while (k > 1 && ((float)k * sw > (float)PRESCALE_W || (float)k * sh > (float)PRESCALE_H)) --k;
+        if (!sPrescaleTried) {
+            sPrescaleTried = true;
+            sPrescaleReady = VitaGxm_TargetCreate(&sPrescale, PRESCALE_W, PRESCALE_H, false, "mzm_prescale");
+        }
+        if (k > 1 && sPrescaleReady) {
+            const float pw = (float)k * sw, ph = (float)k * sh;
+            VitaGxm_BeginTargetScene(&sPrescale);
+            VitaGxmState s = VitaGxm_PlainState(src);
+            s.alphaRef = 0.0f;
+            VitaGxm_SetState(&s);
+            VitaGxm_Rect(0.0f, 0.0f, pw, ph, r.u0, r.v0, r.u1, r.v1);
+            VitaGxm_EndScene();
+            r.tex = LinearCopy(&sPrescale.tex);
+            r.u0 = 0.0f;
+            r.v0 = 0.0f;
+            r.u1 = pw / (float)PRESCALE_W;
+            r.v1 = ph / (float)PRESCALE_H;
+            return r;
+        }
+    }
+    r.tex = LinearCopy(src);
+    return r;
 }
 
 #endif /* __vita__ */

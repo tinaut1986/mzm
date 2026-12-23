@@ -25,6 +25,9 @@ int Port_BottomUI_GetZoom(void);
 void Port_BottomUI_SetZoom(int zoom);
 int Port_BottomUI_GetViewArea(void);
 void Port_BottomUI_SetViewArea(int area);
+/* The bottom screen's look: 0 MODERN, 1 CLASSIC (the game's pause screens, port_ui_classic.h). */
+int Port_BottomUI_GetTheme(void);
+void Port_BottomUI_SetTheme(int theme);
 bool Port_BottomUI_GetFollowSamus(void);
 void Port_BottomUI_SetFollowSamus(bool follow);
 void Port_BottomUI_HandleTouchDrag(int touchX, int touchY, bool isNewTap);
@@ -49,6 +52,11 @@ void Port_BottomUI_MarkDirty(void);
  * bottom UI's own style. Safe to call from the game-logic thread; a new one
  * replaces the one showing. */
 void Port_BottomUI_ShowNotice(const char* title, const char* body);
+
+/* A line being typed, drawn over the whole bottom screen (the PC's text box, frontend_sdl.c):
+ * between Draw2D's begin and end, in place of Port_BottomUI_Render. */
+void Port_BottomUI_RenderTextEntry(const char* title, const char* text, bool password, const char* hint1,
+                                   const char* hint2);
 /* Options > NES Metroid: the GBA hands the machine to an emulator in the ROM
  * that the port cannot run, so the option only says so. */
 void Port_NesMetroid_ShowUnavailable(void);
@@ -76,6 +84,8 @@ bool Port_BottomUI_TakeCloseRequest(void);
  * In production builds PORT_DEBUG_TOOLS_ACTIVE is not defined, so this
  * returns false and the tab is hidden from the tab bar. */
 bool Port_BottomUI_DebugTabVisible(void);
+/* The interface language: 0-1 Japanese, 2 English, 3 German, 4 French, 5 Italian, 6 Spanish, 7 PT-BR. */
+int Port_BottomUI_Language(void);
 
 #ifdef __cplusplus
 }

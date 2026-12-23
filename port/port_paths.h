@@ -16,7 +16,9 @@
 
 #if defined(__vita__)
 #define PORT_APP_DIR "ux0:data/mzm"
-#elif defined(PLATFORM_PC) && defined(_WIN32)
+#elif defined(PLATFORM_PC) && (defined(_WIN32) || defined(PORT_PC_GL))
+/* The PC with a window: next to mzm.sav (the run's directory), where the Steam Deck package keeps
+ * its save; save states in states/, RetroAchievements' badges, the updater's download. */
 #define PORT_APP_DIR "mzm-pc-data"
 #elif defined(PLATFORM_PC)
 #define PORT_APP_DIR "/tmp/mzm"

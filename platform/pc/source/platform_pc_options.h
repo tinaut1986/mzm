@@ -38,6 +38,22 @@ typedef struct {
     /* The Wii U debug build's session folder (main_pc.c): the debug snapshot
      * combo writes there. NULL elsewhere. */
     const char* debugSessionDir;
+    /* The PC's GPU renderer (port_gpu_gl.c): whether it draws the frames it can (--gpu / --ppu;
+     * main_pc.c turns it off for runs that write a trace or shots unless --gpu). */
+    bool gpu;
+    /* --shot-pairs N DIR [FIRST LAST]: every Nth frame the GPU draws, also the PPU's picture of
+     * it: DIR/fNNNNNN-gpu.ppm and -ppu.ppm (and -gpu-wide.ppm with WIDE). */
+    uint32_t shotPairEvery, shotPairFirst, shotPairLast;
+    const char* shotPairDir;
+    /* The PC's settings file (mzm-pc.ini next to the binary) for a run someone plays: the
+     * options overlay's settings, the button mapping and the display, kept between runs. NULL
+     * for runs that replay, trace or write pictures, which must not depend on it (main_pc.c).
+     * The command line's choices win over the file: wideChoice (-1 none, 0 ORIGINAL, 1 WIDE,
+     * 2 WIDE + AI), styleChoice (-1 or 0..4), fullscreenChoice, gpuChoice (-1, 0 PPU, 1 GPU),
+     * langChoice (--lang given). */
+    const char* settingsPath;
+    int wideChoice, styleChoice, gpuChoice;
+    bool fullscreenChoice, langChoice;
 } PcOptions;
 
 extern PcOptions gPcOptions;

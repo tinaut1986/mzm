@@ -1530,7 +1530,9 @@ static int sWideMarginX, sWideMarginY;
 
 /* The coverage mask of CollectBgLayer: rows of COV_WORDS 64-bit words, enough tile positions
  * for the widest view (the 3DS: ~54 by ~32; the Vita's 1:1 WIDE: ~123 by ~70). */
-#ifdef PORT_GPU_LARGE_VIEW
+#if defined(PORT_GPU_HUGE_VIEW)
+enum { COV_ROWS = 112, COV_WORDS = 3 }; /* the PC's X1 on a Steam Deck: ~163 by ~103 */
+#elif defined(PORT_GPU_LARGE_VIEW)
 enum { COV_ROWS = 80, COV_WORDS = 2 };
 #else
 enum { COV_ROWS = 40, COV_WORDS = 1 };
@@ -1615,7 +1617,22 @@ static inline uint16_t WideBgEntry(const WideBgSource* src, int tx, int ty) {
     const int ay = src->originTileY + ty;
     const int bx = ax >> 1, by = ay >> 1;
     if (bx < 0 || by < 0 || bx >= src->blocksW || by >= src->blocksH) return WIDE_ENTRY_NONE;
-    const unsigned block = src->blocks[bx + by * src->blocksW];
+    unsigned block = src->blocks[bx + by * src->blocksW];
+    /* The outermost row and column of a room are never on a GBA screen (the camera stops two
+     * blocks short of each edge), and the rooms often leave them empty where the next row in is
+     * filled: Brinstar's lava pools stop one block above the room's bottom, so the widened view
+     * showed a strip of nothing under them while the rock beside went on to the edge. Such a
+     * border block takes the one next to it, inwards. Not the common blocks (0x400..): a hatch
+     * next to the edge must not be doubled. */
+    if (block == 0 && (bx == 0 || by == 0 || bx == src->blocksW - 1 || by == src->blocksH - 1)) {
+        int ix = bx, iy = by;
+        if (bx == 0 && src->blocksW > 1) ix = 1;
+        else if (bx == src->blocksW - 1 && bx > 0) ix = bx - 1;
+        if (by == 0 && src->blocksH > 1) iy = 1;
+        else if (by == src->blocksH - 1 && by > 0) iy = by - 1;
+        const unsigned inner = src->blocks[ix + iy * src->blocksW];
+        if (inner < 0x400u) block = inner;
+    }
     /* pTilemap is gTilemap, and the game indexes past it on purpose: blocks
      * 0x400.. land in gCommonTilemap, which sits right after it (hatches,
      * for one, live there -- 0x411..). ewram_symbols.ld keeps that layout:
@@ -3288,6 +3305,11 @@ static void ComputeWideView(void) {
     if (v->shiftX > sWideMarginX) v->shiftX = sWideMarginX;
     if (v->shiftY < -sWideMarginY) v->shiftY = -sWideMarginY;
     if (v->shiftY > sWideMarginY) v->shiftY = sWideMarginY;
+    /* Samus's death puts her in the middle of the GBA frame on a black screen: the view is
+     * centred on the frame, so she is in the middle of the screen too, whatever the room's edge
+     * had slid the view by (at X1 most rooms slide it). */
+    enum { SUB_GAME_MODE_DYING = 5 };
+    if (gSubGameMode1 == SUB_GAME_MODE_DYING) v->shiftX = v->shiftY = 0;
     v->maskL = v->loX - v->originX; v->maskR = v->hiX - v->originX;
     v->maskT = v->loY - v->originY; v->maskB = v->hiY - v->originY;
 

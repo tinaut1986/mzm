@@ -27,4 +27,10 @@ void Port_Hud_SetOamCount(int count) {
 /* 0 when the HUD is hidden (gHideHud, or either half switched off by the
  * bottom screen's auto-hide) -- then no sprite is a HUD sprite, which is
  * the correct answer rather than a special case. */
-int Port_Hud_GetOamCount(void) { return sHudOamCount; }
+/* Samus's death (SUB_GAME_MODE_DYING, in_game.c) draws no HUD: HudDraw is not called and the count
+ * left from the last playing frame would make Samus's own parts, which start at slot 0, pass for
+ * the HUD -- the WIDE renderer then pinned her to the screen's corner by the margin, off the
+ * centre the death puts her in (seen on the Steam Deck at X3, 2026-12-17). */
+extern short gSubGameMode1;
+enum { SUB_GAME_MODE_DYING = 5 };
+int Port_Hud_GetOamCount(void) { return gSubGameMode1 == SUB_GAME_MODE_DYING ? 0 : sHudOamCount; }

@@ -5,6 +5,8 @@ name: Build Release
 #   3ds-vX.Y.Z   the 3DS only
 #   wiiu-vX.Y.Z  the Wii U only
 #   vita-vX.Y.Z  the PS Vita only
+#   linux-vX.Y.Z the Linux / Steam Deck package only (mzm-linux-vX.Y.Z.tar.gz). Not part of the
+#                general vX.Y.Z yet: the PC build ships only when a linux- tag is pushed.
 # Each console's updater takes the general releases and its own, never the other's
 # (platform/3ds/source/port_updater_parse.c, Updater_TagVersion).
 on:
@@ -14,6 +16,7 @@ on:
       - '3ds-v*'
       - 'wiiu-v*'
       - 'vita-v*'
+      - 'linux-v*'
   workflow_dispatch:
 
 permissions:
@@ -30,6 +33,7 @@ jobs:
       build_3ds: ${{ steps.vars.outputs.build_3ds }}
       build_wiiu: ${{ steps.vars.outputs.build_wiiu }}
       build_vita: ${{ steps.vars.outputs.build_vita }}
+      build_linux: ${{ steps.vars.outputs.build_linux }}
       platforms: ${{ steps.vars.outputs.platforms }}
     steps:
       - name: Checkout repository
@@ -44,13 +48,15 @@ jobs:
             refs/tags/*) TAG="${GITHUB_REF#refs/tags/}" ;;
             *)           TAG=$(git describe --tags --always) ;;
           esac
+          BLINUX=false
           case "$TAG" in
-            3ds-v*)  B3DS=true;  BWIIU=false; BVITA=false; PLATFORMS="3DS" ;;
-            wiiu-v*) B3DS=false; BWIIU=true;  BVITA=false; PLATFORMS="Wii U" ;;
-            vita-v*) B3DS=false; BWIIU=false; BVITA=true;  PLATFORMS="PS Vita" ;;
-            *)       B3DS=true;  BWIIU=true;  BVITA=true;  PLATFORMS="3DS + Wii U + PS Vita" ;;
+            3ds-v*)   B3DS=true;  BWIIU=false; BVITA=false; PLATFORMS="3DS" ;;
+            wiiu-v*)  B3DS=false; BWIIU=true;  BVITA=false; PLATFORMS="Wii U" ;;
+            vita-v*)  B3DS=false; BWIIU=false; BVITA=true;  PLATFORMS="PS Vita" ;;
+            linux-v*) B3DS=false; BWIIU=false; BVITA=false; BLINUX=true; PLATFORMS="Linux / Steam Deck" ;;
+            *)        B3DS=true;  BWIIU=true;  BVITA=true;  PLATFORMS="3DS + Wii U + PS Vita" ;;
           esac
-          VERSION="${TAG#3ds-}"; VERSION="${VERSION#wiiu-}"; VERSION="${VERSION#vita-}"
+          VERSION="${TAG#3ds-}"; VERSION="${VERSION#wiiu-}"; VERSION="${VERSION#vita-}"; VERSION="${VERSION#linux-}"
 
           # Stable vs beta is decided by whether main can reach this commit,
           # NOT by "was this a tag push". A release/* branch collects work and
@@ -83,6 +89,7 @@ jobs:
             echo "build_3ds=$B3DS"
             echo "build_wiiu=$BWIIU"
             echo "build_vita=$BVITA"
+            echo "build_linux=$BLINUX"
             echo "platforms=$PLATFORMS"
           } >> "$GITHUB_OUTPUT"
 
@@ -187,8 +194,41 @@ jobs:
           name: mzm-vita
           path: mzm-vita-${{ needs.vars.outputs.version }}.vpk
 
+  build-linux:
+    needs: vars
+    if: needs.vars.outputs.build_linux == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # The 32-bit build (platform/pc/Makefile, why 32-bit) with Ubuntu's i386 SDL2, which the
+      # package ships with the libraries SteamOS lacks (steamdeck/make_package.sh). libcurl is
+      # opened at run time: only its headers are needed. python3 lists the save states'
+      # variables (tools/gen_state_vars.py).
+      - name: Install the i386 libraries
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-multilib libsdl2-dev:i386 libsamplerate0:i386 \
+            libdecor-0-0:i386 libcurl4-openssl-dev python3 >/dev/null
+
+      # The version comes from the tag (platform/pc/Makefile drops "linux-").
+      - name: Build the Linux / Steam Deck package (Release)
+        run: |
+          make -C platform/pc OS_TARGET=linux -j$(nproc) CHANNEL=${{ needs.vars.outputs.prerelease == 'true' && 'beta' || 'release' }}
+          cd platform/pc && steamdeck/make_package.sh build/mzm-deck "$GITHUB_WORKSPACE/mzm-linux-${{ needs.vars.outputs.version }}.tar.gz"
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: mzm-linux
+          path: mzm-linux-${{ needs.vars.outputs.version }}.tar.gz
+
   release:
-    needs: [vars, build-3ds, build-wiiu, build-vita]
+    needs: [vars, build-3ds, build-wiiu, build-vita, build-linux]
     # Runs when the builds this tag asked for succeeded (a skipped one is fine).
     if: >-
       always() && needs.vars.result == 'success' &&
@@ -219,6 +259,7 @@ jobs:
           B3DS: ${{ needs.vars.outputs.build_3ds }}
           BWIIU: ${{ needs.vars.outputs.build_wiiu }}
           BVITA: ${{ needs.vars.outputs.build_vita }}
+          BLINUX: ${{ needs.vars.outputs.build_linux }}
           REPO: ${{ github.repository }}
         run: |
           BASE="https://github.com/${REPO}/releases/download/${TAG}"
@@ -280,6 +321,16 @@ jobs:
               echo "(\`mzm_eu.gba\`, \`mzm_us.gba\`, \`mzm_jp.gba\` or \`mzm.gba\`). Later versions download from the game; with HENkaku's"
               echo "\"Enable unsafe homebrew\" on they install themselves, otherwise install"
               echo "\`ux0:data/mzm/update/mzm-vita.vpk\` with VitaShell."
+              echo
+            fi
+            if [ "$BLINUX" = "true" ]; then
+              echo "### Linux / Steam Deck"
+              echo
+              echo "- [mzm-linux-${VERSION}.tar.gz](${BASE}/mzm-linux-${VERSION}.tar.gz)"
+              echo
+              echo "Unpack it (a \`mzm-deck/\` folder), put the ROM in it (\`mzm_eu.gba\`, \`mzm_us.gba\`,"
+              echo "\`mzm_jp.gba\` or \`mzm.gba\`) and start \`mzm-deck.sh\`; \`steam-art/add_to_steam.sh\` adds it to"
+              echo "Steam with its art (README.txt). Later versions update themselves from the game."
               echo
             fi
             echo "## Changelog"

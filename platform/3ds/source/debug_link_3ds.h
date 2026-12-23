@@ -4,7 +4,7 @@
  * switch:
  *
  *   SITE KEYS <A+B+LEFT|NONE> [frames]   hold 3DS buttons for N logic frames (default 1)
- *   SITE TOUCH <x> <y>                    tap the bottom screen (320x240)
+ *   SITE TOUCH <x> <y> [frames]           tap the bottom screen (320x240), or hold it for N frames
  *   SITE SHOT                             write debug/shot-top.bmp and debug/shot-bottom.bmp
  *   SITE SAVESTATE [n]                    a new save state, or over number n (1 = newest)
  *   SITE LOADSTATE [n]                    load save state n (1 = newest, the default)

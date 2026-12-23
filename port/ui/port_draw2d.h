@@ -54,6 +54,8 @@ void Draw2D_SoftBegin(uint32_t* pixels, int width, int height, int pitch, uint32
 uint32_t Draw2D_SoftPixel(int x, int y);
 /* An RGB565 picture (srcW x srcH), scaled to the rectangle (x, y, w, h), nearest pixel. */
 void Draw2D_SoftImage565(const uint16_t* pixels, int srcW, int srcH, float x, float y, float w, float h);
+/* An RGBA5551 picture (srcW x srcH) at (x, y), unscaled; pixels with alpha 0 are left out. */
+void Draw2D_SoftImage5551(const uint16_t* pixels, int srcW, int srcH, int x, int y);
 
 #endif
 

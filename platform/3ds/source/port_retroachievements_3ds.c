@@ -15,16 +15,27 @@
 
 #include "port_retroachievements_3ds.h"
 #include "port_ra_iwram_map.h"
+#include "port_bottom_ui.h"    /* Port_BottomUI_Language */
 #include "port_updater_3ds.h" /* MZM_PORT_VERSION_LABEL */
 #include "port_debug_tools.h" /* PORT_DEBUG_TOOLS_ACTIVE */
 
 #include "rc_client.h"
 
+/* RA_CURL_PORT: the PS Vita and the PC with a network (platform/pc, PORT_PC_NET) run the same
+ * libcurl and pthreads code; the 3DS has its own (httpc, libctru threads). */
+#if defined(__vita__) || defined(PORT_PC_NET)
+#define RA_CURL_PORT 1
+#endif
 #ifdef __vita__
 #include <curl/curl.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include <pthread.h>
+#elif defined(PORT_PC_NET)
+#include "pc_net.h" /* libcurl, opened at run time */
+#include <pthread.h>
+#include <time.h>
+#include <unistd.h>
 #else
 #include <3ds.h>
 #include <citro2d.h>
@@ -73,9 +84,39 @@ extern bool Frontend_Vita_TextInput(const char* title, const char* initial, bool
 /* port_updater_console.c: the network, shared with the updater. */
 extern bool PortVitaNet_Acquire(void);
 extern void PortVitaNet_Release(void);
+#define RaNet_Acquire PortVitaNet_Acquire
+#define RaNet_Release PortVitaNet_Release
+#define RaTextInput Frontend_Vita_TextInput
 static void RaRect(float x, float y, float depth, float w, float h, uint32_t color) {
     (void)depth;
     PortRaVita_FillRect(x, y, w, h, color);
+}
+#elif defined(PORT_PC_NET)
+/* The PC (Linux): the system's clock, the toast over the game drawn by screens_pc.c, the login typed in
+ * the frontend's text box (frontend_sdl.c), the network from pc_net.c. */
+#define RA_COLOR(r, g, b, a) \
+    ((uint32_t)(uint8_t)(r) | ((uint32_t)(uint8_t)(g) << 8) | ((uint32_t)(uint8_t)(b) << 16) | \
+     ((uint32_t)(uint8_t)(a) << 24))
+#define RA_PLATFORM_NAME "PC"
+#define RA_USER_AGENT_FMT "MZMPC/%s (Linux)"
+typedef pthread_mutex_t RaLock;
+static void RaLock_Init(RaLock* lock) { pthread_mutex_init(lock, NULL); }
+static void RaLock_Lock(RaLock* lock) { pthread_mutex_lock(lock); }
+static void RaLock_Unlock(RaLock* lock) { pthread_mutex_unlock(lock); }
+static void RaSleepMs(unsigned ms) { usleep(ms * 1000u); }
+static uint64_t RaNowMs(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+extern void Screens_FillOverlayRect(float x, float y, float w, float h, uint32_t color); /* screens_pc.c */
+extern bool Frontend_Pc_TextInput(const char* title, const char* initial, bool password, char* out, size_t cap);
+#define RaNet_Acquire PortPcNet_Acquire
+#define RaNet_Release PortPcNet_Release
+#define RaTextInput Frontend_Pc_TextInput
+static void RaRect(float x, float y, float depth, float w, float h, uint32_t color) {
+    (void)depth;
+    Screens_FillOverlayRect(x, y, w, h, color);
 }
 #else
 #define RA_COLOR(r, g, b, a) C2D_Color32((r), (g), (b), (a))
@@ -253,14 +294,14 @@ static uint32_t ReadMemory(uint32_t address, uint8_t* buffer, uint32_t num_bytes
 
 static bool sHttpInitialized = false;
 
-#ifdef __vita__
-/* The Vita's network (SceNet + libcurl), taken from the updater's shared count and kept until
- * Port_RA_Shutdown. */
+#ifdef RA_CURL_PORT
+/* The network (the Vita's SceNet + libcurl, the PC's libcurl), taken from the updater's shared
+ * count and kept until Port_RA_Shutdown. */
 static void EnsureHttpInit(void) {
     if (sHttpInitialized) {
         return;
     }
-    sHttpInitialized = PortVitaNet_Acquire();
+    sHttpInitialized = RaNet_Acquire();
     if (!sHttpInitialized) {
         LogLine("network init FAILED");
     }
@@ -312,7 +353,7 @@ static void GetNumericVersion(char* out, size_t outSize) {
 
 /* One HTTP request. Returns the number of body bytes, or a negative value.
  * post_data being NULL means GET. */
-#ifdef __vita__
+#ifdef RA_CURL_PORT
 typedef struct {
     char* buf;
     size_t cap; /* without the terminating zero */
@@ -358,9 +399,11 @@ static int HttpPerformOnce(const char* url, const char* post_data, const char* c
     curl_easy_setopt(curl, CURLOPT_USERAGENT, userAgent);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
-    /* No CA bundle on the console, as in the updater. */
+#ifndef PORT_PC_NET
+    /* No CA bundle on the console, as in the updater. The PC checks with the system's. */
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+#endif
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
@@ -586,7 +629,7 @@ static int sCompletedCount = 0;
 static char sResponseBuf[RA_RESPONSE_MAX];
 
 static RaLock sQueueLock;
-#ifdef __vita__
+#ifdef RA_CURL_PORT
 static pthread_t sWorkerThread;
 #else
 static Thread sWorkerThread = NULL;
@@ -869,7 +912,7 @@ static void ServerCallWorker(void* arg) {
     }
 }
 
-#ifdef __vita__
+#ifdef RA_CURL_PORT
 static void* ServerCallWorkerVita(void* arg) {
     ServerCallWorker(arg);
     return NULL;
@@ -882,7 +925,7 @@ static void EnsureWorkerThread(void) {
     }
     RaLock_Init(&sQueueLock);
     sWorkerStop = false;
-#ifdef __vita__
+#ifdef RA_CURL_PORT
     {
         pthread_attr_t attr;
         pthread_attr_init(&attr);
@@ -1486,7 +1529,7 @@ void Port_RA_Shutdown(void) {
     /* Stop the worker before destroying the client: a request in flight is
      * holding an rc_client callback pointer. */
     sWorkerStop = true;
-#ifdef __vita__
+#ifdef RA_CURL_PORT
     if (sWorkerRunning) {
         pthread_join(sWorkerThread, NULL);
         sWorkerRunning = false;
@@ -1506,8 +1549,8 @@ void Port_RA_Shutdown(void) {
         sClient = NULL;
     }
     if (sHttpInitialized) {
-#ifdef __vita__
-        PortVitaNet_Release();
+#ifdef RA_CURL_PORT
+        RaNet_Release();
 #else
         httpcExit();
 #endif
@@ -1622,7 +1665,10 @@ void Port_RA_ShowPreviewToast(void) {
     RaToast toast;
 
     memset(&toast, 0, sizeof(toast));
-    snprintf(toast.title, sizeof(toast.title), "%s", "VISTA PREVIA");
+    static const char* const kPreview[8] = { "PREVIEW", "PREVIEW", "PREVIEW", "VORSCHAU",
+                                             "APERCU", "ANTEPRIMA", "VISTA PREVIA", "PREVIA" };
+    const int lang = Port_BottomUI_Language();
+    snprintf(toast.title, sizeof(toast.title), "%s", kPreview[(lang >= 0 && lang < 8) ? lang : 2]);
     toast.badge[0] = '\0'; /* no badge -> drawn trophy fallback */
     toast.points = 5;
     toast.hardcore = false;
@@ -1648,19 +1694,19 @@ void Port_RA_SetToken(const char* token) {
     }
 }
 
-#ifdef __vita__
-/* The system's keyboard (the IME dialog, frontend_vita.c), once for the name and once for the
- * password. */
+#ifdef RA_CURL_PORT
+/* The system's keyboard (the Vita's IME dialog, frontend_vita.c; the PC's text box,
+ * frontend_sdl.c), once for the name and once for the password. */
 void Port_RA_PromptLogin(void) {
     char inputUser[64] = { 0 };
     char inputPass[64] = { 0 };
 
-    if (!Frontend_Vita_TextInput("RetroAchievements: username", sRAUsername, false, inputUser,
+    if (!RaTextInput("RetroAchievements: username", sRAUsername, false, inputUser,
                                  sizeof(inputUser)) ||
         inputUser[0] == '\0') {
         return;
     }
-    if (!Frontend_Vita_TextInput("RetroAchievements: password", "", true, inputPass, sizeof(inputPass)) ||
+    if (!RaTextInput("RetroAchievements: password", "", true, inputPass, sizeof(inputPass)) ||
         inputPass[0] == '\0') {
         return;
     }
@@ -1897,6 +1943,13 @@ static const uint8_t* GetToastGlyph(char c) {
     static const uint8_t plus[7]    = { 0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00 };
     static const uint8_t lbracket[7]= { 0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E };
     static const uint8_t rbracket[7]= { 0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E };
+    static const uint8_t comma[7]   = { 0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08 };
+    static const uint8_t semicol[7] = { 0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x04, 0x08 };
+    static const uint8_t apos[7]    = { 0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00 };
+    static const uint8_t quote[7]   = { 0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    static const uint8_t dash[7]    = { 0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00 };
+    static const uint8_t slash[7]   = { 0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10 };
+    static const uint8_t question[7]= { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04 };
 
     static const uint8_t n_tilde[7] = { 0x1A, 0x00, 0x11, 0x19, 0x15, 0x13, 0x11 }; /* Ñ */
     static const uint8_t c_cedil[7] = { 0x0E, 0x11, 0x10, 0x10, 0x11, 0x0E, 0x04 }; /* Ç */
@@ -1919,6 +1972,13 @@ static const uint8_t* GetToastGlyph(char c) {
     if (c == '+') return plus;
     if (c == '(' || c == '[') return lbracket;
     if (c == ')' || c == ']') return rbracket;
+    if (c == ',') return comma;
+    if (c == ';') return semicol;
+    if (c == '\'') return apos;
+    if (c == '"') return quote;
+    if (c == '-') return dash;
+    if (c == '/') return slash;
+    if (c == '?') return question;
 
     switch ((uint8_t)c) {
         case 0xD1: case 0xF1: return n_tilde;
@@ -1952,7 +2012,13 @@ static const uint8_t* GetToastUtf8Glyph(const char** textPtr) {
         }
         return NULL;
     }
-    if ((s[0] & 0xF0) == 0xE0 && s[1] && s[2]) { *textPtr += 3; return NULL; }
+    if ((s[0] & 0xF0) == 0xE0 && s[1] && s[2]) {
+        const uint16_t code = (uint16_t)(((s[0] & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F));
+        *textPtr += 3;
+        if (code == 0x2018 || code == 0x2019) return GetToastGlyph('\'');
+        if (code == 0x201C || code == 0x201D) return GetToastGlyph('"');
+        return NULL;
+    }
     if ((s[0] & 0xF8) == 0xF0 && s[1] && s[2] && s[3]) { *textPtr += 4; return NULL; }
     (*textPtr)++;
     return NULL;
@@ -2050,9 +2116,14 @@ static void RA_DrawToast(float screenW, float xShift, float scale) {
     }
 
     const int textX = boxX + S(34);
-    DrawToastText(textX, boxY + S(6),
-                  hc ? "! LOGRO DESBLOQUEADO (HARDCORE) !" : "! LOGRO DESBLOQUEADO !",
-                  hc ? RA_COLOR(255, 120, 120, 255) : frameCol, scale);
+    /* In the interface's language; Japanese gets English (this font has no kana). */
+    static const char* const kUnlocked[8] = { "ACHIEVEMENT UNLOCKED", "ACHIEVEMENT UNLOCKED", "ACHIEVEMENT UNLOCKED",
+                                              "ERFOLG FREIGESCHALTET", "SUCCES DEBLOQUE", "OBIETTIVO SBLOCCATO",
+                                              "LOGRO DESBLOQUEADO", "CONQUISTA DESBLOQUEADA" };
+    const int lang = Port_BottomUI_Language();
+    char headBuf[64];
+    snprintf(headBuf, sizeof(headBuf), hc ? "! %s (HARDCORE) !" : "! %s !", kUnlocked[(lang >= 0 && lang < 8) ? lang : 2]);
+    DrawToastText(textX, boxY + S(6), headBuf, hc ? RA_COLOR(255, 120, 120, 255) : frameCol, scale);
 
     char titleBuf[80];
     snprintf(titleBuf, sizeof(titleBuf), "%s (+%lu PTS)", sToast.title, (unsigned long)sToast.points);
@@ -2078,6 +2149,23 @@ void Port_RA_RenderToastOverlayVita(void) {
     RaLock_Unlock(&sToastLock);
     if (!active) return;
     RA_DrawToast(960.0f, 0.0f, 3.0f);
+}
+#elif defined(PORT_PC_NET)
+/* The PC's single window: drawn over the game by screens_pc.c (Screens_FillOverlayRect), at the
+ * share of the width the Vita's has, never inside the options overlay. */
+void Port_RA_RenderToastOverlay(void) {}
+
+bool Port_RA_ToastActive(void) {
+    bool active;
+    ToastLock();
+    active = sToast.active;
+    RaLock_Unlock(&sToastLock);
+    return active;
+}
+
+void Port_RA_RenderToastOverlayPc(float screenW, float scale) {
+    if (!Port_RA_ToastActive()) return;
+    RA_DrawToast(screenW, 0.0f, scale);
 }
 #else
 void Port_RA_RenderToastOverlay(void) {
