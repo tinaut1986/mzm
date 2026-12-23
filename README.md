@@ -161,6 +161,7 @@ Five touch tabs (a sixth, `DEBUG`, only exists in debug builds):
 - **STATE** — Full-state save management (save states) with an open-ended slot list, room name, in-game stats, timestamp, and visual screenshot thumbnails. Supports instant save, load, overwrite, and delete.
 - **ACHIEVEMENTS** — Dedicated RetroAchievements interface with unlock progress, timestamps, and on-demand badge art cached to the SD card. Account login through the *SETTINGS* modal.
 - **OPTIONS** — Display settings modal (aspect, filters, frame, pacing), button remapping modal, in-app updater (*UPDATES*) with release notes viewer, and soft/hard reset buttons.
+  - **THEME** — `MODERN` (default) or `CLASSIC`, which dresses the bottom screen as Zero Mission's own pause screens: the status screen's panels with Samus's wireframe, the green map grid and its frame. Its art is read from your ROM.
 
 ### Other
 

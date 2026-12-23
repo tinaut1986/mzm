@@ -25,6 +25,9 @@ int Port_BottomUI_GetZoom(void);
 void Port_BottomUI_SetZoom(int zoom);
 int Port_BottomUI_GetViewArea(void);
 void Port_BottomUI_SetViewArea(int area);
+/* The bottom screen's look: 0 MODERN, 1 CLASSIC (the game's pause screens, port_ui_classic.h). */
+int Port_BottomUI_GetTheme(void);
+void Port_BottomUI_SetTheme(int theme);
 bool Port_BottomUI_GetFollowSamus(void);
 void Port_BottomUI_SetFollowSamus(bool follow);
 void Port_BottomUI_HandleTouchDrag(int touchX, int touchY, bool isNewTap);

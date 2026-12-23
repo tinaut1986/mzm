@@ -15,6 +15,18 @@
 #include "port_state_thumb.h"
 #include "port_updater_3ds.h"
 #include "port_dsp_firm_prompt_3ds.h"
+#include "port_ui_classic.h"
+
+/* Every colour of this file goes through the theme: as written in MODERN, moved to the pause
+ * screen's palette in CLASSIC. Colours that come from the ROM use UI_RAW32. */
+#undef Draw2D_Color32
+#define Draw2D_Color32(r, g, b, a) (gUiClassic ? UiClassic_Map((r), (g), (b), (a)) : UI_RAW32((r), (g), (b), (a)))
+/* A colour of CLASSIC that is not MODERN's one moved. */
+#define UI_PICK(modern, classic) (gUiClassic ? (classic) : (modern))
+
+/* OPTIONS' THEME button, the width of the page (x 16..304). */
+#define THEME_BTN_Y 158
+#define THEME_BTN_H 28
 
 /* GBA & MZM minimap and state globals */
 extern uint16_t gDecompressedMinimapVisitedTiles[32 * 32];
@@ -892,6 +904,9 @@ void Port_BottomUI_SetZoom(int zoom) { if (zoom >= 0 && zoom <= 2) { sZoomLevel 
 int Port_BottomUI_GetViewArea(void) { return (int)sViewArea; }
 void Port_BottomUI_SetViewArea(int area) { if (area >= 0 && area <= 6) { sViewArea = (uint8_t)area; Port_BottomUI_MarkDirty(); } }
 
+int Port_BottomUI_GetTheme(void) { return gUiClassic ? 1 : 0; }
+void Port_BottomUI_SetTheme(int theme) { gUiClassic = (theme == 1); Port_BottomUI_MarkDirty(); }
+
 bool Port_BottomUI_GetFollowSamus(void) { return sFollowSamus; }
 void Port_BottomUI_SetFollowSamus(bool follow) { sFollowSamus = follow; Port_BottomUI_MarkDirty(); }
 
@@ -1408,6 +1423,9 @@ static bool DrawButtonBox(float x, float y, float w, float h,
     Draw2D_Rect(x, y, 0.90f, w, h, border);
     Draw2D_Rect(x + 1.0f, y + 1.0f, 0.91f, w - 2.0f, h - 2.0f, body);
     Draw2D_Rect(x + 1.0f, y + 1.0f, 0.92f, w - 2.0f, 1.0f, bevel);
+    if (gUiClassic && !pressed) { /* the item rows' shading: darker along the bottom */
+        Draw2D_Rect(x + 1.0f, y + h - 3.0f, 0.92f, w - 2.0f, 2.0f, UI_RAW32(0, 0, 0, 70));
+    }
     return pressed;
 }
 
@@ -1427,6 +1445,28 @@ static void DrawButton(float x, float y, float w, float h, const char* label,
     }
     float ty = y + (h - 7.0f * scale) * 0.5f + (pressed ? 1.0f : 0.0f);
     DrawTextCentered(x + w * 0.5f, ty, scale, label, textCol);
+}
+
+/* A window's title. In CLASSIC it goes in black on a mint header, as on the pause screen's panels,
+ * and the window (all of them are the same size) gets their edge. */
+static void DrawWindowTitle(float x, float y, const char* title, uint32_t color) {
+    if (!gUiClassic) {
+        DrawText(x, y, 1.0f, title, color);
+        return;
+    }
+    const float x0 = 10.0f, y0 = 26.0f, w = 300.0f, h = 206.0f, d = 0.86f;
+    float headW = x - x0 + (float)Utf8CharCount(title) * 6.0f + 6.0f;
+    if (headW > w - 2.0f) headW = w - 2.0f;
+    Draw2D_Rect(x0, y0, d, w, 1.0f, UIC_WHITE);
+    Draw2D_Rect(x0, y0, d, 1.0f, h, UIC_MINT);
+    Draw2D_Rect(x0 + w - 1.0f, y0, d, 1.0f, h, UIC_TEAL);
+    Draw2D_Rect(x0, y0 + h - 1.0f, d, w, 1.0f, UIC_TEAL);
+    Draw2D_Rect(x0 + 1.0f, y0 + 1.0f, d, headW, 15.0f, UIC_MINT);
+    if (headW < w - 14.0f)
+        Draw2D_Triangle(x0 + 1.0f + headW, y0 + 1.0f, UIC_MINT, x0 + 1.0f + headW, y0 + 16.0f, UIC_MINT,
+                        x0 + 12.0f + headW, y0 + 16.0f, UIC_MINT, d);
+    Draw2D_Rect(x0 + 1.0f, y0 + 16.0f, d, w - 2.0f, 1.0f, UIC_TEAL);
+    DrawText(x, 31.0f, 1.0f, title, UIC_BLACK);
 }
 
 /* Default palette for DrawButton/DrawButtonBox: the same blue the footer
@@ -1451,7 +1491,7 @@ static inline uint32_t Bgr555ToRgba8(uint16_t bgr, bool transparent) {
     uint32_t r = (bgr & 0x1F) * 255 / 31;
     uint32_t g = ((bgr >> 5) & 0x1F) * 255 / 31;
     uint32_t b = ((bgr >> 10) & 0x1F) * 255 / 31;
-    return Draw2D_Color32(r, g, b, 255);
+    return UI_RAW32(r, g, b, 255);
 }
 
 static float GetTileSizeForZoom(int zoom) {
@@ -1573,22 +1613,23 @@ static bool sDebugStatsFull = false; /* the max<->min button's toggle state */
  *   0: vida+municion a tope <-> al minimo (up/down arrows)
  *   1: god mode toggle (filled/tinted when on)
  * Geometry shared with the touch handler. */
-#define STATUS_BTN_Y  27
+#define STATUS_BTN_Y  (gUiClassic ? 150 : 27)
 #define STATUS_BTN_W  16
 #define STATUS_BTN_H  14
-static const float kStatusBtnX[2] = { 274.0f, 294.0f };
+/* In CLASSIC their usual place is BOMB's: they go under the lines from MISSILE to Samus. */
+static float StatusBtnX(int i) { return (gUiClassic ? 78.0f : 274.0f) + 20.0f * (float)i; }
 
 static int DebugStatusBtnHit(int x, int y) {
     if (y < STATUS_BTN_Y || y > STATUS_BTN_Y + STATUS_BTN_H) return -1;
     for (int i = 0; i < 2; ++i)
-        if ((float)x >= kStatusBtnX[i] && (float)x <= kStatusBtnX[i] + STATUS_BTN_W) return i;
+        if ((float)x >= StatusBtnX(i) && (float)x <= StatusBtnX(i) + STATUS_BTN_W) return i;
     return -1;
 }
 
 static void DrawStatusDebugButtons(void) {
     const bool god = PortPpuMzm_DebugGetGod();
     for (int i = 0; i < 2; ++i) {
-        float bx = kStatusBtnX[i], by = (float)STATUS_BTN_Y;
+        float bx = StatusBtnX(i), by = (float)STATUS_BTN_Y;
         bool on = (i == 0) ? sDebugStatsFull : god;
         Draw2D_Rect(bx, by, 0.9f, (float)STATUS_BTN_W, (float)STATUS_BTN_H,
                           on ? Draw2D_Color32(110, 85, 20, 255) : Draw2D_Color32(24, 34, 52, 255));
@@ -1605,6 +1646,46 @@ static void DrawStatusDebugButtons(void) {
     }
 }
 #endif /* PORT_DEBUG_TOOLS_ACTIVE */
+
+#ifdef PORT_DEBUG_TOOLS_ACTIVE
+/* A tap on a suit / misc item of STATUS (debug): owned or not, except Speed Booster (i = 1) and
+ * Screw Attack (i = 3), which get a 3-state cycle: none -> owned -> always-active. */
+static void DebugTapMisc(uint8_t flag) {
+    for (int i = 1; i <= 3; i += 2) {
+        if (kStatusSuitBits[i] != flag) continue;
+        uint8_t* st = &sSuitCycle[i];
+        *st = (uint8_t)((*st + 1) % 3);
+        PortPpuMzm_DebugSetMisc(flag, *st != 0);
+        PortPpuMzm_DebugSetForceEffect(flag, *st == 2);
+        return;
+    }
+    PortPpuMzm_DebugToggleMisc(flag);
+}
+#endif
+
+/* What the CLASSIC STATUS page shows (port_ui_classic.h). */
+static void FillClassicStatus(UiClassicStatus* st) {
+    *st = (UiClassicStatus){
+        .lang = Port_BottomUI_Language(),
+        .suitless = gEquipment.suitType == 2,      /* SUIT_SUITLESS */
+        .fullyPowered = gEquipment.suitType == 1,  /* SUIT_FULLY_POWERED */
+        .showAll = Port_BottomUI_DebugTabVisible(),
+        .beamBombs = gEquipment.beamBombs, .beamBombsActivation = gEquipment.beamBombsActivation,
+        .suitMisc = gEquipment.suitMisc, .suitMiscActivation = gEquipment.suitMiscActivation,
+        .energy = gEquipment.currentEnergy, .maxEnergy = gEquipment.maxEnergy,
+        .missiles = gEquipment.currentMissiles, .maxMissiles = gEquipment.maxMissiles,
+        .supers = gEquipment.currentSuperMissiles, .maxSupers = gEquipment.maxSuperMissiles,
+        .powerBombs = gEquipment.currentPowerBombs, .maxPowerBombs = gEquipment.maxPowerBombs,
+        .ammoSelected = gSamusWeaponInfo.missilesSelected ? 1 : 0,
+    };
+}
+
+static void SelectAmmo(int supers) {
+    if ((gSamusWeaponInfo.missilesSelected != 0) == (supers != 0)) return;
+    gSamusWeaponInfo.missilesSelected = (uint8_t)supers;
+    SoundPlay(SND_MISSILE_TOGGLE);
+    Port_BottomUI_MarkDirty();
+}
 
 static void HandleStateTouch(int x, int y, bool isNewTap);
 static void StateTapReleased(void);
@@ -1900,19 +1981,23 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
         /* Tap the missile / super-missile cell in the header card to switch
          * the selected ammo, same as the SELECT button (SamusSetHighlightedWeapon
          * only re-derives it when one type is empty). */
-        if (y >= 48 && y <= 74) {
+        if (gUiClassic) {
+            UiClassicStatus st;
+            FillClassicStatus(&st);
+            const int ammo = UiClassic_AmmoAt(&st, x, y);
+            if (ammo >= 0) {
+                SelectAmmo(ammo);
+                return;
+            }
+        } else if (y >= 48 && y <= 74) {
             if (x >= 86 && x <= 160 && gEquipment.maxMissiles > 0 &&
                 gSamusWeaponInfo.missilesSelected != 0) {
-                gSamusWeaponInfo.missilesSelected = 0;
-                SoundPlay(SND_MISSILE_TOGGLE);
-                Port_BottomUI_MarkDirty();
+                SelectAmmo(0);
                 return;
             }
             if (x >= 162 && x <= 236 && gEquipment.maxSuperMissiles > 0 &&
                 gSamusWeaponInfo.missilesSelected == 0) {
-                gSamusWeaponInfo.missilesSelected = 1;
-                SoundPlay(SND_MISSILE_TOGGLE);
-                Port_BottomUI_MarkDirty();
+                SelectAmmo(1);
                 return;
             }
         }
@@ -1932,8 +2017,20 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
                 Port_BottomUI_MarkDirty();
                 return;
             }
+            if (gUiClassic) {
+                UiClassicStatus st;
+                bool misc;
+                uint8_t flag;
+                FillClassicStatus(&st);
+                if (UiClassic_ItemAt(&st, x, y, &misc, &flag)) {
+                    if (!misc) PortPpuMzm_DebugToggleBeam(flag);
+                    else DebugTapMisc(flag);
+                    Port_BottomUI_MarkDirty();
+                    return;
+                }
+            }
             /* Beams & bombs column: rows at py = 92 + i*11, x 8..156 */
-            if (x >= 8 && x <= 156) {
+            if (!gUiClassic && x >= 8 && x <= 156) {
                 for (int i = 0; i < 6; ++i) {
                     int py = 92 + i * 11;
                     if (y >= py && y <= py + 11) {
@@ -1944,22 +2041,11 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
                 }
             }
             /* Suits & movement column: rows at py = 91 + i*9, x 164..312 */
-            if (x >= 164 && x <= 312) {
+            if (!gUiClassic && x >= 164 && x <= 312) {
                 for (int i = 0; i < 8; ++i) {
                     int py = 91 + i * 9;
                     if (y >= py && y <= py + 9) {
-                        /* Speed Booster (i=1) and Screw Attack (i=3) get a
-                         * 3-state cycle: none -> owned -> always-active.
-                         * Every other row is a plain owned/not toggle. */
-                        if (i == 1 || i == 3) {
-                            unsigned smf = kStatusSuitBits[i];
-                            uint8_t* st = &sSuitCycle[i];
-                            *st = (uint8_t)((*st + 1) % 3);
-                            PortPpuMzm_DebugSetMisc(smf, *st != 0);
-                            PortPpuMzm_DebugSetForceEffect(smf, *st == 2);
-                        } else {
-                            PortPpuMzm_DebugToggleMisc(kStatusSuitBits[i]);
-                        }
+                        DebugTapMisc(kStatusSuitBits[i]);
                         Port_BottomUI_MarkDirty();
                         return;
                     }
@@ -2338,6 +2424,9 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
                 sShowConfirmModal = true;
             } else if (x >= 164 && x <= 304 && y >= 122 && y <= 150) {
                 sShowUpdateModal = true;
+            } else if (x >= 16 && x <= 304 && y >= THEME_BTN_Y && y <= THEME_BTN_Y + THEME_BTN_H) {
+                Port_BottomUI_SetTheme(!Port_BottomUI_GetTheme());
+                Port_Config_Save();
             }
         }
     }
@@ -2639,6 +2728,11 @@ static void RenderTabBar(void) {
             bg = active ? Draw2D_Color32(18, 70, 130, 255) : Draw2D_Color32(26, 30, 42, 255);
             border = active ? Draw2D_Color32(45, 150, 240, 255) : Draw2D_Color32(50, 56, 75, 255);
             iconColor = active ? Draw2D_Color32(255, 255, 255, 255) : Draw2D_Color32(140, 150, 175, 255);
+            if (gUiClassic) { /* the pause screen's magenta plates on steel */
+                bg = active ? UIC_MAGENTA : UIC_STEEL;
+                border = active ? UIC_PINK : UIC_STEEL_L;
+                iconColor = active ? UIC_YELLOW : UI_RAW32(222, 231, 222, 255);
+            }
         }
 
         Draw2D_Rect(slots[i].x, 3.0f, 0.4f, slots[i].w, 20.0f, border);
@@ -3039,7 +3133,7 @@ static void RenderCollectiblesModal(int lang) {
         snprintf(globTitle, sizeof(globTitle), "%s: %u/%u (%u%%)", collTitles[lang],
                  globalStats.totalObtained, globalStats.totalItems, pct);
     }
-    DrawText(18.0f, 32.0f, 1.0f, globTitle, Draw2D_Color32(255, 215, 0, 255));
+    DrawWindowTitle(18.0f, 32.0f, globTitle, Draw2D_Color32(255, 215, 0, 255));
 
     /* Table Headers */
     static const char* const areaHeaderTitles[8] = {
@@ -3152,7 +3246,7 @@ static void RenderAchPacksModal(int lang) {
         "ACHIEVEMENT SETS", "ACHIEVEMENT SETS", "ACHIEVEMENT SETS",
         "ERFOLGSSAETZE", "SERIES DE SUCCES", "SERIE DI OBIETTIVI", "SERIES DE LOGROS", "SÉRIES DE CONQUISTAS"
     };
-    DrawText(20.0f, 32.0f, 1.0f, titles[lang], Draw2D_Color32(255, 215, 0, 255));
+    DrawWindowTitle(20.0f, 32.0f, titles[lang], Draw2D_Color32(255, 215, 0, 255));
 
     static const char* allLabels[8] = {
         "ALL SETS", "ALL SETS", "ALL SETS",
@@ -3316,7 +3410,23 @@ static void RenderAchievementsModal(int lang) {
             if (subset && subset->id == filter) { header = subset->title; break; }
         }
     }
-    DrawTextMaxWClipped(20.0f, 32.0f, 1.0f, header, Draw2D_Color32(255, 215, 0, 255), 26.0f, 46.0f, 130.0f);
+    if (gUiClassic) {
+        char shortHeader[24]; /* 21 letters are the 130 pixels of the other branch */
+        int bytes = 0;
+        const char* at = header;
+        for (int i = 0; i < 21 && *at; ++i) {
+            const char* next = at;
+            GetUtf8Glyph(&next);
+            if (next - header >= (int)sizeof(shortHeader)) break;
+            at = next;
+            bytes = (int)(at - header);
+        }
+        memcpy(shortHeader, header, (size_t)bytes);
+        shortHeader[bytes] = '\0';
+        DrawWindowTitle(20.0f, 32.0f, shortHeader, 0);
+    } else {
+        DrawTextMaxWClipped(20.0f, 32.0f, 1.0f, header, Draw2D_Color32(255, 215, 0, 255), 26.0f, 46.0f, 130.0f);
+    }
 
     /* Counters follow the filter, so a set's card and its list agree. */
     uint32_t count = Port_RA_GetViewCount();
@@ -3607,7 +3717,8 @@ static void RenderConfirmModal(int lang) {
         "HARDCORE-MODUS", "MODE HARDCORE", "MODO HARDCORE", "MODO HARDCORE", "MODO HARDCORE"
     };
     const char* title = sConfirmIsRestart ? restartTitles[lang] : hcTitles[lang];
-    DrawTextCentered(160.0f, 60.0f, 1.0f, title, Draw2D_Color32(255, 215, 0, 255));
+    if (gUiClassic) DrawWindowTitle(20.0f, 32.0f, title, 0);
+    else DrawTextCentered(160.0f, 60.0f, 1.0f, title, Draw2D_Color32(255, 215, 0, 255));
 
     static const char* const restartMsgs[8] = {
         "THE GAME WILL BE RESTARTED. ALL UNSAVED PROGRESS WILL BE LOST. CONTINUE?",
@@ -3720,7 +3831,7 @@ static void RenderDisplayModal(int lang) {
         "DISPLAY SETTINGS", "DISPLAY SETTINGS", "DISPLAY SETTINGS",
         "BILDSCHIRMEINSTELLUNGEN", "PARAMETRES D'AFFICHAGE", "IMPOSTAZIONI SCHERMO", "CONFIGURACION DE PANTALLA", "CONFIGURAÇÃO DE TELA"
     };
-    DrawText(20.0f, 30.0f, 1.0f, titles[lang], Draw2D_Color32(255, 215, 0, 255));
+    DrawWindowTitle(20.0f, 30.0f, titles[lang], Draw2D_Color32(255, 215, 0, 255));
 
     const uint32_t valCol  = Draw2D_Color32(255, 215, 0, 255);
     const uint32_t onCol   = Draw2D_Color32(80, 255, 120, 255);
@@ -3811,7 +3922,7 @@ static void RenderRASettingsModal(int lang) {
         "RETROACHIEVEMENTS SETTINGS", "RETROACHIEVEMENTS SETTINGS", "RETROACHIEVEMENTS SETTINGS",
         "RETROACHIEVEMENTS EINSTELLUNGEN", "PARAMETRES RETROACHIEVEMENTS", "IMPOSTAZIONI RETROACHIEVEMENTS", "AJUSTES DE RETROACHIEVEMENTS", "CONFIG. DO RETROACHIEVEMENTS"
     };
-    DrawText(20.0f, 32.0f, 1.0f, raTitles[lang], Draw2D_Color32(255, 215, 0, 255));
+    DrawWindowTitle(20.0f, 32.0f, raTitles[lang], Draw2D_Color32(255, 215, 0, 255));
 
     /* Status indicator text top-right */
     uint32_t statusCol = Draw2D_Color32(140, 160, 190, 255);
@@ -3922,7 +4033,7 @@ static void RenderNotesModal(int lang) {
 
     Draw2D_Rect(10.0f, 26.0f, 0.85f, 300.0f, 206.0f, Draw2D_Color32(10, 14, 24, 250));
     Draw2D_Rect(10.0f, 26.0f, 0.84f, 300.0f, 206.0f, Draw2D_Color32(40, 70, 120, 255));
-    DrawText(20.0f, 32.0f, 1.0f, pt ? "NOVIDADES" : es ? "NOVEDADES" : "WHAT'S NEW", Draw2D_Color32(255, 215, 0, 255));
+    DrawWindowTitle(20.0f, 32.0f, pt ? "NOVIDADES" : es ? "NOVEDADES" : "WHAT'S NEW", Draw2D_Color32(255, 215, 0, 255));
     DrawText(170.0f, 32.0f, 1.0f, Port_Updater_GetRemoteTag(), Draw2D_Color32(140, 160, 190, 255));
 
     if (sNotesScrollY > maxScroll) sNotesScrollY = maxScroll;
@@ -3971,7 +4082,7 @@ static void RenderUpdateModal(int lang) {
 
     Draw2D_Rect(10.0f, 26.0f, 0.85f, 300.0f, 206.0f, Draw2D_Color32(10, 14, 24, 250));
     Draw2D_Rect(10.0f, 26.0f, 0.84f, 300.0f, 206.0f, Draw2D_Color32(40, 70, 120, 255));
-    DrawText(20.0f, 32.0f, 1.0f, pt ? "ATUALIZAÇÕES" : es ? "ACTUALIZACIONES" : "UPDATES", Draw2D_Color32(255, 215, 0, 255));
+    DrawWindowTitle(20.0f, 32.0f, pt ? "ATUALIZAÇÕES" : es ? "ACTUALIZACIONES" : "UPDATES", Draw2D_Color32(255, 215, 0, 255));
     DrawText(170.0f, 32.0f, 1.0f, MZM_PORT_VERSION_LABEL, Draw2D_Color32(140, 160, 190, 255));
 
     DrawButtonBox(16.0f, 56.0f, 288.0f, 24.0f, rowBody, rowBorder);
@@ -4251,7 +4362,8 @@ static void RenderRemapSelectModal(int lang) {
 
     /* Dark semi-transparent background overlay */
     Draw2D_Rect(12.0f, 28.0f, 0.96f, 296.0f, 204.0f, Draw2D_Color32(8, 12, 20, 252));
-    Draw2D_Rect(12.0f, 28.0f, 0.95f, 296.0f, 204.0f, Draw2D_Color32(40, 80, 140, 255));
+    Draw2D_Rect(12.0f, 28.0f, 0.95f, 296.0f, 204.0f,
+                UI_PICK(Draw2D_Color32(40, 80, 140, 255), UI_RAW32(2, 14, 21, 255)));
 
     static const char* const btnNames[8][10] = {
         { "BUTTON A", "BUTTON B", "BUTTON X", "BUTTON Y", "BUTTON L", "BUTTON R", "BUTTON ZL", "BUTTON ZR", "START", "SELECT" },
@@ -4273,7 +4385,8 @@ static void RenderRemapSelectModal(int lang) {
     /* A symbol goes in the place of two spaces, drawn over them. */
     snprintf(header, sizeof(header), selectActionTitles[lang],
              glyph ? "  " : slotName ? slotName : btnNames[lang][sRemapSelectButtonIdx]);
-    DrawTextCentered(160.0f, 32.0f, 1.0f, header, Draw2D_Color32(255, 215, 0, 255));
+    if (gUiClassic) Draw2D_Rect(12.0f, 28.0f, 0.97f, 296.0f, 14.0f, UIC_MINT);
+    DrawTextCentered(160.0f, 32.0f, 1.0f, header, UI_PICK(Draw2D_Color32(255, 215, 0, 255), UIC_BLACK));
     if (glyph) {
         const char* gap = strstr(header, "(  )");
         const float x0 = 160.0f - (float)Utf8CharCount(header) * 3.0f;
@@ -4350,7 +4463,7 @@ static void RenderRemapModal(int lang) {
         "BUTTON REMAPPING (TAP TO CHANGE)", "BUTTON REMAPPING (TAP TO CHANGE)", "BUTTON REMAPPING (TAP TO CHANGE)",
         "TASTENBELEGUNG (ZUM AENDERN TIPPEN)", "RECONFIGURATION TOUCHES (TOUCHER)", "CONFIGURAZIONE TASTI (TOCCA)", "REASIGNAR BOTONES (TOCA PARA CAMBIAR)", "REMAPEAR BOTÕES (TOQUE PARA MUDAR)"
     };
-    DrawText(20.0f, 31.0f, 1.0f, remapTitles[lang], Draw2D_Color32(255, 215, 0, 255));
+    DrawWindowTitle(20.0f, 31.0f, remapTitles[lang], Draw2D_Color32(255, 215, 0, 255));
 
     /* Viewable / scrollable region: Y 44 to 202 (158px) */
     const float viewY0 = 44.0f;
@@ -4524,6 +4637,17 @@ static void RenderRemapModal(int lang) {
 }
 
 /* Render Map View */
+/* A box of the map's bar: plain in MODERN; in CLASSIC a plate with an edge, magenta for the area's
+ * name and for what is on, steel for the rest. */
+static void DrawMapPlate(float x, float w, uint32_t color, bool lit) {
+    if (!gUiClassic) {
+        Draw2D_Rect(x, 26.0f, 0.4f, w, 18.0f, color);
+        return;
+    }
+    Draw2D_Rect(x, 26.0f, 0.4f, w, 18.0f, lit ? UIC_PINK : UIC_STEEL_L);
+    Draw2D_Rect(x + 1.0f, 27.0f, 0.42f, w - 2.0f, 16.0f, lit ? UIC_MAGENTA : UIC_STEEL);
+}
+
 static void RenderMapView(void) {
     int lang = GetLang();
     if (sFollowSamus) {
@@ -4539,13 +4663,14 @@ static void RenderMapView(void) {
 
     /* 1. Sub-header bar controls (Y: 26 to 45) */
     /* Area selector [ < ] AreaName [ > ] */
-    Draw2D_Rect(4.0f, 26.0f, 0.4f, 16.0f, 18.0f, Draw2D_Color32(30, 40, 60, 255));
+    DrawMapPlate(4.0f, 16.0f, Draw2D_Color32(30, 40, 60, 255), false);
     DrawTextCentered(12.0f, 31.0f, 1.0f, "<", Draw2D_Color32(100, 220, 255, 255));
 
-    Draw2D_Rect(22.0f, 26.0f, 0.4f, 70.0f, 18.0f, sFollowSamus ? Draw2D_Color32(16, 50, 95, 255) : Draw2D_Color32(26, 32, 48, 255));
-    DrawTextCentered(57.0f, 31.0f, 1.0f, AreaName(sViewArea), sFollowSamus ? Draw2D_Color32(255, 255, 255, 255) : Draw2D_Color32(180, 205, 235, 255));
+    DrawMapPlate(22.0f, 70.0f, sFollowSamus ? Draw2D_Color32(16, 50, 95, 255) : Draw2D_Color32(26, 32, 48, 255), true);
+    DrawTextCentered(57.0f, 31.0f, 1.0f, AreaName(sViewArea),
+                     UI_PICK(sFollowSamus ? Draw2D_Color32(255, 255, 255, 255) : Draw2D_Color32(180, 205, 235, 255), UIC_YELLOW));
 
-    Draw2D_Rect(94.0f, 26.0f, 0.4f, 16.0f, 18.0f, Draw2D_Color32(30, 40, 60, 255));
+    DrawMapPlate(94.0f, 16.0f, Draw2D_Color32(30, 40, 60, 255), false);
     DrawTextCentered(102.0f, 31.0f, 1.0f, ">", Draw2D_Color32(100, 220, 255, 255));
 
     /* Area Items Badge (Shows e.g. "5/12"; totals hidden in RA hardcore mode or if hide spoilers enabled) */
@@ -4556,19 +4681,21 @@ static void RenderMapView(void) {
     } else {
         snprintf(itemBadge, sizeof(itemBadge), "%u/%u", areaStats.totalObtained, areaStats.totalItems);
     }
-    Draw2D_Rect(112.0f, 26.0f, 0.4f, 44.0f, 18.0f, Draw2D_Color32(20, 45, 35, 255));
-    Draw2D_Rect(113.0f, 27.0f, 0.45f, 42.0f, 16.0f, Draw2D_Color32(12, 28, 20, 255));
+    Draw2D_Rect(112.0f, 26.0f, 0.4f, 44.0f, 18.0f, UI_PICK(Draw2D_Color32(20, 45, 35, 255), UIC_STEEL_L));
+    Draw2D_Rect(113.0f, 27.0f, 0.45f, 42.0f, 16.0f, UI_PICK(Draw2D_Color32(12, 28, 20, 255), UIC_BLACK));
     DrawTextCentered(134.0f, 31.0f, 1.0f, itemBadge, Draw2D_Color32(120, 255, 160, 255));
 
     /* Zoom Toggle Button */
     const char* zoomLabels[] = { "1X", "2X", "3X" };
-    Draw2D_Rect(156.0f, 26.0f, 0.4f, 40.0f, 18.0f, Draw2D_Color32(24, 45, 75, 255));
-    Draw2D_Rect(157.0f, 27.0f, 0.45f, 38.0f, 16.0f, Draw2D_Color32(14, 25, 45, 255));
-    DrawTextCentered(176.0f, 31.0f, 1.0f, zoomLabels[sZoomLevel], Draw2D_Color32(255, 215, 0, 255));
+    DrawMapPlate(156.0f, 40.0f, Draw2D_Color32(24, 45, 75, 255), false);
+    if (!gUiClassic) Draw2D_Rect(157.0f, 27.0f, 0.45f, 38.0f, 16.0f, Draw2D_Color32(14, 25, 45, 255));
+    DrawTextCentered(176.0f, 31.0f, 1.0f, zoomLabels[sZoomLevel], UI_PICK(Draw2D_Color32(255, 215, 0, 255), UIC_WHITE));
 
     /* Center on Samus Button */
-    Draw2D_Rect(198.0f, 26.0f, 0.4f, 52.0f, 18.0f, sFollowSamus ? Draw2D_Color32(20, 80, 140, 255) : Draw2D_Color32(26, 35, 55, 255));
-    DrawTextCentered(224.0f, 31.0f, 1.0f, "SAMUS", sFollowSamus ? Draw2D_Color32(255, 255, 255, 255) : Draw2D_Color32(140, 160, 190, 255));
+    DrawMapPlate(198.0f, 52.0f, sFollowSamus ? Draw2D_Color32(20, 80, 140, 255) : Draw2D_Color32(26, 35, 55, 255), sFollowSamus);
+    DrawTextCentered(224.0f, 31.0f, 1.0f, "SAMUS",
+                     UI_PICK(sFollowSamus ? Draw2D_Color32(255, 255, 255, 255) : Draw2D_Color32(140, 160, 190, 255),
+                             sFollowSamus ? UIC_YELLOW : UIC_WHITE));
 
     /* Chozo Objective / Coords Badge */
     uint8_t targetArea = 0, targetX = 0, targetY = 0;
@@ -4582,10 +4709,10 @@ static void RenderMapView(void) {
         Draw2D_Rect(252.0f, 26.0f, 0.4f, 64.0f, 18.0f, targetBg);
         DrawTextCentered(284.0f, 31.0f, 1.0f, objLabel, Draw2D_Color32(255, 255, 255, 255));
     } else {
-        Draw2D_Rect(252.0f, 26.0f, 0.4f, 64.0f, 18.0f, Draw2D_Color32(20, 25, 38, 255));
+        DrawMapPlate(252.0f, 64.0f, Draw2D_Color32(20, 25, 38, 255), false);
         char pBuf[16];
         snprintf(pBuf, sizeof(pBuf), "%02u,%02u", gMinimapX, gMinimapY);
-        DrawTextCentered(284.0f, 31.0f, 1.0f, pBuf, Draw2D_Color32(140, 160, 190, 255));
+        DrawTextCentered(284.0f, 31.0f, 1.0f, pBuf, UI_PICK(Draw2D_Color32(140, 160, 190, 255), UIC_WHITE));
     }
 
     /* 2. Full-height Map Canvas (Y: 48 to 236, X: 4 to 316, W: 312, H: 188) */
@@ -4638,6 +4765,8 @@ static void RenderMapView(void) {
         startDrawX = canvasX - sScrollX;
         startDrawY = canvasY - sScrollY;
     }
+
+    if (gUiClassic) UiClassic_DrawMapGrid(canvasX, canvasY, canvasW, canvasH, startDrawX, startDrawY, tileSize, 0.4f);
 
     /* Draw All Authentic Map Tiles */
     for (int y = 0; y < 32; ++y) {
@@ -4765,6 +4894,9 @@ static void RenderMapView(void) {
         }
     }
 
+    /* The pause map's sides, over the map. Below the windows' depth. */
+    if (gUiClassic) UiClassic_DrawRows(46, 240, 0.82f);
+
 #ifdef PORT_DEBUG_TOOLS_ACTIVE
     /* Map completion badge, top-left of the canvas. */
     if (Port_BottomUI_DebugTabVisible()) {
@@ -4803,12 +4935,9 @@ static void RenderMapView(void) {
     if (sShowCollectiblesModal) RenderCollectiblesModal(GetLang());
 }
 
-/* Render Status (Estado) View */
-static void RenderStatusView(void) {
-    int lang = GetLang();
-    /* In RA hardcore mode or if hide spoilers enabled, unobtained equipment is hidden as "----" (no spoilers) */
-    bool hcStatus = Port_RA_IsHardcore() || Port_Config_GetHideSpoilers();
-
+/* STATUS in MODERN: the resources and the two columns of items. With `hcStatus` (RA hardcore mode
+ * or hide spoilers) unobtained equipment is hidden as "----" (no spoilers). */
+static void RenderStatusEquipment(int lang, bool hcStatus) {
     Draw2D_Rect(4.0f, 26.0f, 0.4f, 312.0f, 210.0f, Draw2D_Color32(12, 16, 26, 255));
     Draw2D_Rect(4.0f, 26.0f, 0.35f, 312.0f, 210.0f, Draw2D_Color32(35, 50, 75, 255));
 
@@ -5036,14 +5165,32 @@ static void RenderStatusView(void) {
         DrawText(286.0f, py, 1.0f, statusStr, col);
     }
 
+}
+
+/* Render Status (Estado) View */
+static void RenderStatusView(void) {
+    int lang = GetLang();
+    bool hcStatus = Port_RA_IsHardcore() || Port_Config_GetHideSpoilers();
+    if (gUiClassic) {
+        /* Port_BottomUI_Render drew the panels with the background. */
+        UiClassicStatus st;
+        FillClassicStatus(&st);
+        UiClassic_DrawStatusNumbers(&st);
+#ifdef PORT_DEBUG_TOOLS_ACTIVE
+        if (Port_BottomUI_DebugTabVisible()) DrawStatusDebugButtons();
+#endif
+    } else {
+        RenderStatusEquipment(lang, hcStatus);
+    }
+
     /* 4. Area Map Downloads Card & Collectibles Button (Y: 168 to 234) */
-    Draw2D_Rect(8.0f, 168.0f, 0.45f, 304.0f, 66.0f, Draw2D_Color32(16, 20, 30, 255));
+    if (!gUiClassic) Draw2D_Rect(8.0f, 168.0f, 0.45f, 304.0f, 66.0f, Draw2D_Color32(16, 20, 30, 255));
 
     const char* mapHeaderTitles[8] = {
         "DOWNLOADED MAPS:", "DOWNLOADED MAPS:", "DOWNLOADED MAPS:",
         "HERUNTERGELADENE KARTEN:", "CARTES TELECHARGEES:", "MAPPE SCARICATE:", "MAPAS DESCARGADOS:", "MAPAS BAIXADOS:"
     };
-    DrawText(14.0f, 172.0f, 1.0f, mapHeaderTitles[lang], Draw2D_Color32(100, 220, 255, 255));
+    DrawText(14.0f, gUiClassic ? 176.0f : 172.0f, 1.0f, mapHeaderTitles[lang], Draw2D_Color32(100, 220, 255, 255));
 
     /* Button for opening Collectibles Detail Modal */
     struct AreaItemStats globalStats;
@@ -5061,9 +5208,9 @@ static void RenderStatusView(void) {
         snprintf(globBtn, sizeof(globBtn), "%s: %u/%u (%u%%)", itemsBtnLabels[lang],
                  globalStats.totalObtained, globalStats.totalItems, pct);
     }
-    Draw2D_Rect(182.0f, 170.0f, 0.5f, 126.0f, 14.0f, Draw2D_Color32(20, 50, 90, 255));
-    Draw2D_Rect(183.0f, 171.0f, 0.55f, 124.0f, 12.0f, Draw2D_Color32(12, 30, 60, 255));
-    DrawTextCentered(245.0f, 173.0f, 1.0f, globBtn, Draw2D_Color32(255, 215, 0, 255));
+    Draw2D_Rect(182.0f, 170.0f, 0.5f, 126.0f, 14.0f, UI_PICK(Draw2D_Color32(20, 50, 90, 255), UIC_PINK));
+    Draw2D_Rect(183.0f, 171.0f, 0.55f, 124.0f, 12.0f, UI_PICK(Draw2D_Color32(12, 30, 60, 255), UIC_MAGENTA));
+    DrawTextCentered(245.0f, 173.0f, 1.0f, globBtn, UI_PICK(Draw2D_Color32(255, 215, 0, 255), UIC_YELLOW));
 
     /* Box colour is driven by the per-area debug cycle state, not by % :
      *   not downloaded            -> grey
@@ -5123,12 +5270,14 @@ static void RenderOptionsView(void) {
     const float viewY1 = viewY0 + viewH;
 
     /* Background panel */
-    Draw2D_Rect(viewX0, viewY0, 0.4f, viewW, viewH, Draw2D_Color32(14, 18, 28, 255));
-    Draw2D_Rect(viewX0, viewY0, 0.38f, viewW, viewH, Draw2D_Color32(35, 45, 70, 255));
+    if (!gUiClassic) {
+        Draw2D_Rect(viewX0, viewY0, 0.4f, viewW, viewH, Draw2D_Color32(14, 18, 28, 255));
+        Draw2D_Rect(viewX0, viewY0, 0.38f, viewW, viewH, Draw2D_Color32(35, 45, 70, 255));
+    }
 
     /* Button 1: Display settings (Y: 48 to 76, H: 28) */
     bool p1 = DrawButtonBox(16.0f, 48.0f, 288.0f, 28.0f,
-                            Draw2D_Color32(16, 40, 74, 255), Draw2D_Color32(60, 110, 180, 255));
+                            UI_PICK(Draw2D_Color32(16, 40, 74, 255), BTN_BLUE_BODY), Draw2D_Color32(60, 110, 180, 255));
     static const char* const displayBtnTitles[8] = {
         "DISPLAY", "DISPLAY", "DISPLAY",
         "BILDSCHIRM", "AFFICHAGE", "SCHERMO", "PANTALLA", "TELA"
@@ -5137,7 +5286,7 @@ static void RenderOptionsView(void) {
         "LANGUAGE, ASPECT, STYLE, FPS", "LANGUAGE, ASPECT, STYLE, FPS", "LANGUAGE, ASPECT, STYLE, FPS",
         "SPRACHE, BILD, STIL, FPS", "LANGUE, FORMAT, STYLE, FPS", "LINGUA, FORMATO, STILE, FPS", "IDIOMA, ASPECTO, ESTILO, FPS", "IDIOMA, PROPORÇÃO, ESTILO, FPS"
     };
-    DrawTextCentered(160.0f, 53.0f + (p1 ? 1.0f : 0.0f), 1.0f, displayBtnTitles[lang], Draw2D_Color32(120, 210, 255, 255));
+    DrawTextCentered(160.0f, 53.0f + (p1 ? 1.0f : 0.0f), 1.0f, displayBtnTitles[lang], UI_PICK(Draw2D_Color32(120, 210, 255, 255), UIC_WHITE));
     /* Without SHOW FPS on this console, the list ends before its last item (", FPS"). */
     char displaySub[48];
     snprintf(displaySub, sizeof(displaySub), "%s", displayBtnSubs[lang]);
@@ -5145,11 +5294,12 @@ static void RenderOptionsView(void) {
         char* lastComma = strrchr(displaySub, ',');
         if (lastComma) *lastComma = '\0';
     }
-    DrawTextCentered(160.0f, 64.0f + (p1 ? 1.0f : 0.0f), 1.0f, displaySub, Draw2D_Color32(150, 170, 200, 255));
+    DrawTextCentered(160.0f, 64.0f + (p1 ? 1.0f : 0.0f), 1.0f, displaySub, UI_PICK(Draw2D_Color32(150, 170, 200, 255), UIC_PALE));
 
     /* Controls remapping (Y: 82 to 114, H: 32) */
     bool p4 = DrawButtonBox(16.0f, 82.0f, 288.0f, 32.0f,
-                            Draw2D_Color32(46, 32, 12, 255), Draw2D_Color32(170, 130, 60, 255));
+                            UI_PICK(Draw2D_Color32(46, 32, 12, 255), BTN_BLUE_BODY),
+                            UI_PICK(Draw2D_Color32(170, 130, 60, 255), UIC_TEAL));
     static const char* const ctrlTitles[8] = {
         "CONTROLS", "CONTROLS", "CONTROLS",
         "STEUERUNG", "COMMANDES", "CONTROLLI", "CONTROLES", "CONTROLES"
@@ -5158,8 +5308,8 @@ static void RenderOptionsView(void) {
         "REMAPPABLE BUTTONS & C-STICK", "REMAPPABLE BUTTONS & C-STICK", "REMAPPABLE BUTTONS & C-STICK",
         "TASTEN & C-STICK BELEGEN", "TOUCHES ET C-STICK", "RIMAPPA TASTI E C-STICK", "MAPEAR BOTONES Y C-STICK", "MAPEAR BOTÕES E C-STICK"
     };
-    DrawTextCentered(160.0f, 89.0f + (p4 ? 1.0f : 0.0f), 1.0f, ctrlTitles[lang], Draw2D_Color32(255, 215, 90, 255));
-    DrawTextCentered(160.0f, 100.0f + (p4 ? 1.0f : 0.0f), 1.0f, ctrlSubs[lang], Draw2D_Color32(190, 170, 120, 255));
+    DrawTextCentered(160.0f, 89.0f + (p4 ? 1.0f : 0.0f), 1.0f, ctrlTitles[lang], UI_PICK(Draw2D_Color32(255, 215, 90, 255), UIC_WHITE));
+    DrawTextCentered(160.0f, 100.0f + (p4 ? 1.0f : 0.0f), 1.0f, ctrlSubs[lang], UI_PICK(Draw2D_Color32(190, 170, 120, 255), UIC_PALE));
 
     /* Restart button (Y: 122 to 150, H: 28) */
     static const char* const restartBtnTitles[8] = {
@@ -5171,7 +5321,31 @@ static void RenderOptionsView(void) {
 
     /* Updates button, right half of the restart row */
     DrawButton(164.0f, 122.0f, 140.0f, 28.0f, (lang == 7) ? "ATUALIZAR" : (lang == 6) ? "ACTUALIZAR" : "UPDATES",
-               Draw2D_Color32(150, 230, 255, 255), Draw2D_Color32(16, 44, 64, 255), Draw2D_Color32(60, 130, 180, 255));
+               UI_PICK(Draw2D_Color32(150, 230, 255, 255), UIC_WHITE),
+               UI_PICK(Draw2D_Color32(16, 44, 64, 255), BTN_BLUE_BODY), Draw2D_Color32(60, 130, 180, 255));
+
+    /* The bottom screen's theme (Y: 158 to 186, H: 28) */
+    {
+        static const char* const themeNames[8][2] = {
+            { "THEME: MODERN", "THEME: CLASSIC" }, { "THEME: MODERN", "THEME: CLASSIC" },
+            { "THEME: MODERN", "THEME: CLASSIC" }, { "DESIGN: MODERN", "DESIGN: KLASSISCH" },
+            { "THEME: MODERNE", "THEME: CLASSIQUE" }, { "TEMA: MODERNO", "TEMA: CLASSICO" },
+            { "TEMA: MODERNO", "TEMA: CLASICO" }, { "TEMA: MODERNO", "TEMA: CLÁSSICO" }
+        };
+        DrawButton(16.0f, (float)THEME_BTN_Y, 288.0f, (float)THEME_BTN_H, themeNames[lang][gUiClassic ? 1 : 0],
+                   Draw2D_Color32(255, 255, 255, 255), BTN_BLUE_BODY, BTN_BLUE_BORDER);
+    }
+
+    if (gUiClassic) { /* the yellow lamps of the item rows */
+        static const float kLamps[][2] = { { 22.0f, 58.0f }, { 22.0f, 94.0f }, { 22.0f, 132.0f }, { 170.0f, 132.0f },
+                                           { 22.0f, 168.0f } };
+        for (size_t i = 0; i < sizeof(kLamps) / sizeof(kLamps[0]); ++i) {
+            const float lx = kLamps[i][0], ly = kLamps[i][1];
+            Draw2D_Rect(lx, ly, 0.93f, 7.0f, 7.0f, UI_RAW32(255, 156, 0, 255));
+            Draw2D_Rect(lx, ly, 0.94f, 5.0f, 5.0f, UIC_YELLOW);
+            Draw2D_Rect(lx, ly, 0.95f, 2.0f, 2.0f, UIC_WHITE);
+        }
+    }
 
     /* Footer */
     {
@@ -5381,7 +5555,7 @@ static int DebugRowHit(int x, int y, int rowCount) {
 static void DrawDebugModalFrame(int lang, const char* titleEs, const char* titleEn) {
     Draw2D_Rect(10.0f, 26.0f, 0.85f, 300.0f, 210.0f, Draw2D_Color32(10, 14, 24, 250));
     Draw2D_Rect(10.0f, 26.0f, 0.84f, 300.0f, 210.0f, Draw2D_Color32(40, 70, 120, 255));
-    DrawText(20.0f, 32.0f, 1.0f, (lang == 6) ? titleEs : titleEn, Draw2D_Color32(255, 215, 0, 255));
+    DrawWindowTitle(20.0f, 32.0f, (lang == 6) ? titleEs : titleEn, Draw2D_Color32(255, 215, 0, 255));
     DrawButton(116.0f, 214.0f, 88.0f, 20.0f, (lang == 7) ? "FECHAR" : (lang == 6) ? "CERRAR" : "CLOSE",
                Draw2D_Color32(255, 255, 255, 255), BTN_BLUE_BODY, BTN_BLUE_BORDER);
 }
@@ -6315,7 +6489,7 @@ static void RenderStateModal(bool es, bool avail) {
 
     char title[32];
     snprintf(title, sizeof(title), pt ? "ESTADO #%u" : es ? "ESTADO #%u" : "SAVE STATE #%u", sStateModalNumber);
-    DrawText(20.0f, 32.0f, 1.0f, title, Draw2D_Color32(255, 215, 0, 255));
+    DrawWindowTitle(20.0f, 32.0f, title, Draw2D_Color32(255, 215, 0, 255));
 
     /* Screenshot, 160x96 inside a frame. */
     Draw2D_Rect(18.0f, 46.0f, 0.86f, 164.0f, 100.0f, Draw2D_Color32(4, 6, 12, 255));
@@ -6700,6 +6874,17 @@ void Port_BottomUI_Render(void) {
             bgCol = Draw2D_Color32(6, 8, 14, 255);       /* original dark blue */
         }
         Draw2D_Rect(0.0f, 0.0f, 0.1f, 320.0f, 240.0f, bgCol);
+        if (gUiClassic) {
+            UiClassicStatus st;
+            FillClassicStatus(&st);
+            st.danger = !inRealGameplay || curE >= 60 ? 0 : curE >= 30 ? 1 : 2;
+            UiClassic_DrawPage(sCurrentTab == BOTTOM_TAB_MAP      ? UIC_PAGE_MAP
+                               : sCurrentTab == BOTTOM_TAB_STATUS ? UIC_PAGE_STATUS
+                                                                  : UIC_PAGE_PLAIN, &st);
+            /* Low energy: the picture's grid is amber or red, and the rail under the tabs blinks. */
+            if (st.danger && blinkOn)
+                Draw2D_Rect(0.0f, 23.0f, 0.3f, 320.0f, 2.0f, st.danger == 2 ? UI_RAW32(255, 40, 40, 255) : UIC_YELLOW);
+        }
     }
 
     /* Always draw the top tab navigation bar */

@@ -147,7 +147,7 @@ OBJS_RC   := $(patsubst $(RCHEEVOS)/%.c, $(BUILD)/rcheevos/%.o, $(SRCS_RCHEEVOS)
 
 # Port code shared with the other platforms (port/ui: the bottom-screen UI).
 # Hand-written like platform/3ds/source, so it gets CFLAGS, not CFLAGS_DECOMP.
-SRCS_UI := $(ROOT)/port/ui/port_bottom_ui.c $(ROOT)/port/ui/port_ui_game.c
+SRCS_UI := $(ROOT)/port/ui/port_bottom_ui.c $(ROOT)/port/ui/port_ui_classic.c $(ROOT)/port/ui/port_ui_game.c
 # The GPU renderer's common half and what it draws from (port/gpu,
 # docs/gpu-renderer-common.md).
 SRCS_UI += $(addprefix $(ROOT)/port/gpu/, port_gpu_collect.c port_stereo_depth.c \

@@ -266,6 +266,7 @@ void Port_Config_Save(void) {
     fprintf(file, "bottom_tab=%d\n", (int)Port_BottomUI_GetTab());
     fprintf(file, "bottom_zoom=%d\n", Port_BottomUI_GetZoom());
     fprintf(file, "bottom_area=%d\n", Port_BottomUI_GetViewArea());
+    fprintf(file, "bottom_theme=%d\n", Port_BottomUI_GetTheme());
     fprintf(file, "bottom_follow=%u\n", Port_BottomUI_GetFollowSamus() ? 1u : 0u);
     fprintf(file, "language=%d\n", (int)gLanguage);
     fprintf(file, "text_language=%d\n", (int)Port_Lang_Get());
@@ -424,6 +425,8 @@ void Port_Config_Load(void) {
             Port_BottomUI_SetZoom(val);
         } else if (strcmp(key, "bottom_area") == 0) {
             Port_BottomUI_SetViewArea(val);
+        } else if (strcmp(key, "bottom_theme") == 0) {
+            Port_BottomUI_SetTheme(val);
         } else if (strcmp(key, "bottom_follow") == 0) {
             Port_BottomUI_SetFollowSamus(val != 0);
         }
