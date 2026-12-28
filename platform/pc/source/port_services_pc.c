@@ -59,22 +59,23 @@ uint64_t PortUi_NowMs(void) {
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
-bool PortUi_PollBattery(uint8_t* level, bool* charging) {
-    (void)level;
-    (void)charging;
+bool PortUi_PollBattery(PortUiBatteryReading* out) {
+    (void)out;
     return false;
 }
 #else
 uint64_t PortUi_NowMs(void) { return FrameClock() ? FrameMs() : SDL_GetTicks64(); }
 
-bool PortUi_PollBattery(uint8_t* level, bool* charging) {
+bool PortUi_PollBattery(PortUiBatteryReading* out) {
     int percent = -1;
     SDL_PowerState state;
     if (FrameClock()) return false;
     state = SDL_GetPowerInfo(NULL, &percent);
     if (state == SDL_POWERSTATE_UNKNOWN || state == SDL_POWERSTATE_NO_BATTERY || percent < 0) return false;
-    *level = (uint8_t)((percent + 10) / 20 > 5 ? 5 : (percent + 10) / 20);
-    *charging = (state == SDL_POWERSTATE_CHARGING);
+    out->percent = percent > 100 ? 100 : percent;
+    out->level = (uint8_t)((out->percent + 10) / 20);
+    out->charging = (state == SDL_POWERSTATE_CHARGING);
+    out->plugged = (state != SDL_POWERSTATE_ON_BATTERY);
     return true;
 }
 #endif
