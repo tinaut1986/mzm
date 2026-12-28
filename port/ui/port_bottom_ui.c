@@ -5512,8 +5512,11 @@ static void RenderOptionsView(void) {
     {
         const char* sys = PortUi_SystemName(); /* NULL on the 3DS */
         char footer[96];
-        snprintf(footer, sizeof(footer), "METROID ZERO MISSION %s %s", sys ? sys : "3DS", MZM_PORT_VERSION_LABEL);
-        DrawTextCentered(160.0f, 212.0f, 1.0f, footer, Draw2D_Color32(90, 115, 145, 255));
+        /* Who makes the port and where it comes from: its installers get shared without the page. */
+        snprintf(footer, sizeof(footer), "METROID ZERO MISSION %s BY TINAUT1986", sys ? sys : "3DS");
+        DrawTextCentered(160.0f, 195.0f, 1.0f, footer, Draw2D_Color32(150, 175, 205, 255));
+        DrawTextCentered(160.0f, 206.0f, 1.0f, "GITHUB.COM/TINAUT1986/MZM", Draw2D_Color32(90, 115, 145, 255));
+        DrawTextCentered(160.0f, 217.0f, 1.0f, MZM_PORT_VERSION_LABEL, Draw2D_Color32(90, 115, 145, 255));
     }
 
     /* Render active modal on top */
