@@ -403,7 +403,7 @@ $(TARGET): $(ELF)
 	@echo "Build successful: $(CURDIR)/$@"
 
 $(WUHB): $(TARGET)
-	@$(DEVKITPRO)/tools/bin/wuhbtool $< $@ --name "Metroid: Zero Mission" --short-name "MZM" --author "mzm port"
+	@$(DEVKITPRO)/tools/bin/wuhbtool $< $@ --name "Metroid: Zero Mission" --short-name "MZM" --author "Tinaut1986 (based on metroidret's decomp)"
 	@echo "Build successful: $(CURDIR)/$@"
 else ifeq ($(OS_TARGET),vita)
 all: $(TARGET)

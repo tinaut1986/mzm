@@ -62,7 +62,7 @@ SMDH_DESC="${SMDH_DESC:0:64}"
 "${BANNERTOOL}" makesmdh \
   -s "Metroid Zero Mission 3DS" \
   -l "${SMDH_DESC}" \
-  -p "metroidret + community" \
+  -p "Tinaut1986 (metroidret's decomp)" \
   -i "${ROOT}/platform/3ds/assets/icon-48.png" \
   -f visible,nosavebackups \
   -o "${BUILD}/mzm-3ds.icn"
