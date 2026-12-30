@@ -39,6 +39,7 @@
 #else
 #include <3ds.h>
 #include <citro2d.h>
+#include <zlib.h>
 #endif
 #include <stdarg.h>
 #include <stdio.h>
@@ -465,6 +466,44 @@ static int HttpPerformOnce(const char* url, const char* post_data, const char* c
     return (int)sink.len;
 }
 #else
+/* httpc hands a compressed body over as it came. Swaps the body for its text;
+ * returns its length, or -1 with the reason in sLastStatusMsg (a cut body ends
+ * here too). */
+static int RaBuffer_Gunzip(RaBuffer* b, size_t len) {
+    RaBuffer text = {NULL, 0};
+    z_stream z = {0};
+    size_t total;
+    int r;
+
+    if (!RaBuffer_Reserve(&text, RA_RESPONSE_MIN) ||
+        inflateInit2(&z, 16 + MAX_WBITS) != Z_OK) { /* 16: a gzip header, not zlib's */
+        free(text.data);
+        snprintf(sLastStatusMsg, sizeof(sLastStatusMsg), "GZIP: OUT OF MEMORY");
+        return -1;
+    }
+    z.next_in = (Bytef*)b->data;
+    z.avail_in = (uInt)len;
+    do {
+        z.next_out = (Bytef*)text.data + z.total_out;
+        z.avail_out = (uInt)(text.cap - 1 - z.total_out);
+        r = inflate(&z, Z_NO_FLUSH);
+        /* Goes on only when it ran out of room: not at the end, nor on an
+         * error, nor when the input is over before its end. */
+    } while (r == Z_OK && z.avail_out == 0 && RaBuffer_Reserve(&text, text.cap + 1));
+    total = z.total_out;
+    inflateEnd(&z);
+    if (r != Z_STREAM_END) {
+        snprintf(sLastStatusMsg, sizeof(sLastStatusMsg), "GZIP %d, %lu OF %lu", r,
+                 (unsigned long)total, (unsigned long)len);
+        free(text.data);
+        return -1;
+    }
+    text.data[total] = '\0';
+    free(b->data);
+    *b = text;
+    return (int)total;
+}
+
 static int HttpPerformOnce(const char* url, const char* post_data, const char* content_type,
                            RaBuffer* out, int* outStatusCode) {
     httpcContext context;
@@ -501,6 +540,9 @@ static int HttpPerformOnce(const char* url, const char* post_data, const char* c
     httpcAddRequestHeaderField(&context, "Connection", "close");
 
     if (post_data) {
+        /* The set (42 KB) goes in well under 32 KB: a player's downloads were
+         * always cut there. Only for the server's JSON: the badges are PNG. */
+        httpcAddRequestHeaderField(&context, "Accept-Encoding", "gzip");
         httpcAddRequestHeaderField(&context, "Content-Type",
                                    content_type ? content_type : "application/x-www-form-urlencoded");
         httpcAddPostDataRaw(&context, (u32*)(void*)post_data, (u32)strlen(post_data));
@@ -583,6 +625,13 @@ static int HttpPerformOnce(const char* url, const char* post_data, const char* c
         return -7;
     }
 
+    if (totalDownloaded > 2 && !memcmp(out->data, "\x1f\x8b", 2)) {
+        int n = RaBuffer_Gunzip(out, totalDownloaded);
+        if (n < 0) return -9;
+        LogLine("GZIP: %lu BYTES -> %d", (unsigned long)totalDownloaded, n);
+        return n;
+    }
+
     return (int)totalDownloaded;
 }
 #endif
@@ -625,7 +674,9 @@ static int HttpPerform(const char* url, const char* post_data, const char* conte
         memcpy(plainUrl + sizeof(kHttp) - 1, rest, restLen);
         plainUrl[sizeof(kHttp) - 1 + restLen] = '\0';
         if (sTlsUnusable) {
-            return HttpPerformOnce(plainUrl, post_data, content_type, out, outStatusCode);
+            result = HttpPerformOnce(plainUrl, post_data, content_type, out, outStatusCode);
+            if (result < 0) LogLine("HTTP FAILED (%d, %s)", result, sLastStatusMsg);
+            return result;
         }
     }
 
