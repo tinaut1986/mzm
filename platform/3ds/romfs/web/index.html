@@ -156,19 +156,22 @@ const tall = () => real() ? scale * Game.rooms.height / Game.rooms.width : scale
 const spoil = () => allowed && (chosen.spoil ?? !hide);
 
 /* ---- pictures ---- */
+const PIXEL = 12;
 const pictures = {};
 for (const [name, rows] of Object.entries(Game.icons)) {
-  const c = document.createElement("canvas");
-  c.width = c.height = 9;
+  const c = document.createElement("canvas");      // big, so that its pixels stay even at any size on the map
+  c.width = c.height = 9 * PIXEL;
   const g = c.getContext("2d");
-  rows.forEach((row, y) => [...row].forEach((k, x) => { if (k !== ".") { g.fillStyle = Game.colours[k]; g.fillRect(x, y, 1, 1); } }));
+  rows.forEach((row, y) => [...row].forEach((k, x) => { if (k !== ".") { g.fillStyle = Game.colours[k]; g.fillRect(x * PIXEL, y * PIXEL, PIXEL, PIXEL); } }));
   pictures[name] = c;
 }
 function icon(name, small) {
   const c = document.createElement("canvas");
   c.width = c.height = 9;
   c.className = small ? "icon small" : "icon";
-  c.getContext("2d").drawImage(pictures[name], 0, 0);
+  const g = c.getContext("2d");
+  g.imageSmoothingEnabled = false;
+  g.drawImage(pictures[name], 0, 0, 9, 9);
   return c;
 }
 const areaPicture = document.createElement("canvas");
@@ -187,10 +190,14 @@ const canvas = $("map"), g = canvas.getContext("2d");
 const toScreen = (x, y) => [canvas.clientWidth / 2 + (x - centre.x) * scale, canvas.clientHeight / 2 + (y - centre.y) * tall()];
 const toSquare = (px, py) => [(px - canvas.clientWidth / 2) / scale + centre.x, (py - canvas.clientHeight / 2) / tall() + centre.y];
 
+/* An icon's side: it follows the zoom. The rooms' goes forty times closer than the whole area, so there it grows slower:
+ * in proportion, one icon would hide half a room. */
+const iconSide = () => Math.max(10, real() ? 96 * (scale / maxScale()) ** .56 : scale * .72);
+
 /* Where each visible thing goes: those that share a square, side by side. */
 function layout() {
   const squares = new Map(), placed = [];
-  const side = Math.max(18, Math.min(45, Math.round(tall() * .72 / 9) * 9));
+  const side = iconSide();
   for (const e of things) {
     if (e.area !== area || !visible(e)) continue;
     const spot = real() && scale >= 72 && Game.rooms.spot(e);
@@ -204,7 +211,7 @@ function layout() {
     squares.get(key).push(e);
   }
   for (const list of squares.values()) {
-    const columns = Math.ceil(Math.sqrt(list.length)), each = list.length > 1 ? Math.max(14, side * .7) : side;
+    const columns = Math.ceil(Math.sqrt(list.length)), each = list.length > 1 ? side * .7 : side;
     list.forEach((e, i) => {
       const row = Math.floor(i / columns), rows = Math.ceil(list.length / columns);
       const [x, y] = toScreen(e.x + .5, e.y + .5);
@@ -241,16 +248,19 @@ function draw() {
   }
   if (real()) drawRooms(w, h, ratio);
   shown = layout();
+  g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = "high";
   for (const { e, x, y, side } of shown) {
     const has = e.find && got(e);
     g.globalAlpha = has ? .55 : 1;
     g.fillStyle = "#070a14";
-    g.fillRect(x - side / 2 - 2, y - side / 2 - 2, side + 4, side + 4);
+    const edge = side * .07;
+    g.fillRect(x - side / 2 - edge, y - side / 2 - edge, side + edge * 2, side + edge * 2);
     g.drawImage(pictures[e.icon], x - side / 2, y - side / 2, side, side);
     g.globalAlpha = 1;
     if (has) {
-      g.strokeStyle = "#070a14"; g.lineWidth = 6; tick(x, y, side);
-      g.strokeStyle = "#5fe39a"; g.lineWidth = 3; tick(x, y, side);
+      g.strokeStyle = "#070a14"; g.lineWidth = side * .2; tick(x, y, side);
+      g.strokeStyle = "#5fe39a"; g.lineWidth = side * .1; tick(x, y, side);
     }
     if (e === selected) {
       g.strokeStyle = "#ff9a3c"; g.lineWidth = 3;
@@ -259,8 +269,8 @@ function draw() {
   }
   if (dot && samus && samus.area === area) {
     /* In a real room, on Samus's body and not on the feet. */
-    const [x, y] = toScreen(dot.x, dot.y - (real() ? 16 / Game.rooms.height : 0)), r = Math.max(7, Math.min(real() ? 14 : 99, scale * .24));
-    g.beginPath(); g.arc(x, y, r + 5, 0, 7); g.fillStyle = "#ff9a3c55"; g.fill();
+    const [x, y] = toScreen(dot.x, dot.y - (real() ? 16 / Game.rooms.height : 0)), r = Math.max(5, iconSide() / 3);
+    g.beginPath(); g.arc(x, y, r * 1.4, 0, 7); g.fillStyle = "#ff9a3c55"; g.fill();
     g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = "#ff9a3c"; g.fill();
     g.strokeStyle = "#fff"; g.lineWidth = 2; g.stroke();
     g.beginPath(); g.ellipse(x, y - r * .05, r * .62, r * .34, 0, 0, 7); g.fillStyle = "#0a5c3c"; g.fill();
