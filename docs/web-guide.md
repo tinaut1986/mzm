@@ -94,5 +94,14 @@ state, ~16 s a run with the frame-time recorder. "Late" is over 25 ms.
 | one page (two runs) | 56.93, 57.00 | 34.9, 34.9 | 5.1 %, 5.0 % |
 | one page, and another client downloading everything without a pause (two runs) | 56.88, 56.99 | 35.1, 35.0 | 5.2 %, 5.0 % |
 
-The one late frame in twenty of that scene is there with the guide off. `/map`, the largest answer, takes 0.4 s.
+Rooms being loaded do cost something, while they load (each one is asked for once, then the browser keeps it). A heavier
+scene, Tourian's room 5, ~13 s a run, one page open and rooms and tilesets asked for without a pause, two at a time:
+
+| Web guide | fps | p99 ms | late |
+|---|---|---|---|
+| on, no page (three runs) | 52.99, 53.24, 53.85 | 35.8, 35.8, 35.6 | 12-13 %, 11 % |
+| rooms loading, 54-57 KB/s (two runs) | 50.54, 50.39 | 36.6, 37.1 | 18 %, 19 % |
+| the same with 25 ms naps instead of 10, 46 KB/s (one run) | 50.29 | 36.7 | 19 % |
+
+The one late frame in twenty of the first scene is there with the guide off. `/map`, the largest answer, takes 0.4 s.
 Not measured: the New 3DS, boss fights, a weak Wi-Fi signal, hours with a page open.
