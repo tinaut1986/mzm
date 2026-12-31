@@ -126,7 +126,7 @@ const PAGE = {
 const SQUARE = 8, MIN_SCALE = 8, MAX_SCALE = 96;   // pixels of the game per square; pixels of the page per square
 
 let lang = Math.max(0, Game.langs.indexOf((navigator.language || "en").slice(0, 2)));
-let areas = [], things = [], state = null, playing = false, samus = null, shown = null;
+let areas = [], things = [], state = null, playing = false, hide = true, samus = null, shown = null;
 let area = 0, follow = true, connection = "waiting", allowed = true;
 let scale = 24, centre = { x: 16, y: 10 };         // the square in the middle of the view
 let selected = null, dot = null, painted = false, frame = 0;
@@ -138,7 +138,7 @@ const plural = group => Game.text[group + "Many"][lang];
 let chosen = {};
 try { chosen = JSON.parse(localStorage.getItem(Game.storage)) || {}; } catch { /* a private window */ }
 function keep() { try { localStorage.setItem(Game.storage, JSON.stringify(chosen)); } catch { /* not kept */ } }
-const spoil = () => allowed && (chosen.spoil ?? !(state && state.hide));
+const spoil = () => allowed && (chosen.spoil ?? !hide);
 
 /* ---- pictures ---- */
 const pictures = {};
@@ -502,6 +502,7 @@ async function loadPlaces() {
 }
 function rules(message) {
   lang = Game.langOf(message.lang);
+  hide = message.hide === 1;
   allowed = message.places === 1;
   if (!allowed) { things = []; listAsked = false; }
   loadPlaces();

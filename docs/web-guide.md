@@ -50,3 +50,18 @@ boss by its event. The percentage is the game's own formula.
 writes `places.json`. It stops if the tanks of an area are not as many as the game's own table says, or if two ROMs
 differ: the European, American and Japanese ones give the same 86 tanks, 14 abilities, 10 bosses, 35 stations and 7
 elevators.
+
+## Cost
+
+Old 3DS (2DS), debug build, 2026-12-31: Samus walking by script in Brinstar's first room, WIDE + AI, from one save
+state, ~16 s a run with the frame-time recorder. "Late" is over 25 ms.
+
+| Web guide | fps | p99 ms | late |
+|---|---|---|---|
+| off (three runs) | 56.99, 57.00, 56.98 | 34.9, 34.9, 35.0 | 5.0 % |
+| on, no page (two runs) | 56.96, 56.99 | 35.0, 34.9 | 5.0 % |
+| one page (two runs) | 56.93, 57.00 | 34.9, 34.9 | 5.1 %, 5.0 % |
+| one page, and another client downloading everything without a pause (two runs) | 56.88, 56.99 | 35.1, 35.0 | 5.2 %, 5.0 % |
+
+The one late frame in twenty of that scene is there with the guide off. `/map`, the largest answer, takes 0.4 s.
+Not measured: the New 3DS, boss fights, a weak Wi-Fi signal, hours with a page open.
