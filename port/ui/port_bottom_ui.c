@@ -5503,7 +5503,7 @@ static void RenderOptionsView(void) {
         if (webGuide) {
             /* The page to open in a browser on the same network, while it is on. */
             static const char* const guideNames[8] = { "WEB GUIDE", "WEB GUIDE", "WEB GUIDE", "WEB-GUIDE",
-                                                       "GUIDE WEB", "GUIDA WEB", "GUÍA WEB", "GUIA WEB" };
+                                                       "GUIDE WEB", "GUIDA WEB", "GUIA WEB", "GUIA WEB" };
             static const char* const offNames[8] = { "OFF", "OFF", "OFF", "AUS", "DESACTIVE", "DISATTIVO", "DESACTIVADA", "DESATIVADO" };
             const bool on = PortUi_WebGuideOn();
             char address[32];
