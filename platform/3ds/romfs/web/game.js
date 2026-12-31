@@ -182,7 +182,59 @@ const Game = (() => {
     context.putImageData(image, 0, 0);
   }
 
+  /* ---- the real rooms (rooms.js draws them) ---- */
+  let all = null, common = null, query = "";
+  const sets = new Map();                 // the last tilesets used, each a promise
+
+  async function pieces(path) {
+    const answer = await fetch(path + query);
+    if (!answer.ok) throw new Error(path + " " + answer.status);
+    return Rooms.pieces(await answer.arrayBuffer());
+  }
+  async function loadRooms(version) {
+    query = "?v=" + encodeURIComponent(version);
+    const answer = await fetch("rooms" + query);
+    if (!answer.ok) throw new Error("rooms " + answer.status);
+    const json = await answer.json();
+    common = await pieces("common");
+    all = Rooms.list(json);
+  }
+  function tileset(room) {
+    const key = room.tileset * 2 + room.ship;
+    let set = sets.get(key);
+    sets.delete(key);
+    if (!set) {
+      set = pieces("tiles/" + room.tileset).then(answer => Rooms.tileset(answer, common, room.ship));
+      set.catch(() => sets.delete(key));
+    }
+    sets.set(key, set);                   // the newest at the end
+    if (sets.size > 24) sets.delete(sets.keys().next().value);
+    return set;
+  }
+  const rooms = {
+    width: Rooms.SQUARE_W, height: Rooms.SQUARE_H,
+    load: loadRooms,
+    /* The rooms of an area, the one Samus is in last (on top of any other in its place). */
+    list(area, state, current) {
+      if (!all) return [];
+      const list = Rooms.present(all, area, n => state !== null && state.event(n)).filter(r => r.room !== current);
+      if (current !== null) list.push(all.areas[area][current]);
+      return list;
+    },
+    async picture(area, room) {
+      const [set, answer] = await Promise.all([tileset(room), pieces("room/" + area + "/" + room.room)]);
+      return Rooms.picture(room, answer, set);
+    },
+    /* Where a thing is, in squares: a tank, at its own block. */
+    spot(e) {
+      const room = all && e.rooms && all.areas[e.area][e.rooms[0]];
+      return room ? [room.x + (e.bx - 1.5) / 15, room.y + (e.by - 1.5) / 10] : null;
+    },
+    block: 1 / 15,
+  };
+
   return {
+    rooms,
     title: "Metroid: Zero Mission", size: SIZE, storage: "mzm-guide", icons: ICONS, colours: COLOURS, langs: LANGS, text: TEXT,
     groups: ["energy", "missile", "super", "power", "ability", "boss", "station", "lift"],
     langOf: n => LANG_OF_GAME[n] ?? 0,

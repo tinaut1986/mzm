@@ -36,12 +36,21 @@ bool WebGuideGame_PlacesAllowed(void);
 /* The map's graphics from the ROM: pieces of memory to send one after the other. `work` keeps what
  * has to be unpacked, WEB_GUIDE_WORK bytes that live as long as the server; it is filled once, by
  * WebGuideGame_Prepare. */
-enum { WEB_GUIDE_PIECES = 3, WEB_GUIDE_WORK = 7 * 32 * 32 * 2 };
+enum { WEB_GUIDE_PIECES = 21, WEB_GUIDE_WORK = 7 * 32 * 32 * 2 };
 typedef struct {
     const uint8_t* data;
     uint32_t size;
 } WebGuidePiece;
+typedef struct {
+    WebGuidePiece pieces[WEB_GUIDE_PIECES];
+    unsigned count;
+    uint32_t sizes[WEB_GUIDE_PIECES]; /* the first piece of a room's answers: how many follow and their sizes */
+} WebGuideAnswer;
 void WebGuideGame_Prepare(uint8_t* work);
-void WebGuideGame_MapGraphics(const uint8_t* work, WebGuidePiece pieces[WEB_GUIDE_PIECES]);
+void WebGuideGame_MapGraphics(const uint8_t* work, WebGuideAnswer* answer);
+
+/* A path under /common, /tiles/ and /room/: what the page needs to draw the real rooms, as the ROM
+ * has it, packed. False when there is no such thing. `answer` must stay where it is until it is sent. */
+bool WebGuideGame_RoomGraphics(const char* path, WebGuideAnswer* answer);
 
 #endif /* PORT_WEB_GUIDE_H */

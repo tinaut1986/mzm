@@ -6,6 +6,11 @@ areas' maps drawn with the game's own tiles, Samus on them, the tanks and abilit
 the percentage and the equipment. What is taken carries a green check. The page is in the game's language (English for
 the Japanese ones).
 
+Two buttons over the map choose what is drawn: the game's own pause map, or the **real rooms** with the ROM's graphics,
+from the whole area down to four times the size of the GBA's pixels. The browser remembers the choice. Only the visited
+squares of a room show; with "Show what I have not found" the others show too, dimmed. Until a room has arrived, and
+where there is none, the game's map shows faintly.
+
 What the player has not found yet stays hidden until "Show what I have not found" is ticked. The first time the page
 takes it from the console's own spoiler option; after that the browser remembers it. With RetroAchievements hardcore on,
 the list of places is refused (403) and the page shows only what the game itself shows: visited squares and downloaded
@@ -19,20 +24,27 @@ same network can open it while it is on.
 | File | What it is |
 |---|---|
 | `platform/3ds/source/web_guide_3ds.c` | the server: one thread below the game's priority (core 1 when the app has a share of it), non-blocking sockets, six connections at most, at most 4 KB per nap. Knows nothing of Metroid. |
-| `port/web/port_web_guide_game.c` | the game half: writes the messages and says which pieces of memory `/map` is. Its interface is `port_web_guide.h`. |
+| `port/web/port_web_guide_game.c` | the game half: writes the messages and says which pieces of memory `/map` and the rooms are. Its interface is `port_web_guide.h`. |
 | `platform/3ds/romfs/web/index.html` | the page: map, panel, connection. Knows areas made of squares and things on them, not Metroid. |
 | `platform/3ds/romfs/web/game.js` | what the page has to know of Zero Mission: names, texts, icons, how the map is drawn, when a thing is taken. |
+| `platform/3ds/romfs/web/rooms.js` | unpacks and draws a room; no page and no canvas in it. |
+| `platform/3ds/romfs/web/rooms.json` | the list of rooms, written by the same tool. |
 | `platform/3ds/romfs/web/places.json` | where everything is, written by `tools/web-guide/gen_places.py`. |
 
-Another game with the same kind of map (Super Metroid) needs its own game half, `game.js` and `places.json`.
+Another game with the same kind of map (Super Metroid) needs its own game half, `game.js`, `places.json` and, for its real rooms, `rooms.js`
+and `rooms.json` (without `Game.rooms` the page has only the map).
 
 ## Requests
 
 | Request | Answer |
 |---|---|
-| `/`, `/game.js` | the page, no outside resources |
+| `/`, `/game.js`, `/rooms.js` | the page, no outside resources |
 | `/places` | `places.json` (3 KB); 403 in hardcore |
 | `/map` | 27296 bytes, straight from the ROM's data: 400 tiles of 32 bytes, 5 palettes of 16 BGR555 colours, 7 maps of 32x32 u16 entries |
+| `/rooms` | `rooms.json` (9 KB) |
+| `/common` | tiles and palettes every room has: doors (Zebes's and the mother ship's) and tanks |
+| `/tiles/N` | tileset N: graphics and background (LZ77), palettes, blocks, 16 animated tiles; 10-45 KB |
+| `/room/A/R` | the backgrounds of room R of area A, packed as in the ROM; 6 KB at most |
 | `/events` | server-sent events, one connection per page |
 | anything else | 404; another method, 405 |
 
@@ -44,10 +56,29 @@ With no game in progress `state` and `position` are `{"game":0}` and the page ke
 A tank counts as taken when the game's list of collected items has its room and block; an ability by the equipment; a
 boss by its event. The percentage is the game's own formula.
 
-## The list of places
+## The real rooms
+
+The console unpacks nothing: `/common`, `/tiles/N` and `/room/A/R` are pieces of the ROM one after the other, behind a
+u32 with how many there are and a u32 with the size of each. The size of a packed piece is found by following it. The
+page asks for two rooms at a time, the nearest to the middle of the view first, and the browser keeps them (the
+address carries the version).
+
+`rooms.js` does what `RoomLoadTileset`, `RoomLoadBackgrounds` and `TransparencySetRoomEffectsTransparency` do. It
+differs from the game in a few things:
+
+- background 3 scrolls slower than the room, so on a flat picture it is repeated; the sky with mountains shows once,
+  at the bottom;
+- no enemies, no weather or fog made of a plain tilemap (background 0 with `BG_PROP_LZ77_COMPRESSED`, 8 rooms), no
+  palette animation; a tank that was taken still shows under its green check;
+- a square that is only rock is left empty, because another room is often in that place.
+
+Some rooms take the place of others once something has happened (`sEventBasedConnections`). `rooms.json` has those
+changes and the page follows the game's events; the room Samus is in always shows.
+
+## The lists of places and rooms
 
 `tools/web-guide/gen_places.py ROM [ROM ...]` reads the rooms' data of a ROM (positions only, no game art or text) and
-writes `places.json`. It stops if the tanks of an area are not as many as the game's own table says, or if two ROMs
+writes `places.json` and `rooms.json` (tileset, position, size and properties of each room). It stops if the tanks of an area are not as many as the game's own table says, or if two ROMs
 differ: the European, American and Japanese ones give the same 86 tanks, 14 abilities, 10 bosses, 35 stations and 7
 elevators.
 

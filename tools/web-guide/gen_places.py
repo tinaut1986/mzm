@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Writes the web guide's list of places (platform/3ds/romfs/web/places.json) from a ROM's room data.
+"""Writes the web guide's lists of places (platform/3ds/romfs/web/places.json) and of rooms (rooms.json)
+from a ROM's room data.
 
 Only positions, room numbers and flags are written: no graphics and no text of the game.
 Every ROM region must give the same list; pass them all to check it.
@@ -13,7 +14,7 @@ import struct
 import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-OUT = os.path.join(ROOT, "platform", "3ds", "romfs", "web", "places.json")
+OUT = os.path.join(ROOT, "platform", "3ds", "romfs", "web")
 AREAS = ["Brinstar", "Kraid", "Norfair", "Ridley", "Tourian", "Crateria", "Chozodia"]
 REGIONS = {b"BMXP": "EU", b"BMXE": "US", b"BMXJ": "JP"}
 ENTRY_SIZE = 0x3C
@@ -87,6 +88,7 @@ class Rom:
         self.region = REGIONS[self.data[0xAC:0xB0]]
         self.rooms = region_addresses("port/generated/rooms_data_rom.c", self.region)
         self.sets = region_addresses("port/generated/spriteset_rom.c", self.region)
+        self.swaps = region_addresses("port/generated/hatch_data_rom.c", self.region)["sEventBasedConnections"]
         self.names = sprite_names()
 
     def u32(self, at):
@@ -220,16 +222,86 @@ def places(rom):
             "lifts": elevators()}
 
 
-def main():
-    paths = sys.argv[1:]
-    if not paths:
-        sys.exit(__doc__)
-    lists = [places(Rom(p)) for p in paths]
+SWAP_COUNT = 41        # sEventBasedConnections
+CHOZODIA = AREAS.index("Chozodia")
+DOOR_LEAVES_SHIP, DOOR_ENTERS_SHIP = 5, 6     # DoorType
+
+
+def doors(rom, area):
+    """(type, room, room it leads to, whether events can change that) of each door."""
+    count = int(re.search(r"s%sDoors\[(\d+)\]" % AREAS[area], read("include/data/rooms_data.h"))[1])
+    at = rom.rooms["s%sDoors" % AREAS[area]]
+    all_doors = [rom.data[at + i * 12:at + i * 12 + 12] for i in range(count)]
+    return [(d[0] & 15, d[1], all_doors[d[6]][1] if d[6] < count else None, bool(d[0] & 0x20)) for d in all_doors]
+
+
+def swaps(rom):
+    """[area, room, event, room]: once the event has happened the doors to the first room lead to the second.
+    In the order the game looks at them (ConnectionFindEventBasedDoor): the first whose event has happened wins."""
+    found = []
+    for i in reversed(range(SWAP_COUNT)):
+        area, door, event, to = rom.data[rom.swaps + i * 4:rom.swaps + i * 4 + 4]
+        all_doors = doors(rom, area)
+        if not all_doors[door][3]:
+            continue        # never looked at
+        entry = [area, all_doors[door][2], event, all_doors[to][1]]
+        if entry not in found and entry[1] != entry[3]:
+            found.append(entry)
+    return found
+
+
+def ship_rooms(rom):
+    """Chozodia's rooms with the mother ship's doors (gUseMotherShipDoors): from the doors that turn them on
+    and off, through every other door."""
+    ship, todo, all_doors = {}, [], doors(rom, CHOZODIA)
+    for kind, room, to, _ in all_doors:
+        if kind in (DOOR_LEAVES_SHIP, DOOR_ENTERS_SHIP):
+            todo += [(room, kind == DOOR_LEAVES_SHIP), (to, kind == DOOR_ENTERS_SHIP)]
+    links = [(room, to) for kind, room, to, _ in all_doors if kind in (2, 3, 4)]
+    links += [(a, b) for area, a, _, b in swaps(rom) if area == CHOZODIA]
+    while todo:
+        room, inside = todo.pop()
+        if room in ship:
+            assert ship[room] == inside, room
+            continue
+        ship[room] = inside
+        todo += [(to, inside) for here, to in links if here == room]
+    return {room for room, inside in ship.items() if inside}
+
+
+def rooms(rom):
+    """Of each room: tileset, map square, size in squares, the properties of backgrounds 0, 2 and 3 (BgProperty),
+    how background 3 scrolls, transparency, and whether it has the mother ship's doors."""
+    ship = ship_rooms(rom)
+    all_areas = []
+    for area, count in enumerate(room_counts()):
+        base = rom.rooms["s%sRoomEntries" % AREAS[area]]
+        found = []
+        for index in range(count):
+            e = rom.data[base + index * ENTRY_SIZE:base + (index + 1) * ENTRY_SIZE]
+            r = rom.room(area, index)
+            assert (r["w"] - 4) % 15 == 0 and (r["h"] - 4) % 10 == 0
+            found.append([e[0], e[0x35], e[0x36], (r["w"] - 4) // 15, (r["h"] - 4) // 10, e[1], e[3], e[4], e[0x1C], e[0x1D],
+                          int(area == CHOZODIA and index in ship)])
+        all_areas.append(found)
+    return {"rooms": all_areas, "swaps": swaps(rom)}
+
+
+def write(name, lists):
     assert all(l == lists[0] for l in lists), "the regions differ"
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    with open(OUT, "w", encoding="utf-8", newline="\n") as f:
+    path = os.path.join(OUT, name)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("{" + ",\n".join('"%s":%s' % (k, json.dumps(v, separators=(",", ":"))) for k, v in lists[0].items()) + "}\n")
-    print(", ".join("%s %d" % (k, len(v)) for k, v in lists[0].items()), "->", os.path.relpath(OUT, ROOT))
+    print(", ".join("%s %d" % (k, len(v)) for k, v in lists[0].items()), "->", os.path.relpath(path, ROOT))
+
+
+def main():
+    if not sys.argv[1:]:
+        sys.exit(__doc__)
+    roms = [Rom(p) for p in sys.argv[1:]]
+    os.makedirs(OUT, exist_ok=True)
+    write("places.json", [places(r) for r in roms])
+    write("rooms.json", [rooms(r) for r in roms])
 
 
 if __name__ == "__main__":

@@ -29,6 +29,7 @@ enum {
     WG_OUT_SIZE = 4096,      /* what one client has waiting to be sent */
     WG_IDLE_NAP_MS = 200,    /* nobody connected */
     WG_OPEN_NAP_MS = 50,     /* pages open, nothing to send */
+    WG_ALERT_MS = 300,       /* after an answer the next request is expected: naps stay short */
     WG_BUSY_NAP_MS = 10,     /* a file on its way: at most 4 KB per nap */
     WG_PING_MS = 15000,      /* a comment line, to notice a page that went away */
     WG_REQUEST_TIMEOUT_MS = 5000,
@@ -52,8 +53,8 @@ typedef struct {
     char out[WG_OUT_SIZE];
     unsigned outUsed, outSent;
     FILE* file;                            /* WG_SENDING: a file of the romfs */
-    WebGuidePiece pieces[WEB_GUIDE_PIECES]; /* WG_SENDING: pieces of memory */
-    uint8_t pieceCount, piece;
+    WebGuideAnswer answer;                 /* WG_SENDING: pieces of memory */
+    uint8_t piece;
     uint32_t pieceSent;                    /* of the current one */
     uint64_t since;                        /* the last progress, osGetTime() */
     uint64_t eventAt[WEB_GUIDE_EVENTS];
@@ -185,12 +186,10 @@ static void AnswerFile(WgClient* c, const char* name, const char* type) {
  * browser may keep the answer. */
 static const char kKeep[] = "private, max-age=2592000, immutable";
 
-static void AnswerMapGraphics(WgClient* c) {
-    WebGuideGame_MapGraphics(sData->work, c->pieces);
+static void AnswerPieces(WgClient* c) {
     long bytes = 0;
-    for (int i = 0; i < WEB_GUIDE_PIECES; ++i) bytes += (long)c->pieces[i].size;
+    for (unsigned i = 0; i < c->answer.count; ++i) bytes += (long)c->answer.pieces[i].size;
     AnswerCached(c, "200 OK", "application/octet-stream", kKeep, bytes, NULL);
-    c->pieceCount = WEB_GUIDE_PIECES;
     c->piece = 0;
     c->pieceSent = 0;
 }
@@ -211,11 +210,19 @@ static void Route(WgClient* c) {
         if (WebGuideGame_PlacesAllowed()) AnswerFile(c, "places.json", "application/json");
         else AnswerText(c, "403 Forbidden", "Not in hardcore mode.\n");
     } else if (!strcmp(path, "/map")) {
-        AnswerMapGraphics(c);
+        WebGuideGame_MapGraphics(sData->work, &c->answer);
+        AnswerPieces(c);
+    } else if (!strcmp(path, "/rooms.js")) {
+        AnswerFile(c, "rooms.js", "text/javascript; charset=utf-8");
+    } else if (!strcmp(path, "/rooms")) {
+        AnswerFile(c, "rooms.json", "application/json");
+    } else if (WebGuideGame_RoomGraphics(path, &c->answer)) {
+        AnswerPieces(c);
     } else if (!strcmp(path, "/events")) {
         Answer(c, "200 OK", "text/event-stream", -1, "retry: 2000\n\n");
         c->mode = WG_EVENTS;
     } else {
+        c->answer.count = 0;
         AnswerText(c, "404 Not Found", "Not found.\n");
     }
 }
@@ -231,8 +238,8 @@ static bool Refill(WgClient* c) {
             c->file = NULL;
         }
     }
-    while (c->piece < c->pieceCount && c->outUsed < WG_OUT_SIZE) {
-        const WebGuidePiece* piece = &c->pieces[c->piece];
+    while (c->piece < c->answer.count && c->outUsed < WG_OUT_SIZE) {
+        const WebGuidePiece* piece = &c->answer.pieces[c->piece];
         uint32_t n = piece->size - c->pieceSent;
         if (n > WG_OUT_SIZE - c->outUsed) n = WG_OUT_SIZE - c->outUsed;
         memcpy(c->out + c->outUsed, piece->data + c->pieceSent, n);
@@ -243,7 +250,7 @@ static bool Refill(WgClient* c) {
             c->pieceSent = 0;
         }
     }
-    return c->outSent < c->outUsed || c->file || c->piece < c->pieceCount;
+    return c->outSent < c->outUsed || c->file || c->piece < c->answer.count;
 }
 
 static void Events(WgClient* c, uint64_t now) {
@@ -357,7 +364,7 @@ static bool Accept(uint64_t now) {
 
 static void WebGuideMain(void* argument) {
     (void)argument;
-    uint64_t checkedAt = 0;
+    uint64_t checkedAt = 0, busyAt = 0;
     while (sRun) {
         const uint64_t now = osGetTime();
         if (now - checkedAt >= WG_LISTEN_RETRY_MS) {
@@ -381,7 +388,8 @@ static void WebGuideMain(void* argument) {
             open = true;
             busy |= Serve(c, now);
         }
-        if (open) nap = busy ? WG_BUSY_NAP_MS : WG_OPEN_NAP_MS;
+        if (busy) busyAt = now;
+        if (open) nap = now - busyAt < WG_ALERT_MS ? WG_BUSY_NAP_MS : WG_OPEN_NAP_MS;
         svcSleepThread((s64)nap * 1000000);
     }
     for (int i = 0; i < WG_CLIENTS; ++i) CloseClient(&sData->clients[i]);

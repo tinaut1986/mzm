@@ -26,6 +26,11 @@ button { font:inherit; color:inherit; background:none; border:0; padding:0; curs
 #tools { position:absolute; right:12px; top:12px; display:grid; gap:6px; }
 #tools button { width:44px; height:44px; border-radius:8px; background:#111628ee; border:1px solid var(--line); font-size:20px; text-align:center; }
 #tools button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); }
+#views { position:absolute; left:12px; top:12px; display:flex; border-radius:8px; overflow:hidden; background:#111628ee; border:1px solid var(--line); }
+#views button { min-height:44px; padding:4px 14px; color:var(--dim); }
+#views button[aria-pressed=true] { background:var(--raise); color:var(--accent); font-weight:600; }
+#views button:focus-visible { outline-offset:-3px; }
+#loading { position:absolute; left:12px; top:64px; padding:2px 10px; border-radius:6px; background:#111628ee; color:var(--dim); font-size:14px; }
 #card { position:absolute; left:12px; bottom:12px; max-width:calc(100% - 24px); padding:8px 14px; border-radius:8px; background:#111628f2; border:1px solid var(--line); }
 #card b { display:block; }
 #card span { color:var(--dim); font-size:14px; }
@@ -77,6 +82,8 @@ h2:first-child { margin-top:0; }
   <div id="areas"></div>
   <div id="view">
     <canvas id="map"></canvas>
+    <div id="views"><button id="viewMap"></button><button id="viewRooms"></button></div>
+    <div id="loading" role="status" hidden></div>
     <div id="tools">
       <button id="follow" aria-pressed="true">◎</button>
       <button id="in">+</button>
@@ -101,6 +108,7 @@ h2:first-child { margin-top:0; }
     <ul id="gear"></ul>
   </div>
 </aside>
+<script src="rooms.js"></script>
 <script src="game.js"></script>
 <script>
 "use strict";
@@ -121,9 +129,13 @@ const PAGE = {
   zoomOut: ["Zoom out", "Alejar", "Verkleinern", "Dézoomer", "Rimpicciolisci", "Afastar"],
   taken: ["Collected", "Recogido", "Eingesammelt", "Obtenu", "Raccolto", "Coletado"],
   beaten: ["Defeated", "Derrotado", "Besiegt", "Vaincu", "Sconfitto", "Derrotado"],
+  viewMap: ["Game map", "Mapa del juego", "Spielkarte", "Carte du jeu", "Mappa del gioco", "Mapa do jogo"],
+  viewRooms: ["Real rooms", "Salas reales", "Echte Räume", "Salles réelles", "Stanze reali", "Salas reais"],
+  loading: ["Loading rooms: ", "Cargando salas: ", "Räume werden geladen: ", "Chargement des salles : ", "Caricamento stanze: ", "Carregando salas: "],
   go: ["Go to the other end", "Ir al otro extremo", "Zum anderen Ende", "Aller à l'autre bout", "Vai all'altra estremità", "Ir para o outro lado"],
 };
-const SQUARE = 8, MIN_SCALE = 8, MAX_SCALE = 96;   // pixels of the game per square; pixels of the page per square
+const SQUARE = 8, MIN_SCALE = 8;                   // pixels of the game's map per square; pixels of the page per square
+const maxScale = () => real() ? Game.rooms.width * 4 : 96;
 
 let lang = Math.max(0, Game.langs.indexOf((navigator.language || "en").slice(0, 2)));
 let areas = [], things = [], state = null, playing = false, hide = true, samus = null, shown = null;
@@ -138,6 +150,9 @@ const plural = group => Game.text[group + "Many"][lang];
 let chosen = {};
 try { chosen = JSON.parse(localStorage.getItem(Game.storage)) || {}; } catch { /* a private window */ }
 function keep() { try { localStorage.setItem(Game.storage, JSON.stringify(chosen)); } catch { /* not kept */ } }
+const real = () => !!Game.rooms && chosen.view === "rooms"; // the real rooms, not the game's map
+/* How tall a square is on the page: the map's are square, the rooms' one screen of the game. */
+const tall = () => real() ? scale * Game.rooms.height / Game.rooms.width : scale;
 const spoil = () => allowed && (chosen.spoil ?? !hide);
 
 /* ---- pictures ---- */
@@ -169,20 +184,25 @@ const nameOf = e => e.to ? say("lift") + " " + areas[e.to.area] : say(e.name);
 
 /* ---- the map ---- */
 const canvas = $("map"), g = canvas.getContext("2d");
-const toScreen = (x, y) => [canvas.clientWidth / 2 + (x - centre.x) * scale, canvas.clientHeight / 2 + (y - centre.y) * scale];
-const toSquare = (px, py) => [(px - canvas.clientWidth / 2) / scale + centre.x, (py - canvas.clientHeight / 2) / scale + centre.y];
+const toScreen = (x, y) => [canvas.clientWidth / 2 + (x - centre.x) * scale, canvas.clientHeight / 2 + (y - centre.y) * tall()];
+const toSquare = (px, py) => [(px - canvas.clientWidth / 2) / scale + centre.x, (py - canvas.clientHeight / 2) / tall() + centre.y];
 
 /* Where each visible thing goes: those that share a square, side by side. */
 function layout() {
-  const squares = new Map();
+  const squares = new Map(), placed = [];
+  const side = Math.max(18, Math.min(45, Math.round(tall() * .72 / 9) * 9));
   for (const e of things) {
     if (e.area !== area || !visible(e)) continue;
+    const spot = real() && scale >= 72 && Game.rooms.spot(e);
+    if (spot) {                                    // over its block, which stays in sight when it is big enough
+      const [x, y] = toScreen(...spot), block = Game.rooms.block * scale;
+      placed.push({ e, x, y: block >= 16 ? y - (block + side) / 2 - 4 : y, side });
+      continue;
+    }
     const key = e.y * Game.size + e.x;
     if (!squares.has(key)) squares.set(key, []);
     squares.get(key).push(e);
   }
-  const placed = [];
-  const side = Math.max(18, Math.min(45, Math.round(scale * .72 / 9) * 9));
   for (const list of squares.values()) {
     const columns = Math.ceil(Math.sqrt(list.length)), each = list.length > 1 ? Math.max(14, side * .7) : side;
     list.forEach((e, i) => {
@@ -204,17 +224,22 @@ function draw() {
   g.setTransform(ratio, 0, 0, ratio, 0, 0);
   g.clearRect(0, 0, w, h);
   g.imageSmoothingEnabled = false;
-  const [x0, y0] = toScreen(0, 0), size = Game.size * scale;
+  const [x0, y0] = toScreen(0, 0), size = Game.size * scale, high = Game.size * tall();
   g.strokeStyle = "#141b33";
   g.lineWidth = 1;
   g.beginPath();
   for (let i = 0; i <= Game.size; ++i) {
-    const x = Math.round(x0 + i * scale) + .5, y = Math.round(y0 + i * scale) + .5;
-    g.moveTo(x, y0); g.lineTo(x, y0 + size);
+    const x = Math.round(x0 + i * scale) + .5, y = Math.round(y0 + i * tall()) + .5;
+    g.moveTo(x, y0); g.lineTo(x, y0 + high);
     g.moveTo(x0, y); g.lineTo(x0 + size, y);
   }
   g.stroke();
-  if (painted) g.drawImage(areaPicture, x0, y0, size, size);
+  if (painted) {
+    g.globalAlpha = real() ? .3 : 1;               // under the rooms, what has none to show yet
+    g.drawImage(areaPicture, x0, y0, size, high);
+    g.globalAlpha = 1;
+  }
+  if (real()) drawRooms(w, h, ratio);
   shown = layout();
   for (const { e, x, y, side } of shown) {
     const has = e.find && got(e);
@@ -233,7 +258,8 @@ function draw() {
     }
   }
   if (dot && samus && samus.area === area) {
-    const [x, y] = toScreen(dot.x, dot.y), r = Math.max(7, scale * .24);
+    /* In a real room, on Samus's body and not on the feet. */
+    const [x, y] = toScreen(dot.x, dot.y - (real() ? 16 / Game.rooms.height : 0)), r = Math.max(7, Math.min(real() ? 14 : 99, scale * .24));
     g.beginPath(); g.arc(x, y, r + 5, 0, 7); g.fillStyle = "#ff9a3c55"; g.fill();
     g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = "#ff9a3c"; g.fill();
     g.strokeStyle = "#fff"; g.lineWidth = 2; g.stroke();
@@ -245,6 +271,100 @@ function tick(x, y, side) {
   const s = side * .3;
   g.beginPath(); g.moveTo(x - s, y); g.lineTo(x - s * .2, y + s * .8); g.lineTo(x + s * 1.1, y - s * .9); g.stroke();
 }
+
+/* ---- the real rooms ---- */
+const LOADS = 2;                                   // at a time: the console has few connections
+const drawn = new Map();                           // "area/room": { sizes: its picture at 1, 1/2, 1/4..., empty } or "failed"
+const loading = new Set();
+let roomsReady = false, roomsAsked = null, roomVersion = null;
+
+/* The same picture at half the size each time, so that it can be seen small without noise. */
+function sizes({ width, height, pixels }) {
+  const list = [document.createElement("canvas")];
+  list[0].width = width;
+  list[0].height = height;
+  list[0].getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), width, height), 0, 0);
+  for (let i = 1; i < 5; ++i) {
+    const c = document.createElement("canvas"), last = list[i - 1];
+    c.width = width >> i;
+    c.height = height >> i;
+    c.getContext("2d").drawImage(last, 0, 0, last.width, last.height, 0, 0, c.width, c.height);
+    list.push(c);
+  }
+  return list;
+}
+const shows = (room, x, y) => spoil() || Game.seen(area, room.x + x, room.y + y);
+function* squaresOf(room) {
+  for (let y = 0; y < room.h; ++y) for (let x = 0; x < room.w; ++x) if (shows(room, x, y)) yield [x, y];
+}
+function roomList() {
+  return Game.rooms.list(area, state, samus && samus.area === area ? samus.room : null).filter(room => !squaresOf(room).next().done);
+}
+function drawRooms(w, h, ratio) {
+  const list = roomList(), { width, height } = Game.rooms;
+  /* The smallest copy that is not smaller than what the screen shows. */
+  let level = 0;
+  while (level < 4 && scale * ratio <= width >> level + 1) ++level;
+  const edge = v => Math.round(v * ratio) / ratio; // squares meet at whole pixels
+  g.imageSmoothingEnabled = scale * ratio < width;
+  for (const room of list) {
+    const picture = drawn.get(area + "/" + room.room);
+    if (!picture?.sizes) continue;
+    const from = picture.sizes[level], sw = width >> level, sh = height >> level;
+    for (const [x, y] of squaresOf(room)) {
+      if (picture.empty.has(y * room.w + x)) continue;
+      const [ax, ay] = toScreen(room.x + x, room.y + y).map(edge), [bx, by] = toScreen(room.x + x + 1, room.y + y + 1).map(edge);
+      if (bx < 0 || by < 0 || ax > w || ay > h) continue;
+      g.globalAlpha = 1;
+      g.fillStyle = "#070a14";
+      g.fillRect(ax, ay, bx - ax, by - ay);
+      if (!Game.seen(area, room.x + x, room.y + y)) g.globalAlpha = .6;
+      g.drawImage(from, x * sw, y * sh, sw, sh, ax, ay, bx - ax, by - ay);
+    }
+  }
+  g.globalAlpha = 1;
+  g.imageSmoothingEnabled = false;
+  fetchRooms(list);
+}
+/* Asks for the rooms that are missing, the nearest to the middle of the view first. */
+function fetchRooms(list) {
+  const missing = list.filter(room => !drawn.has(area + "/" + room.room));
+  $("loading").hidden = !real() || (roomsReady && !missing.length);
+  $("loading").textContent = say("loading") + (roomsReady ? list.length - missing.length + "/" + list.length : "…");
+  if (!real()) return;
+  if (!roomsReady) { loadRooms(); return; }
+  const far = r => Math.hypot(Math.max(r.x - centre.x, 0, centre.x - r.x - r.w), Math.max(r.y - centre.y, 0, centre.y - r.y - r.h));
+  const next = missing.filter(room => !loading.has(area + "/" + room.room)).sort((a, b) => far(a) - far(b));
+  while (loading.size < LOADS && next.length) loadRoom(area, next.shift());
+}
+async function loadRoom(at, room) {
+  const key = at + "/" + room.room;
+  loading.add(key);
+  try {
+    const picture = await Game.rooms.picture(at, room);
+    if (at === area) drawn.set(key, { sizes: sizes(picture), empty: picture.empty });
+  } catch {
+    drawn.set(key, "failed");
+    setTimeout(() => { if (drawn.get(key) === "failed") { drawn.delete(key); redraw(); } }, 5000);
+  }
+  loading.delete(key);
+  redraw();
+  if (real()) fetchRooms(roomList());              // at once: a page in the background draws rarely
+}
+async function loadRooms() {
+  if (roomVersion === null || roomsAsked === roomVersion) return;
+  roomsAsked = roomVersion;
+  try { await Game.rooms.load(roomVersion); roomsReady = true; drawn.clear(); redraw(); } catch { roomsAsked = null; setTimeout(redraw, 3000); }
+}
+function setView(view) {
+  chosen.view = view;
+  keep();
+  zoom(1);                                         // inside this view's limits
+  $("loading").hidden = true;
+  redraw();
+  panel();
+}
+
 const redraw = () => { if (!frame) frame = requestAnimationFrame(draw); };
 
 function repaint() {
@@ -259,9 +379,9 @@ function clampCentre() {
 }
 function zoom(factor, px = canvas.clientWidth / 2, py = canvas.clientHeight / 2) {
   const [x, y] = toSquare(px, py);
-  scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * factor));
+  scale = Math.min(maxScale(), Math.max(MIN_SCALE, scale * factor));
   centre.x = x - (px - canvas.clientWidth / 2) / scale;
-  centre.y = y - (py - canvas.clientHeight / 2) / scale;
+  centre.y = y - (py - canvas.clientHeight / 2) / tall();
   clampCentre();
   redraw();
 }
@@ -271,7 +391,8 @@ function fit() {
   const box = Game.extent(area);
   if (!box || !canvas.clientWidth) return;
   const [x0, y0, x1, y1] = box;
-  scale = Math.min(48, Math.max(MIN_SCALE, Math.min(canvas.clientWidth / (x1 - x0 + 1), canvas.clientHeight / (y1 - y0 + 1))));
+  const ratio = tall() / scale;
+  scale = Math.min(48 / ratio, Math.max(MIN_SCALE, Math.min(canvas.clientWidth / (x1 - x0 + 1), canvas.clientHeight / (y1 - y0 + 1) / ratio)));
   centre = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
 }
 function setFollow(on) {
@@ -284,7 +405,7 @@ function setFollow(on) {
   }
 }
 function setArea(to) {
-  if (to !== area) { area = to; select(null); fit(); }
+  if (to !== area) { area = to; drawn.clear(); select(null); if (!(follow && real())) fit(); }
   repaint();
   panel();
 }
@@ -333,8 +454,9 @@ function select(e) {
 function look(e) {
   select(e);
   if (!e) return;
-  scale = Math.max(scale, 36);
-  centre = { x: e.x + .5, y: e.y + .5 };
+  scale = Math.max(scale, real() ? Game.rooms.width : 36);
+  const spot = real() && Game.rooms.spot(e);
+  centre = spot ? { x: spot[0], y: spot[1] } : { x: e.x + .5, y: e.y + .5 };
   panel();
   redraw();
 }
@@ -358,6 +480,8 @@ function panel() {
   $("hardcore").hidden = allowed;
   $("hardcore").textContent = say("hardcore");
   for (const [id, key] of [["follow", "follow"], ["in", "zoomIn"], ["out", "zoomOut"]]) $(id).title = $(id).ariaLabel = say(key);
+  $("views").hidden = !Game.rooms;
+  for (const [id, on] of [["viewMap", !real()], ["viewRooms", real()]]) { $(id).textContent = say(id); $(id).setAttribute("aria-pressed", on); }
 
   $("sum").hidden = !state;
   $("counters").textContent = "";
@@ -457,7 +581,7 @@ canvas.onpointermove = ev => {
   moved += Math.abs(dx) + Math.abs(dy);
   if (moved > 6 && follow) setFollow(false);
   centre.x -= dx / scale / fingers.size;
-  centre.y -= dy / scale / fingers.size;
+  centre.y -= dy / tall() / fingers.size;
   if (fingers.size === 2) {
     const [a, b] = [...fingers.values()], now = Math.hypot(a[0] - b[0], a[1] - b[1]);
     if (spread) zoom(now / spread, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
@@ -473,6 +597,8 @@ canvas.onpointerup = canvas.onpointercancel = ev => {
 };
 canvas.addEventListener("wheel", ev => { ev.preventDefault(); zoom(Math.exp(-ev.deltaY / 400), ev.offsetX, ev.offsetY); }, { passive: false });
 const hit = (px, py) => shown?.findLast(m => Math.max(Math.abs(px - m.x), Math.abs(py - m.y)) <= Math.max(22, m.side) / 2 + 3)?.e ?? null;
+$("viewMap").onclick = () => setView("map");
+$("viewRooms").onclick = () => setView("rooms");
 $("in").onclick = () => zoom(1.4);
 $("out").onclick = () => zoom(1 / 1.4);
 $("follow").onclick = () => setFollow(!follow);
@@ -483,6 +609,7 @@ new ResizeObserver(redraw).observe(canvas);
 /* ---- the console ---- */
 let asked = null, listAsked = false;
 async function load(version) {
+  if (roomVersion !== version) { roomVersion = version; roomsReady = false; }
   if (asked === version) return;
   asked = version;
   try { await Game.loadMap("map?v=" + encodeURIComponent(version)); fit(); if (follow && dot) centre = { ...dot }; repaint(); } catch { asked = null; setTimeout(load, 3000, version); }
