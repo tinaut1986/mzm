@@ -46,6 +46,7 @@ extern void PlayCurrentMusicTrack(void);
  * port/port_constructor_init.c): pure assignments, safe to repeat. */
 extern void PortGen_All_Init(void);
 extern void Port_InitConstructorPointers(void);
+extern void Port_RestoreInGameCutsceneFunction(void);
 
 /* Bounds of the decompilation's scattered .data/.bss, bracketed by
  * ewram_symbols.ld. Linker symbols: take their addresses, never their
@@ -747,6 +748,7 @@ static void Ss4Load(FILE* f, const SsHeader* h, uint32_t id) {
         else { SsGetName(&c, false, r.target, sizeof(r.target)); r.targetOff = SsGetU32(&c); }
         if (!PortStatePtrs_Apply(&r)) ++dropped;
     }
+    Port_RestoreInGameCutsceneFunction();
     free(buf);
     (void)dropped;
 
