@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Web guide</title>
+<link rel="icon" href="data:,">
+<style>
+:root { --bg:#0a0d1a; --panel:#111628; --raise:#1b2340; --line:#2c3760; --ink:#eef1ff; --dim:#9fabd0; --accent:#ff9a3c; --good:#5fe39a; --bad:#ff7d86; }
+* { box-sizing:border-box; }
+html, body { height:100%; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.4 system-ui,sans-serif; display:grid; grid-template-columns:minmax(0,1fr) 384px; }
+button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer; text-align:left; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+[hidden] { display:none !important; }
+#stage { display:grid; grid-template-rows:auto minmax(0,1fr); min-height:0; min-width:0; }
+#areas { display:flex; overflow-x:auto; border-bottom:1px solid var(--line); background:var(--panel); }
+#areas button { flex:1 0 auto; min-height:52px; padding:6px 14px; border-bottom:3px solid transparent; color:var(--dim); text-align:center; line-height:1.2; }
+#areas small { display:block; font-size:13px; font-variant-numeric:tabular-nums; }
+#areas button[aria-pressed=true] { color:var(--ink); border-color:var(--accent); background:var(--raise); }
+#areas button.here::before { content:""; display:inline-block; width:8px; height:8px; margin-right:6px; border-radius:4px; background:var(--accent); }
+#view { position:relative; overflow:hidden; background-color:#070a14; }
+#map { position:absolute; inset:0; width:100%; height:100%; touch-action:none; cursor:grab; }
+#map.drag { cursor:grabbing; }
+#tools { position:absolute; right:12px; top:12px; display:grid; gap:6px; }
+#tools button { width:44px; height:44px; border-radius:8px; background:#111628ee; border:1px solid var(--line); font-size:20px; text-align:center; }
+#tools button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); }
+#card { position:absolute; left:12px; bottom:12px; max-width:calc(100% - 24px); padding:8px 14px; border-radius:8px; background:#111628f2; border:1px solid var(--line); }
+#card b { display:block; }
+#card span { color:var(--dim); font-size:14px; }
+#card button { min-height:40px; color:var(--accent); font-weight:600; }
+aside { background:var(--panel); border-left:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
+header { padding:12px 16px; border-bottom:1px solid var(--line); }
+#status { color:var(--dim); font-size:14px; }
+#status.live { color:var(--good); }
+#status.lost { color:var(--bad); }
+#sum { display:flex; align-items:baseline; gap:12px; font-variant-numeric:tabular-nums; }
+#percent { font-size:40px; line-height:1.15; font-weight:700; }
+#clock { color:var(--dim); }
+#counters { display:flex; flex-wrap:wrap; gap:4px 16px; font-variant-numeric:tabular-nums; }
+#counters span { display:flex; align-items:center; gap:6px; }
+#body { overflow:auto; flex:1; padding:12px 16px 24px; }
+.icon { width:27px; height:27px; flex:none; image-rendering:pixelated; }
+.small { width:18px; height:18px; }
+h2 { font-size:16px; margin:18px 0 6px; }
+h2:first-child { margin-top:0; }
+.option { display:flex; align-items:center; gap:10px; min-height:44px; cursor:pointer; }
+.option input { width:20px; height:20px; accent-color:var(--accent); }
+.group { display:flex; align-items:center; gap:10px; width:100%; min-height:44px; padding:4px 8px; border-radius:6px; font-weight:600; }
+.group small { margin-left:auto; color:var(--dim); font-weight:400; font-variant-numeric:tabular-nums; }
+.group::after { content:"▸"; color:var(--dim); }
+.group[aria-expanded=true]::after { content:"▾"; }
+.group:hover, .row:hover { background:var(--raise); }
+.row { display:flex; align-items:center; gap:10px; width:100%; min-height:44px; padding:4px 8px 4px 20px; border-radius:6px; }
+.row[aria-current=true] { background:var(--raise); box-shadow:inset 3px 0 var(--accent); }
+.row span { min-width:0; }
+.row small { display:block; color:var(--dim); font-size:14px; }
+.row.got .name { color:var(--dim); text-decoration:line-through; }
+.tick { margin-left:auto; color:var(--good); font-weight:700; }
+#gear { display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; margin:0; padding:0; list-style:none; }
+#gear li { color:var(--dim); }
+#gear li.own { color:var(--ink); }
+#gear li.own::before { content:"✓ "; color:var(--good); }
+#gear li.off::before { color:var(--dim); }
+.note { color:var(--dim); }
+@media (max-width:820px) {
+  body { grid-template-columns:minmax(0,1fr); grid-template-rows:56% minmax(0,1fr); }
+  aside { border-left:0; border-top:1px solid var(--line); }
+  #body, aside { overflow:auto; }
+  #body { overflow:visible; flex:none; }
+}
+</style>
+</head>
+<body>
+<main id="stage">
+  <div id="areas"></div>
+  <div id="view">
+    <canvas id="map"></canvas>
+    <div id="tools">
+      <button id="follow" aria-pressed="true">◎</button>
+      <button id="in">+</button>
+      <button id="out">−</button>
+    </div>
+    <div id="card" hidden></div>
+  </div>
+</main>
+<aside>
+  <header>
+    <div id="status"></div>
+    <div id="sum" hidden><span id="percent"></span><span id="clock"></span></div>
+    <div id="counters"></div>
+  </header>
+  <div id="body">
+    <label class="option"><input type="checkbox" id="spoil"><span id="spoilText"></span></label>
+    <label class="option"><input type="checkbox" id="hideTaken"><span id="hideText"></span></label>
+    <p class="note" id="hardcore" hidden></p>
+    <h2 id="listTitle"></h2>
+    <div id="list"></div>
+    <h2 id="gearTitle"></h2>
+    <ul id="gear"></ul>
+  </div>
+</aside>
+<script src="game.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const PAGE = {
+  waiting: ["Connecting to the console…", "Conectando con la consola…", "Verbinde mit der Konsole…", "Connexion à la console…", "Connessione alla console…", "Conectando ao console…"],
+  live: ["Live from the console", "En directo desde la consola", "Live von der Konsole", "En direct de la console", "In diretta dalla console", "Ao vivo do console"],
+  idle: ["Connected. Load a game to see it here.", "Conectado. Carga una partida para verla aquí.", "Verbunden. Lade einen Spielstand, um ihn hier zu sehen.", "Connecté. Chargez une partie pour la voir ici.", "Connesso. Carica una partita per vederla qui.", "Conectado. Carregue um jogo para vê-lo aqui."],
+  lost: ["Connection lost, trying again…", "Conexión perdida, reintentando…", "Verbindung verloren, neuer Versuch…", "Connexion perdue, nouvel essai…", "Connessione persa, nuovo tentativo…", "Conexão perdida, tentando de novo…"],
+  spoil: ["Show what I have not found", "Mostrar lo que me falta", "Zeigen, was mir fehlt", "Montrer ce qui me manque", "Mostra ciò che mi manca", "Mostrar o que me falta"],
+  hide: ["Hide what I already have", "Ocultar lo que ya tengo", "Verbergen, was ich habe", "Masquer ce que j'ai déjà", "Nascondi ciò che ho già", "Ocultar o que já tenho"],
+  hardcore: ["RetroAchievements hardcore mode is on: only what you have visited is shown.", "El modo hardcore de RetroAchievements está activado: solo se muestra lo que has visitado.", "Der Hardcore-Modus von RetroAchievements ist an: Es wird nur gezeigt, was du besucht hast.", "Le mode hardcore de RetroAchievements est actif : seul ce que vous avez visité est montré.", "La modalità hardcore di RetroAchievements è attiva: si vede solo ciò che hai visitato.", "O modo hardcore do RetroAchievements está ativo: só aparece o que você visitou."],
+  gear: ["Equipment", "Equipo", "Ausrüstung", "Équipement", "Equipaggiamento", "Equipamento"],
+  off: ["off", "desactivado", "aus", "désactivé", "disattivato", "desativado"],
+  none: ["Nothing found here yet.", "Aún no has encontrado nada aquí.", "Hier noch nichts gefunden.", "Rien trouvé ici pour l'instant.", "Ancora niente trovato qui.", "Nada encontrado aqui ainda."],
+  follow: ["Follow Samus", "Seguir a Samus", "Samus folgen", "Suivre Samus", "Segui Samus", "Seguir a Samus"],
+  zoomIn: ["Zoom in", "Acercar", "Vergrößern", "Zoomer", "Ingrandisci", "Aproximar"],
+  zoomOut: ["Zoom out", "Alejar", "Verkleinern", "Dézoomer", "Rimpicciolisci", "Afastar"],
+  taken: ["Collected", "Recogido", "Eingesammelt", "Obtenu", "Raccolto", "Coletado"],
+  beaten: ["Defeated", "Derrotado", "Besiegt", "Vaincu", "Sconfitto", "Derrotado"],
+  go: ["Go to the other end", "Ir al otro extremo", "Zum anderen Ende", "Aller à l'autre bout", "Vai all'altra estremità", "Ir para o outro lado"],
+};
+const SQUARE = 8, MIN_SCALE = 8, MAX_SCALE = 96;   // pixels of the game per square; pixels of the page per square
+
+let lang = Math.max(0, Game.langs.indexOf((navigator.language || "en").slice(0, 2)));
+let areas = [], things = [], state = null, playing = false, samus = null, shown = null;
+let area = 0, follow = true, connection = "waiting", allowed = true;
+let scale = 24, centre = { x: 16, y: 10 };         // the square in the middle of the view
+let selected = null, dot = null, painted = false, frame = 0;
+const open = new Set(Game.groups.slice(0, 6));
+const say = key => (PAGE[key] || Game.text[key] || [key])[lang];
+const plural = group => Game.text[group + "Many"][lang];
+
+/* ---- what the person chose, kept in the browser ---- */
+let chosen = {};
+try { chosen = JSON.parse(localStorage.getItem(Game.storage)) || {}; } catch { /* a private window */ }
+function keep() { try { localStorage.setItem(Game.storage, JSON.stringify(chosen)); } catch { /* not kept */ } }
+const spoil = () => allowed && (chosen.spoil ?? !(state && state.hide));
+
+/* ---- pictures ---- */
+const pictures = {};
+for (const [name, rows] of Object.entries(Game.icons)) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 9;
+  const g = c.getContext("2d");
+  rows.forEach((row, y) => [...row].forEach((k, x) => { if (k !== ".") { g.fillStyle = Game.colours[k]; g.fillRect(x, y, 1, 1); } }));
+  pictures[name] = c;
+}
+function icon(name, small) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 9;
+  c.className = small ? "icon small" : "icon";
+  c.getContext("2d").drawImage(pictures[name], 0, 0);
+  return c;
+}
+const areaPicture = document.createElement("canvas");
+areaPicture.width = areaPicture.height = Game.size * SQUARE;
+
+/* ---- what shows ---- */
+const got = e => Game.taken(e, state);
+function visible(e) {
+  if (e.find) return got(e) ? !chosen.hideTaken : spoil();
+  return spoil() || Game.seen(e.area, e.x, e.y);
+}
+const nameOf = e => e.to ? say("lift") + " " + areas[e.to.area] : say(e.name);
+
+/* ---- the map ---- */
+const canvas = $("map"), g = canvas.getContext("2d");
+const toScreen = (x, y) => [canvas.clientWidth / 2 + (x - centre.x) * scale, canvas.clientHeight / 2 + (y - centre.y) * scale];
+const toSquare = (px, py) => [(px - canvas.clientWidth / 2) / scale + centre.x, (py - canvas.clientHeight / 2) / scale + centre.y];
+
+/* Where each visible thing goes: those that share a square, side by side. */
+function layout() {
+  const squares = new Map();
+  for (const e of things) {
+    if (e.area !== area || !visible(e)) continue;
+    const key = e.y * Game.size + e.x;
+    if (!squares.has(key)) squares.set(key, []);
+    squares.get(key).push(e);
+  }
+  const placed = [];
+  const side = Math.max(18, Math.min(45, Math.round(scale * .72 / 9) * 9));
+  for (const list of squares.values()) {
+    const columns = Math.ceil(Math.sqrt(list.length)), each = list.length > 1 ? Math.max(14, side * .7) : side;
+    list.forEach((e, i) => {
+      const row = Math.floor(i / columns), rows = Math.ceil(list.length / columns);
+      const [x, y] = toScreen(e.x + .5, e.y + .5);
+      placed.push({ e, x: x + (i % columns - (columns - 1) / 2) * each, y: y + (row - (rows - 1) / 2) * each, side: each });
+    });
+  }
+  return placed;
+}
+
+function draw() {
+  frame = 0;
+  const ratio = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
+    canvas.width = Math.round(w * ratio);
+    canvas.height = Math.round(h * ratio);
+  }
+  g.setTransform(ratio, 0, 0, ratio, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.imageSmoothingEnabled = false;
+  const [x0, y0] = toScreen(0, 0), size = Game.size * scale;
+  g.strokeStyle = "#141b33";
+  g.lineWidth = 1;
+  g.beginPath();
+  for (let i = 0; i <= Game.size; ++i) {
+    const x = Math.round(x0 + i * scale) + .5, y = Math.round(y0 + i * scale) + .5;
+    g.moveTo(x, y0); g.lineTo(x, y0 + size);
+    g.moveTo(x0, y); g.lineTo(x0 + size, y);
+  }
+  g.stroke();
+  if (painted) g.drawImage(areaPicture, x0, y0, size, size);
+  shown = layout();
+  for (const { e, x, y, side } of shown) {
+    const has = e.find && got(e);
+    g.globalAlpha = has ? .55 : 1;
+    g.fillStyle = "#070a14";
+    g.fillRect(x - side / 2 - 2, y - side / 2 - 2, side + 4, side + 4);
+    g.drawImage(pictures[e.icon], x - side / 2, y - side / 2, side, side);
+    g.globalAlpha = 1;
+    if (has) {
+      g.strokeStyle = "#070a14"; g.lineWidth = 6; tick(x, y, side);
+      g.strokeStyle = "#5fe39a"; g.lineWidth = 3; tick(x, y, side);
+    }
+    if (e === selected) {
+      g.strokeStyle = "#ff9a3c"; g.lineWidth = 3;
+      g.strokeRect(x - side / 2 - 5, y - side / 2 - 5, side + 10, side + 10);
+    }
+  }
+  if (dot && samus && samus.area === area) {
+    const [x, y] = toScreen(dot.x, dot.y), r = Math.max(7, scale * .24);
+    g.beginPath(); g.arc(x, y, r + 5, 0, 7); g.fillStyle = "#ff9a3c55"; g.fill();
+    g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = "#ff9a3c"; g.fill();
+    g.strokeStyle = "#fff"; g.lineWidth = 2; g.stroke();
+    g.beginPath(); g.ellipse(x, y - r * .05, r * .62, r * .34, 0, 0, 7); g.fillStyle = "#0a5c3c"; g.fill();
+    g.beginPath(); g.ellipse(x, y - r * .1, r * .5, r * .22, 0, 0, 7); g.fillStyle = "#5fe39a"; g.fill();
+  }
+}
+function tick(x, y, side) {
+  const s = side * .3;
+  g.beginPath(); g.moveTo(x - s, y); g.lineTo(x - s * .2, y + s * .8); g.lineTo(x + s * 1.1, y - s * .9); g.stroke();
+}
+const redraw = () => { if (!frame) frame = requestAnimationFrame(draw); };
+
+function repaint() {
+  painted = false;
+  try { Game.paint(areaPicture.getContext("2d"), area, state, spoil()); painted = true; } catch { /* the graphics are not here yet */ }
+  redraw();
+}
+
+function clampCentre() {
+  centre.x = Math.min(Game.size, Math.max(0, centre.x));
+  centre.y = Math.min(Game.size, Math.max(0, centre.y));
+}
+function zoom(factor, px = canvas.clientWidth / 2, py = canvas.clientHeight / 2) {
+  const [x, y] = toSquare(px, py);
+  scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * factor));
+  centre.x = x - (px - canvas.clientWidth / 2) / scale;
+  centre.y = y - (py - canvas.clientHeight / 2) / scale;
+  clampCentre();
+  redraw();
+}
+
+/* The part of the area that has a map, whole on the view. */
+function fit() {
+  const box = Game.extent(area);
+  if (!box || !canvas.clientWidth) return;
+  const [x0, y0, x1, y1] = box;
+  scale = Math.min(48, Math.max(MIN_SCALE, Math.min(canvas.clientWidth / (x1 - x0 + 1), canvas.clientHeight / (y1 - y0 + 1))));
+  centre = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+}
+function setFollow(on) {
+  follow = on;
+  $("follow").setAttribute("aria-pressed", on);
+  if (on && samus) {
+    if (samus.area !== area) setArea(samus.area);
+    if (dot) centre = { ...dot };
+    redraw();
+  }
+}
+function setArea(to) {
+  if (to !== area) { area = to; select(null); fit(); }
+  repaint();
+  panel();
+}
+
+/* Samus slides to each new position; a change of area or room far away is a jump. */
+let slide = 0;
+function moveTo(x, y, jump) {
+  cancelAnimationFrame(slide);
+  const from = dot, start = performance.now();
+  const far = !from || jump || Math.hypot(x - from.x, y - from.y) > 2 || matchMedia("(prefers-reduced-motion:reduce)").matches;
+  const step = now => {
+    const t = far ? 1 : Math.min(1, (now - start) / 250);
+    dot = far ? { x, y } : { x: from.x + (x - from.x) * t, y: from.y + (y - from.y) * t };
+    if (follow) centre = { ...dot };
+    redraw();
+    if (t < 1) slide = requestAnimationFrame(step);
+  };
+  step(start);
+}
+
+/* ---- the panel ---- */
+function select(e) {
+  selected = e;
+  const card = $("card");
+  card.hidden = !e;
+  card.textContent = "";
+  if (e) {
+    const title = document.createElement("b"), line = document.createElement("span");
+    title.textContent = nameOf(e);
+    line.textContent = [areas[e.area], e.note && say(e.note), e.find && got(e) && say(e.group === "boss" ? "beaten" : "taken")].filter(Boolean).join(" · ");
+    card.append(title, line);
+    if (e.to) {
+      const go = document.createElement("button");
+      go.textContent = say("go");
+      go.onclick = () => {
+        const end = things.find(o => o.to && o.area === e.to.area && o.x === e.to.x && o.y === e.to.y && o.to.area === e.area);
+        setFollow(false);
+        setArea(e.to.area);
+        look(end);
+      };
+      card.append(document.createElement("br"), go);
+    }
+  }
+  redraw();
+}
+function look(e) {
+  select(e);
+  if (!e) return;
+  scale = Math.max(scale, 36);
+  centre = { x: e.x + .5, y: e.y + .5 };
+  panel();
+  redraw();
+}
+
+function count(list) {
+  const have = list.filter(got).length;
+  return spoil() ? have + "/" + list.length : String(have);
+}
+
+function panel() {
+  document.documentElement.lang = Game.langs[lang];
+  document.title = Game.title;
+  const live = connection === "live" ? (playing ? "live" : "idle") : connection;
+  $("status").textContent = say(live);
+  $("status").className = live === "live" ? "live" : live === "lost" ? "lost" : "";
+  $("spoilText").textContent = say("spoil");
+  $("hideText").textContent = say("hide");
+  $("spoil").checked = spoil();
+  $("spoil").disabled = !allowed;
+  $("hideTaken").checked = !!chosen.hideTaken;
+  $("hardcore").hidden = allowed;
+  $("hardcore").textContent = say("hardcore");
+  for (const [id, key] of [["follow", "follow"], ["in", "zoomIn"], ["out", "zoomOut"]]) $(id).title = $(id).ariaLabel = say(key);
+
+  $("sum").hidden = !state;
+  $("counters").textContent = "";
+  if (state) {
+    $("percent").textContent = Game.percent(state) + " %";
+    $("clock").textContent = state.time[0] + ":" + String(state.time[1]).padStart(2, "0") + " · " + say(Game.difficulty(state));
+    for (const [kind, [now, max]] of Game.counters(state)) {
+      const s = document.createElement("span");
+      s.title = plural(kind);
+      s.append(icon(kind, true), now + "/" + max);
+      $("counters").append(s);
+    }
+  }
+
+  /* The buttons are reused, so the focus stays where it was. */
+  const tabs = $("areas");
+  while (tabs.children.length < areas.length) {
+    const i = tabs.children.length, b = document.createElement("button");
+    b.append(document.createElement("span"), document.createElement("small"));
+    b.onclick = () => { setFollow(false); setArea(i); };
+    tabs.append(b);
+  }
+  areas.forEach((name, i) => {
+    const b = tabs.children[i];
+    b.children[0].textContent = name;
+    b.children[1].textContent = !allowed ? "" : count(things.filter(e => e.area === i && e.find && e.group !== "boss"));
+    b.setAttribute("aria-pressed", i === area);
+    b.className = samus && samus.area === i ? "here" : "";
+  });
+
+  const focused = document.activeElement && document.activeElement.dataset.key;
+  const list = $("list");
+  list.textContent = "";
+  $("listTitle").textContent = areas[area] || "";
+  $("listTitle").hidden = $("spoil").parentNode.hidden = $("hideTaken").parentNode.hidden = !allowed;
+  for (const group of Game.groups) {
+    const all = things.filter(e => e.area === area && e.group === group), some = all.filter(visible);
+    if (!all.length || (!some.length && !(all[0].find && spoil()))) continue;
+    const head = document.createElement("button"), number = document.createElement("small");
+    head.className = "group";
+    head.dataset.key = "g" + group;
+    head.setAttribute("aria-expanded", open.has(group));
+    number.textContent = all[0].find ? count(all) : some.length;
+    head.append(icon(all[0].icon), plural(group), number);
+    head.onclick = () => { open.has(group) ? open.delete(group) : open.add(group); panel(); };
+    list.append(head);
+    if (!open.has(group)) continue;
+    some.sort((a, b) => (a.find && got(a)) - (b.find && got(b)) || a.id - b.id);
+    for (const e of some) {
+      const row = document.createElement("button"), text = document.createElement("span"), name = document.createElement("span");
+      row.className = e.find && got(e) ? "row got" : "row";
+      row.dataset.key = "e" + e.id;
+      row.setAttribute("aria-current", e === selected);
+      name.className = "name";
+      name.textContent = nameOf(e);
+      text.append(name);
+      if (e.note) { const note = document.createElement("small"); note.textContent = say(e.note); text.append(note); }
+      row.append(text);
+      if (e.find && got(e)) { const t = document.createElement("span"); t.className = "tick"; t.textContent = "✓"; t.ariaLabel = say(e.group === "boss" ? "beaten" : "taken"); row.append(t); }
+      row.onclick = () => { setFollow(false); look(e); };
+      list.append(row);
+    }
+  }
+  if (allowed && !list.children.length) { const p = document.createElement("p"); p.className = "note"; p.textContent = say("none"); list.append(p); }
+  if (focused) list.querySelector('[data-key="' + focused + '"]')?.focus({ preventScroll: true });
+
+  $("gearTitle").textContent = say("gear");
+  $("gearTitle").hidden = $("gear").hidden = !state;
+  $("gear").textContent = "";
+  if (state) for (const [name, own, on] of Game.equipment(state)) {
+    if (!own && !spoil()) continue;
+    const li = document.createElement("li");
+    li.className = own ? on ? "own" : "own off" : "";
+    li.textContent = say(name) + (own && !on ? " (" + say("off") + ")" : "");
+    $("gear").append(li);
+  }
+}
+
+/* ---- the hand ---- */
+const fingers = new Map();
+let moved = 0, spread = 0;
+canvas.onpointerdown = ev => {
+  canvas.setPointerCapture(ev.pointerId);
+  fingers.set(ev.pointerId, [ev.offsetX, ev.offsetY]);
+  if (fingers.size === 1) moved = 0;
+  spread = 0;
+  canvas.classList.add("drag");
+};
+canvas.onpointermove = ev => {
+  const last = fingers.get(ev.pointerId);
+  if (!last) {
+    canvas.style.cursor = hit(ev.offsetX, ev.offsetY) ? "pointer" : "";
+    return;
+  }
+  const dx = ev.offsetX - last[0], dy = ev.offsetY - last[1];
+  fingers.set(ev.pointerId, [ev.offsetX, ev.offsetY]);
+  moved += Math.abs(dx) + Math.abs(dy);
+  if (moved > 6 && follow) setFollow(false);
+  centre.x -= dx / scale / fingers.size;
+  centre.y -= dy / scale / fingers.size;
+  if (fingers.size === 2) {
+    const [a, b] = [...fingers.values()], now = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (spread) zoom(now / spread, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    spread = now;
+  }
+  clampCentre();
+  redraw();
+};
+canvas.onpointerup = canvas.onpointercancel = ev => {
+  if (fingers.delete(ev.pointerId) && ev.type === "pointerup" && moved <= 6) { select(hit(ev.offsetX, ev.offsetY)); panel(); }
+  spread = 0;
+  if (!fingers.size) canvas.classList.remove("drag");
+};
+canvas.addEventListener("wheel", ev => { ev.preventDefault(); zoom(Math.exp(-ev.deltaY / 400), ev.offsetX, ev.offsetY); }, { passive: false });
+const hit = (px, py) => shown?.findLast(m => Math.max(Math.abs(px - m.x), Math.abs(py - m.y)) <= Math.max(22, m.side) / 2 + 3)?.e ?? null;
+$("in").onclick = () => zoom(1.4);
+$("out").onclick = () => zoom(1 / 1.4);
+$("follow").onclick = () => setFollow(!follow);
+$("spoil").onchange = ev => { chosen.spoil = ev.target.checked; keep(); repaint(); panel(); };
+$("hideTaken").onchange = ev => { chosen.hideTaken = ev.target.checked; keep(); redraw(); panel(); };
+new ResizeObserver(redraw).observe(canvas);
+
+/* ---- the console ---- */
+let asked = null, listAsked = false;
+async function load(version) {
+  if (asked === version) return;
+  asked = version;
+  try { await Game.loadMap("map?v=" + encodeURIComponent(version)); fit(); if (follow && dot) centre = { ...dot }; repaint(); } catch { asked = null; setTimeout(load, 3000, version); }
+}
+async function loadPlaces() {
+  if (listAsked || !allowed) return;
+  listAsked = true;
+  try {
+    const answer = await fetch("places");
+    if (!answer.ok) throw new Error("places " + answer.status);
+    const places = await answer.json();
+    areas = places.areas;
+    things = Game.entries(places);
+  } catch { listAsked = false; setTimeout(loadPlaces, 3000); }
+  repaint();
+  panel();
+}
+function rules(message) {
+  lang = Game.langOf(message.lang);
+  allowed = message.places === 1;
+  if (!allowed) { things = []; listAsked = false; }
+  loadPlaces();
+}
+
+const source = new EventSource("events");
+const on = (name, run) => source.addEventListener(name, ev => { connection = "live"; run(JSON.parse(ev.data)); });
+source.onopen = () => { connection = "live"; panel(); };
+source.onerror = () => { connection = "lost"; panel(); };
+on("meta", m => { rules(m); load(m.version); panel(); });
+on("map", m => { if (m.game !== 0) Game.onMap(m); repaint(); panel(); });
+on("state", m => {
+  playing = m.game === 1;
+  /* With no game loaded, the last one stays on the page. */
+  if (playing) { Game.onState(m); state = m; rules(m); if (selected) select(selected); }
+  repaint();
+  panel();
+});
+on("position", m => {
+  if (!m.game) { samus = dot = null; panel(); redraw(); return; }
+  const before = samus;
+  samus = m;
+  if (follow && m.area !== area) setArea(m.area);
+  if (!before || before.area !== m.area) panel();
+  moveTo(m.x / 100, m.y / 100, !before || before.area !== m.area);
+});
+panel();
+</script>
+</body>
+</html>

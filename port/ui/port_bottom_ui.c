@@ -25,7 +25,8 @@
 /* A colour of CLASSIC that is not MODERN's one moved. */
 #define UI_PICK(modern, classic) (gUiClassic ? (classic) : (modern))
 
-/* OPTIONS' THEME button, the width of the page (x 16..304). */
+/* OPTIONS' THEME button: the width of the page (x 16..304), or its left half beside WEB GUIDE on
+ * the consoles that have it (PortUi_WebGuideUsable). */
 #define THEME_BTN_Y 158
 #define THEME_BTN_H 28
 
@@ -2580,7 +2581,10 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
                 sShowConfirmModal = true;
             } else if (x >= 164 && x <= 304 && y >= 122 && y <= 150) {
                 sShowUpdateModal = true;
-            } else if (x >= 16 && x <= 304 && y >= THEME_BTN_Y && y <= THEME_BTN_Y + THEME_BTN_H) {
+            } else if (PortUi_WebGuideUsable() && x >= 164 && x <= 304 && y >= THEME_BTN_Y && y <= THEME_BTN_Y + THEME_BTN_H) {
+                PortUi_ToggleWebGuide();
+            } else if (x >= 16 && x <= (PortUi_WebGuideUsable() ? 156 : 304) && y >= THEME_BTN_Y &&
+                       y <= THEME_BTN_Y + THEME_BTN_H) {
                 Port_BottomUI_SetTheme(!Port_BottomUI_GetTheme());
                 Port_Config_Save();
             }
@@ -5493,14 +5497,32 @@ static void RenderOptionsView(void) {
             { "THEME: MODERNE", "THEME: CLASSIQUE" }, { "TEMA: MODERNO", "TEMA: CLASSICO" },
             { "TEMA: MODERNO", "TEMA: CLASICO" }, { "TEMA: MODERNO", "TEMA: CLÁSSICO" }
         };
-        DrawButton(16.0f, (float)THEME_BTN_Y, 288.0f, (float)THEME_BTN_H, themeNames[lang][gUiClassic ? 1 : 0],
-                   Draw2D_Color32(255, 255, 255, 255), BTN_BLUE_BODY, BTN_BLUE_BORDER);
+        const bool webGuide = PortUi_WebGuideUsable();
+        DrawButton(16.0f, (float)THEME_BTN_Y, webGuide ? 140.0f : 288.0f, (float)THEME_BTN_H,
+                   themeNames[lang][gUiClassic ? 1 : 0], Draw2D_Color32(255, 255, 255, 255), BTN_BLUE_BODY, BTN_BLUE_BORDER);
+        if (webGuide) {
+            /* The page to open in a browser on the same network, while it is on. */
+            static const char* const guideNames[8] = { "WEB GUIDE", "WEB GUIDE", "WEB GUIDE", "WEB-GUIDE",
+                                                       "GUIDE WEB", "GUIDA WEB", "GUÍA WEB", "GUIA WEB" };
+            static const char* const offNames[8] = { "OFF", "OFF", "OFF", "AUS", "DESACTIVE", "DISATTIVO", "DESACTIVADA", "DESATIVADO" };
+            const bool on = PortUi_WebGuideOn();
+            char address[32];
+            bool serving = false;
+            if (on) serving = PortUi_WebGuideAddress(address, sizeof(address));
+            else snprintf(address, sizeof(address), "%s", offNames[lang]);
+            const bool pressed = DrawButtonBox(164.0f, (float)THEME_BTN_Y, 140.0f, (float)THEME_BTN_H, BTN_BLUE_BODY, BTN_BLUE_BORDER);
+            const float ty = (float)THEME_BTN_Y + (pressed ? 1.0f : 0.0f);
+            DrawTextCentered(234.0f, ty + 5.0f, 1.0f, guideNames[lang], Draw2D_Color32(255, 255, 255, 255));
+            DrawTextCentered(234.0f, ty + 16.0f, 1.0f, address,
+                             serving ? Draw2D_Color32(120, 255, 160, 255) : UI_PICK(Draw2D_Color32(150, 170, 200, 255), UIC_PALE));
+        }
     }
 
     if (gUiClassic) { /* the yellow lamps of the item rows */
         static const float kLamps[][2] = { { 22.0f, 58.0f }, { 22.0f, 94.0f }, { 22.0f, 132.0f }, { 170.0f, 132.0f },
-                                           { 22.0f, 168.0f } };
-        for (size_t i = 0; i < sizeof(kLamps) / sizeof(kLamps[0]); ++i) {
+                                           { 22.0f, 168.0f }, { 170.0f, 168.0f } };
+        const size_t lamps = sizeof(kLamps) / sizeof(kLamps[0]) - (PortUi_WebGuideUsable() ? 0 : 1);
+        for (size_t i = 0; i < lamps; ++i) {
             const float lx = kLamps[i][0], ly = kLamps[i][1];
             Draw2D_Rect(lx, ly, 0.93f, 7.0f, 7.0f, UI_RAW32(255, 156, 0, 255));
             Draw2D_Rect(lx, ly, 0.94f, 5.0f, 5.0f, UIC_YELLOW);

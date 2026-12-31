@@ -64,4 +64,11 @@ int PortUi_RemapSlotGlyph(int slot);
 int PortUi_ConfirmGlyph(void);
 void PortUi_ToggleConfirm(void);
 
+/* OPTIONS > WEB GUIDE (docs/web-guide.md): whether this console has it, whether it is on, and what
+ * its button says while it is: the address to open (true), or why there is none yet (false). */
+bool PortUi_WebGuideUsable(void);
+bool PortUi_WebGuideOn(void);
+void PortUi_ToggleWebGuide(void);
+bool PortUi_WebGuideAddress(char* out, unsigned cap);
+
 #endif /* PORT_UI_PLATFORM_H */

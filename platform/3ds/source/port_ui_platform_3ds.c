@@ -1,6 +1,7 @@
 /* port_ui_platform.h on the 3DS: the system clock, ptm:u for the battery and
  * the Wi-Fi strength the HOME menu shows. */
 #include "port_ui_platform.h"
+#include "web_guide_3ds.h"
 
 #include <3ds.h>
 #include <stdlib.h>
@@ -107,5 +108,16 @@ const char* PortUi_DisplayStyleName(int style) {
     return NULL;
 }
 void PortUi_ToggleConfirm(void) {}
+
+bool PortUi_WebGuideUsable(void) { return true; }
+bool PortUi_WebGuideOn(void) {
+    extern bool Port_Config_GetWebGuide(void);
+    return Port_Config_GetWebGuide();
+}
+void PortUi_ToggleWebGuide(void) {
+    extern void Port_Config_SetWebGuide(bool on);
+    Port_Config_SetWebGuide(!PortUi_WebGuideOn());
+}
+bool PortUi_WebGuideAddress(char* out, unsigned cap) { return WebGuide_Address(out, cap); }
 
 bool PortUi_LocalTime(time_t t, struct tm* out) { return localtime_r(&t, out) != NULL; }
