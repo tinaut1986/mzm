@@ -11,21 +11,12 @@ const Game = (() => {
   const SUITS = { highjump: 1, speed: 2, spacejump: 4, screw: 8, varia: 16, gravity: 32, morph: 64, grip: 128 };
   const DIFFICULTY = ["easy", "normal", "hard"];
 
-  /* 9x9 pictures, a letter for each colour. */
+  /* 9x9 pictures, a letter for each colour: only of what the game has no icon for. The rest are its own (loadPictures). */
   const ICONS = {
-    energy: ["..wwwww..", ".wpppppw.", "wpppppppw", "wpwwwwwpw", "wpwpppppw", "wpwwwwppw", "wpwwwwwpw", ".wpppppw.", "..wwwww.."],
-    missile: ["....w....", "...wrw...", "..wrrrw..", "..wrrrw..", "..wsssw..", "..wsssw..", "..wsssw..", ".wrsssrw.", ".wwwwwww."],
-    super: ["....w....", "...wgw...", "..wgggw..", "..wgggw..", "..wsssw..", "..wgggw..", "..wsssw..", ".wgsssgw.", ".wwwwwww."],
-    power: ["..wwwww..", ".wyyyyyw.", "wyyoooyyw", "wyoowooyw", "wyowwwoyw", "wyoowooyw", "wyyoooyyw", ".wyyyyyw.", "..wwwww.."],
-    ability: ["..wwwww..", ".wcccccw.", "wccwwcccw", "wcwwccccw", "wcwcccbcw", "wccccbbcw", "wcccbbccw", ".wcccccw.", "..wwwww.."],
     boss: [".wwwwwww.", "wrrrrrrrw", "wrkkrkkrw", "wrkkrkkrw", "wrrrkrrrw", ".wrrrrrw.", ".wrkrkrw.", ".wrkrkrw.", ".wwwwwww."],
-    save: ["wwwwwwwww", "wnnyyyynw", "wnyynnnnw", "wnyynnnnw", "wnnyyynnw", "wnnnnyynw", "wnnnnyynw", "wnyyyynnw", "wwwwwwwww"],
-    map: ["wwwwwwwww", "wynnnnnyw", "wyynnnyyw", "wyyynyyyw", "wynyyynyw", "wynnynnyw", "wynnnnnyw", "wynnnnnyw", "wwwwwwwww"],
-    ship: [".........", "...www...", "..wgggw..", ".wwgggww.", "wooooooow", "wooyyyoow", "wwooooow.", ".wwwwwww.", "..w...w.."],
     lift: ["....w....", "...wcw...", "..wcccw..", ".wwwcwww.", "...wcw...", ".wwwcwww.", "..wcccw..", "...wcw...", "....w...."],
   };
-  const COLOURS = { w: "#f4f6ff", p: "#8a5cf0", r: "#f0405c", g: "#22c37a", y: "#ffd83d", o: "#f07a1c", s: "#aab4cc", c: "#1c7cf0",
-                    b: "#0c3f96", k: "#1a0a10", n: "#1420a8" };
+  const COLOURS = { w: "#f4f6ff", r: "#f0405c", c: "#1c7cf0", k: "#1a0a10" };
 
   /* English, Spanish, German, French, Italian, Portuguese; the game's language numbers below. */
   const LANGS = ["en", "es", "de", "fr", "it", "pt"];
@@ -94,15 +85,64 @@ const Game = (() => {
     };
   }
 
+  /* Sprites are made of parts, as the console draws them: [x, y, width, height, first tile, palette, mirrored],
+   * in tiles of a sheet 32 wide, the front ones first. */
+  const SHIP = { x: -128, y: -56, width: 256, height: 64 };  // around its position, which is where it stands
+  const SHIP_HALF = [[-24, -48, 32, 16, 0x10, 0], [-30, -49, 16, 16, 0x06, 0],
+    [-115, -8, 8, 16, 0x100, 1], [-107, -12, 8, 8, 0x101, 1], [-99, -17, 32, 8, 0x102, 1], [-67, -17, 8, 8, 0x106, 1],
+    [-54, -21, 16, 16, 0x40, 1], [-40, -37, 32, 16, 0x00, 1], [-8, -37, 16, 16, 0x04, 1],
+    [-128, -24, 64, 32, 0x80, 0], [-64, -53, 64, 64, 0x08, 0]];
+  const STATUES = ["long", "ice", "wave", "bombs", "speed", "highjump", "screw", "varia"]; // the order of /icons
+  const UNKNOWN = ["plasma", "spacejump", "gravity"];        // taller, and grey until Samus can use them
+
+  function sprite(tiles, palettes, width, height, parts, wide = 32) {
+    const pixels = new Uint32Array(width * height);
+    for (const [x, y, w, h, first, palette, mirrored] of [...parts].reverse())
+      for (let py = 0; py < h; ++py) for (let px = 0; px < w; ++px) {
+        const at = (first + (py >> 3) * wide + (px >> 3)) * 32 + (py & 7) * 4 + ((px & 7) >> 1);
+        const index = px & 1 ? tiles[at] >> 4 : tiles[at] & 15, ox = x + (mirrored ? w - 1 - px : px), oy = y + py;
+        if (index && ox >= 0 && oy >= 0 && ox < width && oy < height) pixels[oy * width + ox] = palettes[(palette ?? 0) * 16 + index];
+      }
+    return { width, height, pixels };
+  }
+
+  /* The game's own pictures, { name: { width, height, pixels } }, from what /icons sends. After loadMap. */
+  async function loadPictures(version) {
+    const answer = await fetch("icons?v=" + encodeURIComponent(version));
+    if (!answer.ok) throw new Error("icons " + answer.status);
+    const list = Rooms.pieces(await answer.arrayBuffer()), out = {};
+    const colours = bytes => Array.from(Rooms.halfwords(bytes), Rooms.colour);
+    const next = () => [Rooms.lz77(list.shift()), colours(list.shift())];
+    const [pause, pauseColours] = next();
+    out.kraid = sprite(pause, pauseColours, 16, 16, [[0, 0, 16, 16, 0x89, 3]]);
+    out.ridley = sprite(pause, pauseColours, 16, 16, [[0, 0, 16, 16, 0x8b, 3]]);
+    out.ship = sprite(pause, pauseColours, 16, 8, [[0, 0, 16, 8, 0x87, 6]]);
+    out.samus = sprite(pause, pauseColours, 16, 8, [[0, 0, 16, 8, 0x17c, 6]]);
+    const tanks = list.shift(), tankColours = colours(list.shift());
+    ["missile", "energy", "power", "super"].forEach((name, i) => { out[name] = sprite(tanks, tankColours, 16, 16, [[0, 0, 16, 16, i * 16]], 2); });
+    const [ship, shipColours] = next(), around = ([x, y, ...rest], mirrored) => [x - SHIP.x, y - SHIP.y, ...rest, mirrored];
+    out.gunship = sprite(ship, shipColours, SHIP.width, SHIP.height,
+      SHIP_HALF.flatMap(part => [around(part), around([-part[0] - part[2], ...part.slice(1)], true)]));
+    for (const [name, first] of [["morph", 0], ["grip", 0], ["charge", 0x12]])
+      out[name] = sprite(...next(), 16, 16, name === "morph" ? [[0, 0, 16, 16, 0], [0, 0, 16, 16, 6]] : [[0, 0, 16, 16, first]]);
+    for (const name of STATUES) out[name] = sprite(...next(), 16, 24, [[0, 0, 16, 16, 0x84], [0, 16, 8, 8, 0x0a]]);
+    for (const name of UNKNOWN) out[name] = sprite(...next(), 16, 24, [[0, 0, 16, 16, 0x84], [0, 16, 16, 8, 0x86]]);
+    /* The stations', from the map itself. */
+    const tiles = new Uint8Array(graphics.data.buffer, 0, TILES);
+    for (const [name, tile] of [["save", 185], ["map", 198]]) out[name] = sprite(tiles, graphics.palettes.slice(16), 8, 8, [[0, 0, 8, 8, tile]]);
+    return out;
+  }
+
   /* The things to find and the places to go, from the list of places. */
   function entries(places) {
     const all = [];
     const add = e => all.push(Object.assign({ id: all.length }, e));
     for (const [area, rooms, kind, bx, by, x, y, how] of places.tanks)
       add({ group: TANKS[kind], icon: TANKS[kind], name: TANKS[kind], note: ["open", "hidden", "water"][how], area, x, y, rooms, bx, by, find: true });
-    for (const [name, area, x, y] of places.abilities) add({ group: "ability", icon: "ability", name, area, x, y, find: true });
-    for (const [name, event, area, x, y] of places.bosses) add({ group: "boss", icon: "boss", name, area, x, y, event, find: true });
-    for (const [name, area, x, y] of places.stations) add({ group: "station", icon: name, name, area, x, y });
+    for (const [name, area, x, y] of places.abilities) add({ group: "ability", icon: name, name, area, x, y, find: true });
+    for (const [name, event, area, x, y] of places.bosses) add({ group: "boss", icon: name === "kraid" || name === "ridley" ? name : "boss", name, area, x, y, event, find: true });
+    for (const [name, area, x, y, bx, by] of places.stations)
+      add({ group: "station", icon: name, name, area, x, y, ...(name === "ship" && { bx, by, sprite: "gunship" }) });
     for (const [a, ax, ay, b, bx, by] of places.lifts) {
       add({ group: "lift", icon: "lift", name: "lift", area: a, x: ax, y: ay, to: { area: b, x: bx, y: by } });
       add({ group: "lift", icon: "lift", name: "lift", area: b, x: bx, y: by, to: { area: a, x: ax, y: ay } });
@@ -230,6 +270,12 @@ const Game = (() => {
       const room = all && e.rooms && all.areas[e.area][e.rooms[0]];
       return room ? [room.x + (e.bx - 1.5) / 15, room.y + (e.by - 1.5) / 10] : null;
     },
+    /* Where a thing with a sprite is, in squares: [left, top, width, height]. */
+    frame(e) {
+      const room = all && all.areas[e.area].find(r => e.x >= r.x && e.x < r.x + r.w && e.y >= r.y && e.y < r.y + r.h);
+      return room ? [room.x + (e.bx * 16 - 24 + SHIP.x) / Rooms.SQUARE_W, room.y + (e.by * 16 - 16 + SHIP.y) / Rooms.SQUARE_H,
+                     SHIP.width / Rooms.SQUARE_W, SHIP.height / Rooms.SQUARE_H] : null;
+    },
     block: 1 / 15,
   };
 
@@ -238,7 +284,7 @@ const Game = (() => {
     title: "Metroid: Zero Mission", size: SIZE, storage: "mzm-guide", icons: ICONS, colours: COLOURS, langs: LANGS, text: TEXT,
     groups: ["energy", "missile", "super", "power", "ability", "boss", "station", "lift"],
     langOf: n => LANG_OF_GAME[n] ?? 0,
-    loadMap, entries, onMap, onState, taken, seen, paint, extent,
+    loadMap, loadPictures, entries, onMap, onState, taken, seen, paint, extent,
     percent: state => state.percent,
     difficulty: state => DIFFICULTY[state.difficulty],
     counters: state => [["energy", state.energy], ["missile", state.missiles], ["super", state.supers], ["power", state.powerBombs]].filter(c => c[1][1] > 0),

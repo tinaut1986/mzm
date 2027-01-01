@@ -561,6 +561,8 @@ $(VERSION_STAMP):
 	@rm -f $(BUILD)/version-*.stamp
 	@touch $@
 $(BUILD)/ui/port/ui/port_bottom_ui.o $(BUILD)/ui/port/web/port_web_guide_game.o: $(VERSION_STAMP)
+# This build tracks no headers, and the two halves of the web guide share a structure.
+$(BUILD)/ui/port/web/port_web_guide_game.o $(BUILD)/ui/port/web/port_web_guide_server.o: $(wildcard $(ROOT)/port/web/*.h)
 # The updater compares MZM_PORT_VERSION with the releases' and main_pc.c logs it: they follow it too.
 $(BUILD)/pc/source/port_updater_console.o $(BUILD)/pc/source/main_pc.o: $(VERSION_STAMP)
 ifeq ($(OS_TARGET),vita)

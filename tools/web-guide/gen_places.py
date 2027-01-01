@@ -192,7 +192,7 @@ def sprite_places(rom):
                     key, event = BOSSES[name]
                     bosses.setdefault(key, [key, number[event], *at])
                 if name in STATIONS:
-                    stations.setdefault(tuple(at), [STATIONS[name], *at])
+                    stations.setdefault(tuple(at), [STATIONS[name], *at, *([x, y] if name == "GUNSHIP" else [])]) # its block
     assert len(abilities) == len(ABILITIES) and len(bosses) == len(BOSSES)
     return list(abilities.values()), list(bosses.values()), list(stations.values())
 
