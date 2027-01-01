@@ -344,6 +344,63 @@ static uint16_t ControllerKeys(void) {
 }
 #endif
 
+#ifdef __WIIU__
+#include <SDL_syswm.h>
+
+static void PaceFrame(void);
+
+/* A line typed by the player (the RetroAchievements login, port_retroachievements_3ds.c) with the
+ * console's keyboard, which SDL draws over both screens: SDL_StartTextInput brings it up, OK sends
+ * the text between two window manager events, and CANCEL sends one of its own. The game waits
+ * meanwhile. */
+bool Frontend_WiiU_TextInput(const char* title, const char* initial, bool password, char* out, size_t cap) {
+    char text[128] = "";
+    size_t len = 0;
+    bool done = false, accepted = false, quit = false;
+    if (!sOpen || cap < 2) return false;
+    SDL_EventState(SDL_SYSWMEVENT, SDL_ENABLE);
+    SDL_WiiUSetSWKBDKeyboardMode(SDL_WIIU_SWKBD_KEYBOARD_MODE_RESTRICTED);
+    SDL_WiiUSetSWKBDShowWordSuggestions(SDL_FALSE);
+    SDL_WiiUSetSWKBDHintText(title);
+    SDL_WiiUSetSWKBDInitialText(initial && *initial ? initial : NULL);
+    SDL_WiiUSetSWKBDPasswordMode(password ? SDL_WIIU_SWKBD_PASSWORD_MODE_FADE : SDL_WIIU_SWKBD_PASSWORD_MODE_SHOW);
+    SDL_StartTextInput();
+    while (!done) {
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            if (Screens_HandleEvent(&ev)) quit = done = true;
+            if (ev.type == SDL_QUIT) {
+                quit = done = true;
+            } else if (ev.type == SDL_TEXTINPUT) {
+                for (const char* c = ev.text.text; *c; ++c)
+                    if (*c >= 0x20 && *c < 0x7F && len + 1 < sizeof(text) && len + 1 < cap) text[len++] = *c;
+                text[len] = '\0';
+            } else if (ev.type == SDL_SYSWMEVENT && ev.syswm.msg) {
+                const unsigned what = ev.syswm.msg->msg.wiiu.event;
+                if (what == SDL_WIIU_SYSWM_SWKBD_OK_FINISH_EVENT) accepted = done = true;
+                else if (what == SDL_WIIU_SYSWM_SWKBD_CANCEL_EVENT) done = true;
+            }
+        }
+        if (!done) {
+            Screens_Present(NULL, NULL);
+            PaceFrame();
+        }
+    }
+    SDL_StopTextInput();
+    SDL_EventState(SDL_SYSWMEVENT, SDL_DISABLE);
+    if (accepted) snprintf(out, cap, "%s", text);
+    memset(text, 0, sizeof(text)); /* it may have held the password */
+    Port_BottomUI_MarkDirty();
+    if (quit) {
+        SDL_Event q;
+        memset(&q, 0, sizeof(q));
+        q.type = SDL_QUIT;
+        SDL_PushEvent(&q);
+    }
+    return accepted;
+}
+#endif
+
 #ifndef PORT_PC_GL
 uint16_t Frontend_Poll(bool* quit) {
     SDL_Event ev;

@@ -33,6 +33,7 @@
 #include "structs/room.h"
 #include "event.h"
 
+#include "port_ra_memory.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -337,6 +338,24 @@ void Trace_LogFrame(uint32_t frame, uint16_t keys, const uint32_t* framebuffer, 
 
 /* ---- Screenshots ----------------------------------------------------------- */
 
+/* ra_N.bin: what RetroAchievements reads, in the GBA's byte order on any host (an address backed by
+ * nothing is 0), so a little-endian and a big-endian build can be compared byte by byte. */
+static bool DumpRaMemory(const char* dir, uint32_t frame) {
+    char path[1024];
+    uint8_t* bytes = (uint8_t*)calloc(1, PORT_RA_MEMORY_SIZE);
+    FILE* f;
+    if (!bytes) return false;
+    for (uint32_t a = 0; a < PORT_RA_MEMORY_SIZE; ++a) PortRa_ReadMemory(a, &bytes[a], 1);
+    snprintf(path, sizeof(path), "%s/ra_%u.bin", dir, (unsigned)frame);
+    f = fopen(path, "wb");
+    if (f) {
+        fwrite(bytes, 1, PORT_RA_MEMORY_SIZE, f);
+        fclose(f);
+    }
+    free(bytes);
+    return f != NULL;
+}
+
 bool Trace_DumpMemory(const char* dir, uint32_t frame) {
     const struct { const char* name; const void* data; size_t size; } regions[] = {
         { "ewram", gEwram, sizeof(gEwram) },   { "iwram", gIwram, sizeof(gIwram) },
@@ -356,7 +375,7 @@ bool Trace_DumpMemory(const char* dir, uint32_t frame) {
         fwrite(regions[i].data, 1, regions[i].size, f);
         fclose(f);
     }
-    return true;
+    return DumpRaMemory(dir, frame);
 }
 
 bool Trace_WritePpmSized(const char* path, const uint32_t* pixels, int width, int height) {
