@@ -1,7 +1,7 @@
 /* port_ui_platform.h on the 3DS: the system clock, ptm:u for the battery and
  * the Wi-Fi strength the HOME menu shows. */
 #include "port_ui_platform.h"
-#include "web_guide_3ds.h"
+#include "port_web_guide_server.h"
 
 #include <3ds.h>
 #include <stdlib.h>

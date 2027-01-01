@@ -1,6 +1,6 @@
 # Web guide
 
-OPTIONS -> WEB GUIDE (`web_guide=0|1` in `mzm3ds.ini`, off by default; 3DS only). While it is on the button shows an
+OPTIONS -> WEB GUIDE (`web_guide=0|1` in `mzm3ds.ini`, `mzm-vita.ini` or `mzm-wiiu.ini`, off by default; 3DS, PS Vita and Wii U, not the PC builds). While it is on the button shows an
 address such as `192.168.1.50:8080`; a browser on the same network that opens it sees the game in progress: the seven
 areas' maps drawn with the game's own tiles, Samus on them, the tanks and abilities, bosses, stations and elevators,
 the percentage and the equipment. What is taken carries a green check. The page is in the game's language (English for
@@ -23,7 +23,10 @@ same network can open it while it is on.
 
 | File | What it is |
 |---|---|
-| `platform/3ds/source/web_guide_3ds.c` | the server: one thread below the game's priority (core 1 when the app has a share of it), non-blocking sockets, six connections at most, at most 4 KB per nap. Knows nothing of Metroid. |
+| `port/web/port_web_guide_server.c` | the server: one thread below the game's priority, non-blocking sockets, six connections at most, at most 4 KB per nap. Knows nothing of Metroid or of the console. |
+| `port/web/port_web_guide_host.h` | what the server asks of the system: network, address, thread, clock, the page's files. |
+| `platform/3ds/source/web_guide_3ds.c` | that, on the 3DS: the thread on core 1 when the app has a share of it, the page in the romfs. |
+| `platform/pc/source/web_guide_pc.c` | that, on the Vita and the Wii U: an SDL thread, the page inside the program (`tools/web-guide/embed_pages.py`). |
 | `port/web/port_web_guide_game.c` | the game half: writes the messages and says which pieces of memory `/map` and the rooms are. Its interface is `port_web_guide.h`. |
 | `platform/3ds/romfs/web/index.html` | the page: map, panel, connection. Knows areas made of squares and things on them, not Metroid. |
 | `platform/3ds/romfs/web/game.js` | what the page has to know of Zero Mission: names, texts, icons, how the map is drawn, when a thing is taken. |
@@ -104,4 +107,12 @@ scene, Tourian's room 5, ~13 s a run, one page open and rooms and tilesets asked
 | the same with 25 ms naps instead of 10, 46 KB/s (one run) | 50.29 | 36.7 | 19 % |
 
 The one late frame in twenty of the first scene is there with the guide off. `/map`, the largest answer, takes 0.4 s.
+PS Vita, 2027-01-01, production build, standing in a room of Ridley: 60 fps with a page open and rooms and tilesets being
+downloaded all the time (144 KB/s). The Vita's overlay holds the game, so the server is also ticked from there.
+
+Wii U: only tried in Cemu, never on a console; its speed there says nothing. It is big-endian and the page expects the
+GBA's order: the game half takes ROM data from the untouched copy and swaps the palettes and the unpacked minimaps
+(`LittleEndian`, `WebGuideGame_Prepare`). The check is that all 401 answers (pages, `/map`, every tileset and every room,
+EU ROM) are the same bytes as the 3DS's; the Vita's are too.
+
 Not measured: the New 3DS, boss fights, a weak Wi-Fi signal, hours with a page open.

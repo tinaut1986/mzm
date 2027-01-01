@@ -49,6 +49,10 @@ enum {
     MAP_PALETTE_SIZE = 5 * 32,
 };
 
+/* The ROM's own bytes, which the page takes as the GBA does: on a big-endian console the numbers of
+ * its tables were turned round in the copy the game reads (port/port_rom_swap.c). */
+static const u8* Raw(const void* data) { return data ? (const u8*)port_resolve_copy_src(data, 1) : NULL; }
+
 static bool InGame(void) {
     switch (gMainGameMode) {
         case GM_INGAME:
@@ -158,18 +162,28 @@ void WebGuideGame_Write(WebGuideEvent event, WebGuideText* t) {
 void WebGuideGame_Prepare(uint8_t* work) {
     for (int area = 0; area < GUIDE_AREAS; ++area)
         CallLZ77UncompWram(sMinimapDataPointers[area], work + area * MINIMAP_SIZE * MINIMAP_SIZE * 2);
+#if PORT_HOST_BIG_ENDIAN
+    /* It leaves u16 as the console reads them; the page takes them as the GBA does. */
+    for (int i = 0; i < WEB_GUIDE_WORK; i += 2) {
+        const uint8_t low = work[i + 1];
+        work[i + 1] = work[i];
+        work[i] = low;
+    }
+#endif
 }
 
 /* 400 tiles of 4 bits per pixel, 5 palettes of 16 colours, and the 32x32 map of each area. */
 void WebGuideGame_MapGraphics(const uint8_t* work, WebGuideAnswer* answer) {
     WebGuidePiece* pieces = answer->pieces;
     answer->count = 3;
-    pieces[0] = (WebGuidePiece){ (const uint8_t*)sMinimapTilesGfx, MAP_TILES_SIZE };
-    pieces[1] = (WebGuidePiece){ (const uint8_t*)sMinimapTilesPal, MAP_PALETTE_SIZE };
+    pieces[0] = (WebGuidePiece){ Raw(sMinimapTilesGfx), MAP_TILES_SIZE };
+    pieces[1] = (WebGuidePiece){ Raw(sMinimapTilesPal), MAP_PALETTE_SIZE };
     pieces[2] = (WebGuidePiece){ work, WEB_GUIDE_WORK };
 }
 
 /* ---- the real rooms ---- */
+
+static uint32_t LittleEndian(uint32_t v) { return PORT_HOST_BIG_ENDIAN ? __builtin_bswap32(v) : v; }
 
 /* The size of packed data is not written anywhere: it is found by following it, without unpacking. */
 static uint32_t Lz77Size(const u8* src) {
@@ -208,12 +222,12 @@ static uint32_t BlocksSize(const u8* src) {
 
 static void Add(WebGuideAnswer* a, const void* data, uint32_t size) {
     a->pieces[a->count] = (WebGuidePiece){ (const uint8_t*)data, size };
-    a->sizes[a->count] = size;
+    a->sizes[a->count] = LittleEndian(size);
     a->count++;
 }
 
 static void AddBlocks(WebGuideAnswer* a, u8 property, const u8* data) {
-    data = GBA_RESOLVE(data);
+    data = Raw(data);
     if ((property & BG_PROP_RLE_COMPRESSED) && data) Add(a, data, BlocksSize(data));
     else Add(a, NULL, 0);
 }
@@ -230,7 +244,7 @@ static bool AddRoom(WebGuideAnswer* a, unsigned area, unsigned room) {
     AddBlocks(a, entry->bg0Prop, entry->pBg0Data);
     AddBlocks(a, entry->bg1Prop, entry->pBg1Data);
     AddBlocks(a, entry->bg2Prop, entry->pBg2Data);
-    const u8* back = GBA_RESOLVE(entry->pBg3Data);
+    const u8* back = Raw(entry->pBg3Data);
     Add(a, back, 4 + Lz77Size(back + 4));
     return true;
 }
@@ -241,23 +255,23 @@ static bool AddTileset(WebGuideAnswer* a, unsigned number) {
     enum { BLOCKS_MAX = 8192, PALETTE_SIZE = 15 * 32 };
     if (number >= ARRAY_SIZE(sTilesetEntries)) return false;
     const struct TilesetEntry* entry = &sTilesetEntries[number];
-    const u8* graphics = (const u8*)GBA_RESOLVE(entry->pTileGraphics);
-    const u8* background = (const u8*)GBA_RESOLVE(entry->pBackgroundGraphics);
-    const u8* blocks = GBA_RESOLVE(entry->pTilemap);
+    const u8* graphics = Raw(entry->pTileGraphics);
+    const u8* background = Raw(entry->pBackgroundGraphics);
+    const u8* blocks = Raw(entry->pTilemap);
     /* They end where the next tileset's begin, at the latest. */
     uint32_t size = BLOCKS_MAX;
     for (unsigned i = 0; i < ARRAY_SIZE(sTilesetEntries); ++i) {
-        const u8* other = GBA_RESOLVE(sTilesetEntries[i].pTilemap);
+        const u8* other = Raw(sTilesetEntries[i].pTilemap);
         if (other > blocks && (uint32_t)(other - blocks) < size) size = (uint32_t)(other - blocks);
     }
     Add(a, graphics, Lz77Size(graphics));
     Add(a, background, Lz77Size(background));
-    Add(a, GBA_RESOLVE(entry->pPalette), PALETTE_SIZE);
+    Add(a, Raw(entry->pPalette), PALETTE_SIZE);
     Add(a, blocks + 2, size - 2);
     for (int i = 0; i < 16; ++i) {
         const struct AnimatedGraphicsData* data = &sAnimatedGraphicsEntries[sAnimatedTilesetEntries[entry->animatedTileset][i * 3]];
         const bool last = data->type == ANIMATED_GFX_TYPE_NORMAL_ONCE || data->type == ANIMATED_GFX_TYPE_REVERSE;
-        const u8* frames = GBA_RESOLVE(data->pGraphics);
+        const u8* frames = Raw(data->pGraphics);
         Add(a, frames + (last && data->numberOfStates ? (data->numberOfStates - 1) * ANIMATED_GFX_SIZE : 0), ANIMATED_GFX_SIZE);
     }
     return true;
@@ -265,11 +279,11 @@ static bool AddTileset(WebGuideAnswer* a, unsigned number) {
 
 /* The tiles every room has (doors, tanks) with their palettes: Zebes's, the mother ship's, and the tanks. */
 static bool AddCommon(WebGuideAnswer* a) {
-    Add(a, sCommonTilesGfx, sizeof(sCommonTilesGfx));
-    Add(a, sCommonTilesPal, 3 * 32); /* the ones that follow in the ROM too, as RoomLoadTileset does */
-    Add(a, sCommonTilesMothershipGfx, sizeof(sCommonTilesMothershipGfx));
-    Add(a, sCommonTilesMotherShipPal, 3 * 32);
-    Add(a, sAnimatedTankGfx, sizeof(sAnimatedTankGfx));
+    Add(a, Raw(sCommonTilesGfx), sizeof(sCommonTilesGfx));
+    Add(a, Raw(sCommonTilesPal), 3 * 32); /* the ones that follow in the ROM too, as RoomLoadTileset does */
+    Add(a, Raw(sCommonTilesMothershipGfx), sizeof(sCommonTilesMothershipGfx));
+    Add(a, Raw(sCommonTilesMotherShipPal), 3 * 32);
+    Add(a, Raw(sAnimatedTankGfx), sizeof(sAnimatedTankGfx));
     return true;
 }
 
@@ -281,7 +295,7 @@ bool WebGuideGame_RoomGraphics(const char* path, WebGuideAnswer* answer) {
     if (!strcmp(path, "/common")) found = AddCommon(answer);
     else if (sscanf(path, "/tiles/%u%c", &a, &end) == 1) found = AddTileset(answer, a);
     else if (sscanf(path, "/room/%u/%u%c", &a, &b, &end) == 2) found = AddRoom(answer, a, b);
-    answer->sizes[0] = answer->count - 1;
+    answer->sizes[0] = LittleEndian(answer->count - 1);
     answer->pieces[0] = (WebGuidePiece){ (const uint8_t*)answer->sizes, answer->count * sizeof(answer->sizes[0]) };
     return found;
 }

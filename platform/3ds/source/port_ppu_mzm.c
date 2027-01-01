@@ -154,7 +154,7 @@ static const char* const sConfigPath = "mzm3ds.ini";
 
 static bool sAutoHideHud = true;
 static bool sHideSpoilers = true;
-static bool sWebGuide = false; /* web_guide_3ds.h */
+static bool sWebGuide = false; /* port/web/port_web_guide_server.h */
 static bool sHudOutside = false;
 static bool sGbaBezel = false;
 
