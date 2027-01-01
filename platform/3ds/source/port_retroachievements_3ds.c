@@ -727,7 +727,13 @@ static int sCompletedCount = 0;
  * and a completed call's body is copied out before the next one starts. */
 static RaBuffer sResponse;
 
+#ifdef RA_CURL_PORT
+/* Port_RA_Update takes it every frame, also in a replay, where Port_RA_Init never runs; on the Vita a
+ * mutex of zeros is not one. */
+static RaLock sQueueLock = PTHREAD_MUTEX_INITIALIZER;
+#else
 static RaLock sQueueLock;
+#endif
 #ifdef RA_CURL_PORT
 static pthread_t sWorkerThread;
 #else
