@@ -454,6 +454,12 @@ void Port_Bios_Halt(void) {
     extern bool Platform3DS_QuitRequested(void);
     if (!aptMainLoop() || Platform3DS_QuitRequested()) {
         Port_DebugLog("Port_Bios_Halt: aptMainLoop returned false, exiting");
+        /* exit() takes the SD and the network away: the threads that use them end first. A save
+         * still being written crashed here, and one still waiting was lost. */
+        extern void WebGuide_Shutdown(void);
+        extern void Port_FlushSramWait(void);
+        WebGuide_Shutdown();
+        Port_FlushSramWait();
         gfxExit();
         exit(0);
     }
