@@ -578,7 +578,7 @@ void Port_Config_ResetButtonMappingDefault(void) {
 
 /* The assists' switches: port/port_auto_bomb.c, port_auto_space_jump.c, port_charge_pull.c. */
 
-/* ---- Save states: the PS Vita and Linux have them (platform/3ds/source/port_save_state.c) ---- */
+/* ---- Save states: the PS Vita, the Wii U and Linux have them (platform/3ds/source/port_save_state.c) ---- */
 
 #ifndef PORT_PC_STATES
 bool Port_SaveState_Available(void) { return false; }

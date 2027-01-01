@@ -147,6 +147,10 @@ jobs:
       - name: Install Wii U libraries
         run: dkp-pacman -S --noconfirm --needed wut wut-tools wiiu-sdl2 wiiu-pkg-config wiiu-curl wiiu-mbedtls
 
+      # tools/gen_state_vars.py lists the save states' variables in the linked ELF.
+      - name: Install python3
+        run: command -v python3 >/dev/null || { apt-get update -qq && apt-get install -y -qq python3 >/dev/null; }
+
       # The version comes from the tag (platform/pc/Makefile drops "wiiu-").
       - name: Build Wii U Port (Release)
         run: |

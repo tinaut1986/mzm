@@ -16,6 +16,9 @@
 
 #if defined(__vita__)
 #define PORT_APP_DIR "ux0:data/mzm"
+#elif defined(__WIIU__)
+/* The folder of the ROM, mzm.sav and the WUHB on the SD card (WIIU_DATA_DIR, wiiu_support.h). */
+#define PORT_APP_DIR "fs:/vol/external01/wiiu/apps/mzm"
 #elif defined(PLATFORM_PC) && (defined(_WIN32) || defined(PORT_PC_GL))
 /* The PC with a window: next to mzm.sav (the run's directory), where the Steam Deck package keeps
  * its save; save states in states/, RetroAchievements' badges, the updater's download. */
