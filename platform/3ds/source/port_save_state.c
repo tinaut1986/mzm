@@ -30,8 +30,8 @@
 
 /* Decomp globals used only for the "am I in gameplay" gate and the slot
  * label -- extern'd rather than pulling in the big struct headers. */
-extern u8  gMainGameMode;
-extern u8  gSubGameMode1;
+extern s16 gMainGameMode;
+extern s16 gSubGameMode1;
 extern u8  gCurrentArea;
 extern u8  gCurrentRoom;
 extern u16 gFrameCounter16Bit;
