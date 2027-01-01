@@ -197,16 +197,31 @@ def sprite_places(rom):
     return list(abilities.values()), list(bosses.values()), list(stations.values())
 
 
-def elevators():
-    """sElevatorRoomPairs: [area, x, y, area, x, y] of each lift, once."""
+LIFT_CLIPS = ({0x29, 0x2A}, {0x27, 0x28})  # CLIPDATA_ELEVATOR_UP, _DOWN; without a platform, CLIPDATA_VERTICAL_*
+
+
+def lift_end(rom, area, index, y):
+    """[area, x, y] of a lift's station. The table's x is not used: Crateria's to Brinstar says 14 and its room is at 9."""
+    r = rom.room(area, index)
+    for clips in LIFT_CLIPS:
+        at = [(i % r["w"], i // r["w"]) for i, c in enumerate(r["clip"]) if c in clips]
+        if at:
+            x, row = tile(r, *at[len(at) // 2])
+            assert clips is not LIFT_CLIPS[0] or row == y, (AREAS[area], index)
+            return [area, x, y]
+    raise AssertionError((AREAS[area], index))
+
+
+def elevators(rom):
+    """sElevatorRoomPairs: [area, x, y, area, x, y] of each lift, once; the upper end first."""
     text = read("src/data/clipdata_data.c")
     body = text[text.index("sElevatorRoomPairs["):]
     body = body[:body.index("\n};")]
     found = []
     for block in body.split("[ELEVATOR_ROUTE_")[3:]:
         v = dict(re.findall(r"\.(\w+) = (\w+)", block))
-        pair = [AREAS.index(v["area1"][5:].capitalize()), int(v["mapX1"]), int(v["mapY1"]),
-                AREAS.index(v["area2"][5:].capitalize()), int(v["mapX2"]), int(v["mapY2"])]
+        pair = [n for end in "12" for n in
+                lift_end(rom, AREAS.index(v["area" + end][5:].capitalize()), int(v["room" + end]), int(v["mapY" + end]))]
         if pair not in found:
             found.append(pair)
     return found
@@ -219,7 +234,7 @@ def places(rom):
         counted = tuple(sum(1 for t in found if t[0] == area and t[2] == kind) for kind in range(4))
         assert counted == expected, (AREAS[area], counted, expected)
     return {"areas": AREAS, "tanks": found, "abilities": abilities, "bosses": bosses, "stations": stations,
-            "lifts": elevators()}
+            "lifts": elevators(rom)}
 
 
 SWAP_COUNT = 41        # sEventBasedConnections

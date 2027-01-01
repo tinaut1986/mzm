@@ -217,6 +217,9 @@ const toSquare = (px, py) => [(px - canvas.clientWidth / 2) / scale + centre.x, 
  * in proportion, one icon would hide half a room. */
 const iconSide = () => Math.max(10, real() ? 96 * (scale / maxScale()) ** .56 : scale * .72);
 
+/* The row of a thing's square: some are marked elsewhere in the real rooms. */
+const rowOf = e => real() ? e.rowInRooms ?? e.y : e.y;
+
 /* Where each visible thing goes: those that share a square, side by side. */
 function layout() {
   const squares = new Map(), placed = [];
@@ -235,7 +238,7 @@ function layout() {
       placed.push({ e, x, y: block >= 16 ? y - (block + side) / 2 - 4 : y, side });
       continue;
     }
-    const key = e.y * Game.size + e.x;
+    const key = rowOf(e) * Game.size + e.x;
     if (!squares.has(key)) squares.set(key, []);
     squares.get(key).push(e);
   }
@@ -243,7 +246,7 @@ function layout() {
     const columns = Math.ceil(Math.sqrt(list.length)), each = list.length > 1 ? side * .7 : side;
     list.forEach((e, i) => {
       const row = Math.floor(i / columns), rows = Math.ceil(list.length / columns);
-      const [x, y] = toScreen(e.x + .5, e.y + .5);
+      const [x, y] = toScreen(e.x + .5, rowOf(e) + .5);
       placed.push({ e, x: x + (i % columns - (columns - 1) / 2) * each, y: y + (row - (rows - 1) / 2) * each, side: each });
     });
   }
@@ -506,7 +509,7 @@ function look(e) {
   if (!e) return;
   scale = Math.max(scale, real() ? Game.rooms.width : 36);
   const spot = real() && Game.rooms.spot(e);
-  centre = spot ? { x: spot[0], y: spot[1] } : { x: e.x + .5, y: e.y + .5 };
+  centre = spot ? { x: spot[0], y: spot[1] } : { x: e.x + .5, y: rowOf(e) + .5 };
   panel();
   redraw();
 }
