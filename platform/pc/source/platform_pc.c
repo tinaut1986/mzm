@@ -418,7 +418,7 @@ void Platform_PC_AfterVBlank(void) {
 #endif
     if (sRenderEveryFrame && !gpuFrame) RenderFrame();
 #endif
-#if defined(__vita__) || defined(PORT_PC_NET)
+#ifdef PORT_PC_RA
     /* RetroAchievements (port_retroachievements_3ds.c), once per game frame as agbmain does on the
      * 3DS; its session pump runs in the UI's tick while the overlay is open. */
     {

@@ -620,9 +620,9 @@ static void DrawBottom(ScreenWindow* sw, const uint32_t* bottom) {
     SDL_RenderCopy(sw->renderer, sw->bottom, NULL, &sw->bottomRect);
 }
 
-#ifdef PORT_PC_NET
-/* A RetroAchievements unlock (port_retroachievements_3ds.c), over the game and the overlay in the
- * main window, at the window's whole scale of the 3DS's bottom-screen size: the box takes the
+#ifdef PORT_PC_RA
+/* A RetroAchievements unlock (port_retroachievements_3ds.c), over what the
+ * window shows, at the window's whole scale of the 3DS's bottom-screen size: the box takes the
  * share of the width it has on the Vita. Its rects come through Screens_FillOverlayRect. */
 static SDL_Renderer* sOverlayRenderer;
 
@@ -636,8 +636,11 @@ void Screens_FillOverlayRect(float x, float y, float w, float h, uint32_t color)
 static void DrawToast(ScreenWindow* sw) {
     extern bool Port_RA_ToastActive(void);
     extern void Port_RA_RenderToastOverlayPc(float screenW, float scale);
+    extern bool Port_RA_GetNotifyOnTopScreen(void);
     int w = 0, h = 0, scale;
-    if (sw != &sMain || !Port_RA_ToastActive()) return;
+    /* With two screens the player chooses where (NOTIFY SCREEN). */
+    const bool onSecond = sSecond.window && !PortUi_SingleScreen() && !Port_RA_GetNotifyOnTopScreen();
+    if (sw != (onSecond ? &sSecond : &sMain) || !Port_RA_ToastActive()) return;
     if (SDL_GetRendererOutputSize(sw->renderer, &w, &h) != 0 || w <= 0) return;
     scale = w / 320;
     if (scale < 1) scale = 1;
@@ -719,6 +722,7 @@ void Screens_PresentCanvas(const float src[4], const float dst[4], const float f
         SDL_UpdateTexture(sw->bottom, NULL, bottom, BOTTOM_W * (int)sizeof(uint32_t));
         SDL_RenderCopy(sw->renderer, sw->bottom, NULL, &sw->bottomRect);
     }
+    DrawToast(sw);
     if (sReadbackWindow == 0) Readback(sw);
     SDL_RenderPresent(sw->renderer);
     PresentWindow(&sSecond, true, NULL, bottom);

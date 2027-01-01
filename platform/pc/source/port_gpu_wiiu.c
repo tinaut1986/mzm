@@ -3,9 +3,9 @@
  * of the Vita's backend (port_gpu_vita.c), which is a port of the 3DS's DrawFrame
  * (platform/3ds/source/port_gpu_renderer.c): see those for every "why". One eye, no stereo.
  *
- *  - The atlas, the affine BG2 and the paint textures are RGBA5551 rows the CPU writes (native
- *    halfwords: GX2 reads them as the big-endian CPU wrote them), the layer maps and the haze
- *    target RGBA8 render targets.
+ *  - The atlas, the affine BG2 and the paint textures are R5G5B5A1 rows the CPU writes, turned
+ *    from the common half's texel to the GPU's as they are written (Gx2Texel), the layer maps
+ *    and the haze target RGBA8 render targets.
  *  - The frame is composed at the GBA's own size in the canvas, an SDL texture of the TV's
  *    window (screens_pc.c), and SDL scales the GBA frame and its WIDE margins onto the TV, as
  *    the software frame is: drawing each tile scaled rounds tile edges on their own.
@@ -52,6 +52,14 @@ static unsigned sCanvasGeneration;
 static bool sCanvasReady;
 static bool sDepthTint;
 static bool sFrameDrawn; /* this frame's canvas holds a GPU frame (PortGpuWiiu_Present) */
+
+/* A texel of the common half (RGBA5551, red in the top bits) as the GPU reads it: GX2 leaves
+ * 16-bit textures without an endian swap, so the GPU takes the halfword little-endian, and its
+ * R5_G5_B5_A1 has red in the low bits and alpha in the top one. */
+static inline uint16_t Gx2Texel(AtlasTexel c) {
+    const unsigned v = (c >> 11) | (((c >> 6) & 0x1Fu) << 5) | (((c >> 1) & 0x1Fu) << 10) | ((c & 1u) << 15);
+    return (uint16_t)((v >> 8) | (v << 8));
+}
 
 /* PICA order inside an 8x8 block (Morton), as the 3DS backend's kSwizzleLUT. */
 static const uint8_t kSwizzle[64] = {
@@ -149,7 +157,7 @@ void PortGpu_PaintTexUpdate(const PortGpuTex* tex, uint32_t firstTexel, uint32_t
         const uint32_t block = i >> 6, m = i & 63u;
         const uint32_t x = (block % blocksPerRow) * 8u + sUnswizzleX[m];
         const uint32_t y = (block / blocksPerRow) * 8u + sUnswizzleY[m];
-        dst[y * pitch + x] = tex->paint[i];
+        dst[y * pitch + x] = Gx2Texel(tex->paint[i]);
         if (y < minY) minY = y;
         if (y > maxY) maxY = y;
     }
@@ -201,7 +209,8 @@ static void AtlasApplyStaged(void) {
         const int row = slot / ATLAS_TILES_PER_ROW;
         uint16_t* dst = atlas + (size_t)row * 8 * pitch + (size_t)(slot % ATLAS_TILES_PER_ROW) * 8;
         const AtlasTexel* src = sStageTexels[i];
-        for (int y = 0; y < 8; ++y) memcpy(dst + (size_t)y * pitch, src + y * 8, 8 * sizeof(uint16_t));
+        for (int y = 0; y < 8; ++y)
+            for (int px = 0; px < 8; ++px) dst[(size_t)y * pitch + px] = Gx2Texel(src[y * 8 + px]);
         sStageIndex[slot] = -1;
         if (row < minRow) minRow = row;
         if (row > maxRow) maxRow = row;
@@ -223,7 +232,8 @@ static void AtlasApplyStaged(void) {
                 for (int py = 0; py < 8; ++py)
                     for (int px = 0; px < 8; ++px) {
                         const uint8_t idx = PortGpu_GbaByte(g, (uint32_t)(py * 8 + px));
-                        dst[(cy * 8 + py) * apitch + cx * 8 + px] = Bgr555ToRgba5551(pal[idx], idx == 0);
+                        dst[(cy * 8 + py) * apitch + cx * 8 + px] =
+                            Gx2Texel(Bgr555ToRgba5551(pal[idx], idx == 0));
                     }
             }
         WiiuGx2_TexCpuWritten(&sAffineBg2.t, 0, apitch * AFF_BG2_DIM * 2);
