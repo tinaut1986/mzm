@@ -258,7 +258,8 @@ explicit shifts, in the port's guarded copies.
 
 **F. Saves and states.** `mzm.sav` stays the GBA's file byte for byte (issue
 #37): read and written as little-endian through the existing layout code.
-Save states are per platform (they already are per build).
+Save states are per platform: written in the console's byte order, so a state made on a 3DS
+or a PS Vita does not load on a Wii U, nor the other way round.
 
 ## Order of work
 
