@@ -17,6 +17,9 @@
 #include "port_bottom_ui.h"
 #include "port_draw2d.h"
 #include "audio_pc.h"
+#if defined(__vita__) || defined(__WIIU__)
+#include "port_web_guide_server.h"
+#endif
 #ifdef __vita__
 #include "port_gpu_renderer.h"
 #include "port_gpu_vita.h"
@@ -161,6 +164,9 @@ bool Platform_PC_Init(bool headless) {
 void Platform_PC_Cleanup(void) {
     /* A save still being written (src/sram/sram.c writes it from a thread) reaches mzm.sav. */
     extern void Port_FlushSramWait(void);
+#if defined(__vita__) || defined(__WIIU__)
+    WebGuide_Shutdown();
+#endif
     Port_FlushSramWait();
     Trace_RecordEnd(sFrame);
     Trace_Close();
@@ -422,6 +428,9 @@ void Platform_PC_AfterVBlank(void) {
         if (!BottomActive()) Port_RA_Update();
     }
 #endif
+#if defined(__vita__) || defined(__WIIU__)
+    if (!Trace_HasReplay()) WebGuide_Tick(); /* a replay stays offline */
+#endif
     if (BottomActive()) RenderBottom();
     Trace_LogFrame(sFrame, sFrameKeys, (sRenderEveryFrame && !gpuFrame) ? sFramebuffer : NULL,
                    BottomActive() ? sBottomFramebuffer : NULL);
@@ -483,6 +492,9 @@ void Platform_PC_AfterVBlank(void) {
         if (gPlatformPcInterrupted) sQuit = true;
         if (Frontend_TakeLayoutChanged()) sBottomValid = false;
         Frontend_PumpTouch();
+#ifdef __vita__
+        if (!Trace_HasReplay()) WebGuide_Tick(); /* its button is pressed here, with the game held */
+#endif
         if (Frontend_ShowsBottom()) RenderBottom();
         Frontend_PresentAndPace(gpuFrame ? NULL : sFramebuffer, Frontend_ShowsBottom() ? sBottomFramebuffer : NULL);
     }

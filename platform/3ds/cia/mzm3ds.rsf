@@ -114,6 +114,7 @@ AccessControlInfo:
     - gsp::Gpu
     - hid:USER
     - http:C
+    - mcu::HWC
     - ptm:u
     - soc:U
     - ssl:C
@@ -134,6 +135,7 @@ SystemControlInfo:
     gsp: 0x0004013000001c02
     hid: 0x0004013000001d02
     http: 0x0004013000002902
+    mcu: 0x0004013000001f02
     ptm: 0x0004013000002202
     socket: 0x0004013000002e02
     ssl: 0x0004013000002f02

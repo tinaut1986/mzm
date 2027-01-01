@@ -45,7 +45,7 @@ APP_TITLE       := Metroid Zero Mission 3DS
 # SMDH text fields have a hard 64-character limit, so the version is truncated
 # if "Native 3DS port of Metroid Zero Mission <VERSION>" would overflow it.
 APP_DESCRIPTION  = $(shell printf '%s %s' "Native 3DS port of Metroid Zero Mission" "$(VERSION)" | cut -c1-64)
-APP_AUTHOR      := metroidret + community
+APP_AUTHOR      := Tinaut1986 (metroidret's decomp)
 APP_ICON        := $(CURDIR)/assets/icon-48.png
 ifeq ($(wildcard $(APP_ICON)),)
   APP_ICON := $(CTRULIB)/default_icon.png
@@ -116,6 +116,7 @@ SRCS_3DS := \
 	$(CURDIR)/source/port_updater_parse.c \
 	$(CURDIR)/source/net_3ds.c \
 	$(CURDIR)/source/ftp_server_3ds.c \
+	$(CURDIR)/source/web_guide_3ds.c \
 	$(CURDIR)/source/cia_install_3ds.c \
 	$(CURDIR)/source/debug_link_3ds.c \
 	$(CURDIR)/source/port_ra_iwram_map.c \
@@ -147,7 +148,7 @@ OBJS_RC   := $(patsubst $(RCHEEVOS)/%.c, $(BUILD)/rcheevos/%.o, $(SRCS_RCHEEVOS)
 
 # Port code shared with the other platforms (port/ui: the bottom-screen UI).
 # Hand-written like platform/3ds/source, so it gets CFLAGS, not CFLAGS_DECOMP.
-SRCS_UI := $(ROOT)/port/ui/port_bottom_ui.c $(ROOT)/port/ui/port_ui_classic.c $(ROOT)/port/ui/port_ui_game.c
+SRCS_UI := $(ROOT)/port/ui/port_bottom_ui.c $(ROOT)/port/ui/port_ui_battery.c $(ROOT)/port/ui/port_ui_classic.c $(ROOT)/port/ui/port_ui_game.c $(ROOT)/port/web/port_web_guide_game.c $(ROOT)/port/web/port_web_guide_server.c
 # The GPU renderer's common half and what it draws from (port/gpu,
 # docs/gpu-renderer-common.md).
 SRCS_UI += $(addprefix $(ROOT)/port/gpu/, port_gpu_collect.c port_stereo_depth.c \
@@ -363,6 +364,7 @@ INCLUDES := \
 	-I$(ROOT)/port/generated \
 	-I$(ROOT)/port/ppu/include \
 	-I$(ROOT)/port/ui \
+	-I$(ROOT)/port/web \
 	-I$(ROOT)/port/gpu \
 	-I$(CURDIR)/source \
 	-I$(BUILD)/shaders \
@@ -521,7 +523,7 @@ ftp: $(TARGET).cia
 	@echo "Uploading $(TARGET).cia as mzm-3ds-$(VERSION).cia to FTP..."
 	curl --ftp-create-dirs -T $(TARGET).cia "ftp://$(FTP_HOST):$(FTP_PORT)/cias/mzm-3ds-$(VERSION).cia"
 
-$(TARGET).cia: $(TARGET).elf $(BUILD)/mzm-3ds.smdh $(BUILD)/banner.bnr
+$(TARGET).cia: $(TARGET).elf $(BUILD)/mzm-3ds.smdh $(BUILD)/banner.bnr $(wildcard $(CURDIR)/romfs/web/*)
 	@echo "Creating CIA: $(notdir $@)"
 	@$(MAKEROM) -f cia -o $@ -elf $(TARGET).elf -rsf $(CURDIR)/cia/mzm3ds.rsf $(CIA_VERSION) \
 		-icon $(BUILD)/mzm-3ds.smdh -banner $(BUILD)/banner.bnr -DAPP_ROMFS=$(CURDIR)/romfs
@@ -598,6 +600,10 @@ $(BUILD)/ui/%.o: $(ROOT)/%.c
 	@mkdir -p $(dir $@)
 	@echo "CC $<"
 	@$(CC) -MMD -MP -MF $(@:.o=.d) $(CFLAGS) $(INCLUDES) -c $< -o $@
+
+# Said here too: on Windows the .d files name their targets D:/..., which make does not match with its own /d/...,
+# and the two halves of the web guide share a structure (a build with --no-clean would mix both sizes).
+$(BUILD)/ui/port/web/port_web_guide_game.o $(BUILD)/ui/port/web/port_web_guide_server.o: $(wildcard $(ROOT)/port/web/*.h)
 
 # Compilación de archivos C bajo platform/3ds
 $(BUILD)/3ds/%.o: $(CURDIR)/%.c

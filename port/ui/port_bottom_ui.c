@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include "port_draw2d.h"
+#include "port_ui_battery.h"
 #include "port_ui_platform.h"
 #include "platform_gpu_3ds.h"
 #include "port_debug_tools.h"
@@ -24,7 +25,8 @@
 /* A colour of CLASSIC that is not MODERN's one moved. */
 #define UI_PICK(modern, classic) (gUiClassic ? (classic) : (modern))
 
-/* OPTIONS' THEME button, the width of the page (x 16..304). */
+/* OPTIONS' THEME button: the width of the page (x 16..304), or its left half beside WEB GUIDE on
+ * the consoles that have it (PortUi_WebGuideUsable). */
 #define THEME_BTN_Y 158
 #define THEME_BTN_H 28
 
@@ -213,12 +215,15 @@ static bool sBottomUiDirty = true;
 static uint32_t sBottomUiRedrawThrottle = 0;
 
 /* System status shown top-right of the tab bar (clock, battery, wifi).
- * Battery/charge come from PortUi_PollBattery (on the 3DS an IPC call,
- * polled slowly); wifi strength is read at draw time. */
-static bool sBatteryKnown = false;
-static uint8_t sBattLevel = 5;   /* 0..5 from PortUi_PollBattery */
-static bool sBattCharging = false;
+ * Battery/charge come from PortUi_PollBattery and port_ui_battery.c draws
+ * them; wifi strength is read at draw time. */
 static uint32_t sStatusPollCtr = 0;
+
+static void PollBattery(void) {
+    PortUiBatteryReading r = { .level = 5, .percent = -1 };
+    const bool known = PortUi_PollBattery(&r);
+    PortUiBattery_Update(known, &r, PortUi_NowMs());
+}
 
 void Port_BottomUI_MarkDirty(void) { sBottomUiDirty = true; }
 
@@ -389,12 +394,10 @@ void Port_BottomUI_FrameTick(void) {
         }
     }
 
-    /* Refresh battery ~every 2s; it moves far slower than the UI redraws.
+    /* Refresh battery every second; it moves far slower than the UI redraws.
      * The service may not be up yet the first time Port_BottomUI_Init ran
      * (3DS service bring-up order); PortUi_PollBattery keeps retrying. */
-    if ((sStatusPollCtr++ % 120u) == 0u) {
-        if (PortUi_PollBattery(&sBattLevel, &sBattCharging)) sBatteryKnown = true;
-    }
+    if ((sStatusPollCtr++ % 60u) == 0u) PollBattery();
     /* Save state jobs: redraw when one starts or ends (the "wait" message),
      * hand a freshly read screenshot to the modal that asked for it, and read
      * the state list the first time the tab is looked at. */
@@ -1554,7 +1557,7 @@ static void CenterMapOnTile(uint8_t tileX, uint8_t tileY) {
 }
 
 void Port_BottomUI_Init(void) {
-    if (PortUi_PollBattery(&sBattLevel, &sBattCharging)) sBatteryKnown = true;
+    PollBattery();
     sCurrentTab = BOTTOM_TAB_MAP;
     sFrameCounter = 0;
     sViewArea = 0;
@@ -2578,7 +2581,10 @@ void Port_BottomUI_HandleTouchDrag(int x, int y, bool isNewTap) {
                 sShowConfirmModal = true;
             } else if (x >= 164 && x <= 304 && y >= 122 && y <= 150) {
                 sShowUpdateModal = true;
-            } else if (x >= 16 && x <= 304 && y >= THEME_BTN_Y && y <= THEME_BTN_Y + THEME_BTN_H) {
+            } else if (PortUi_WebGuideUsable() && x >= 164 && x <= 304 && y >= THEME_BTN_Y && y <= THEME_BTN_Y + THEME_BTN_H) {
+                PortUi_ToggleWebGuide();
+            } else if (x >= 16 && x <= (PortUi_WebGuideUsable() ? 156 : 304) && y >= THEME_BTN_Y &&
+                       y <= THEME_BTN_Y + THEME_BTN_H) {
                 Port_BottomUI_SetTheme(!Port_BottomUI_GetTheme());
                 Port_Config_Save();
             }
@@ -2687,7 +2693,11 @@ void Port_BottomUI_TouchReleased(void) {
                 float contentY = viewY0 - sRemapScrollY;
                 float relY = (float)sTouchStartY - contentY;
                 int tapIdx = (int)(relY / 26.0f);
-                if (tapIdx >= 0 && tapIdx <= 10 && !PortUi_RemapSlotUsable(tapIdx)) {
+                /* Asked before the comparisons: with the call among them GCC keeps their result in
+                 * the condition register across it (mfcr / mtcrf), which Cemu's recompiler gets
+                 * wrong: every row cycled the C-stick. */
+                const bool usable = PortUi_RemapSlotUsable(tapIdx);
+                if (tapIdx >= 0 && tapIdx <= 10 && !usable) {
                     /* No such button on this console: N/A. */
                 } else if (tapIdx >= 0 && tapIdx < 10) {
                     /* Open action picker popup */
@@ -2821,42 +2831,17 @@ static void DrawSystemStatus(void) {
     const uint32_t textCol  = Draw2D_Color32(210, 220, 235, 255);
     const float cy = 13.0f;
 
-    /* Battery, at the far right. 15x8 shell + a 2x4 nub. */
-    float bx = 299.0f, by = cy - 4.0f;
-    Draw2D_Rect(bx, by, 0.6f, 15.0f, 1.0f, frameCol);
-    Draw2D_Rect(bx, by + 7.0f, 0.6f, 15.0f, 1.0f, frameCol);
-    Draw2D_Rect(bx, by, 0.6f, 1.0f, 8.0f, frameCol);
-    Draw2D_Rect(bx + 14.0f, by, 0.6f, 1.0f, 8.0f, frameCol);
-    Draw2D_Rect(bx + 15.0f, by + 2.0f, 0.6f, 2.0f, 4.0f, frameCol);
-    if (sBatteryKnown) {
-        int lvl = sBattLevel; if (lvl > 5) lvl = 5;
-        /* Interior is cols bx+1..bx+13 / rows by+1..by+6; inset the fill 1px on
-         * every side (max width 11, so a full gauge still shows a right margin). */
-        float fillW = (float)lvl * (11.0f / 5.0f);
-        uint32_t fc = sBattCharging      ? Draw2D_Color32(90, 210, 120, 255)
-                    : lvl <= 1           ? Draw2D_Color32(230, 80, 60, 255)
-                    : lvl == 2           ? Draw2D_Color32(235, 190, 70, 255)
-                                         : Draw2D_Color32(110, 205, 130, 255);
-        if (fillW > 0.0f) Draw2D_Rect(bx + 2.0f, by + 2.0f, 0.61f, fillW, 4.0f, fc);
-        if (sBattCharging) {
-            /* small bolt, dark so it reads on the light-green charging fill */
-            const uint32_t boltCol = Draw2D_Color32(15, 60, 30, 255);
-            Draw2D_Triangle(bx + 8.0f, by + 1.0f, boltCol, bx + 5.0f, by + 5.0f, boltCol,
-                             bx + 8.0f, by + 5.0f, boltCol, 0.63f);
-            Draw2D_Triangle(bx + 7.0f, by + 3.0f, boltCol, bx + 10.0f, by + 3.0f, boltCol,
-                             bx + 7.0f, by + 6.0f, boltCol, 0.63f);
-        }
-    } else {
-        Draw2D_Rect(bx + 5.0f, by + 3.0f, 0.61f, 4.0f, 2.0f, dimCol);
-    }
+    /* Battery, at the far right. */
+    static const uint8_t* digits[10];
+    for (int i = 0; i < 10; ++i) digits[i] = GetGlyph((char)('0' + i));
+    PortUiBattery_Draw(PortUi_NowMs(), digits);
 
     /* Wifi: three rising bars, lit up to the current strength (0..3). */
     int wifi = PortUi_WifiStrength();          /* 0..3 */
-    float wx = bx - 16.0f;
+    float wx = (float)PORT_UI_BATTERY_X - 14.0f;
     for (int i = 0; i < 3; ++i) {
         float h = 3.0f + (float)i * 2.0f;
-        /* Bottom-aligned to the battery shell's lower edge (by + 8 == cy + 4)
-         * so the whole cluster shares one baseline. */
+        /* Bottom-aligned to the clock's digits. */
         Draw2D_Rect(wx + (float)i * 4.0f, cy + 4.0f - h, 0.6f, 2.0f, h,
                           (i < wifi) ? frameCol : dimCol);
     }
@@ -5516,14 +5501,32 @@ static void RenderOptionsView(void) {
             { "THEME: MODERNE", "THEME: CLASSIQUE" }, { "TEMA: MODERNO", "TEMA: CLASSICO" },
             { "TEMA: MODERNO", "TEMA: CLASICO" }, { "TEMA: MODERNO", "TEMA: CLÁSSICO" }
         };
-        DrawButton(16.0f, (float)THEME_BTN_Y, 288.0f, (float)THEME_BTN_H, themeNames[lang][gUiClassic ? 1 : 0],
-                   Draw2D_Color32(255, 255, 255, 255), BTN_BLUE_BODY, BTN_BLUE_BORDER);
+        const bool webGuide = PortUi_WebGuideUsable();
+        DrawButton(16.0f, (float)THEME_BTN_Y, webGuide ? 140.0f : 288.0f, (float)THEME_BTN_H,
+                   themeNames[lang][gUiClassic ? 1 : 0], Draw2D_Color32(255, 255, 255, 255), BTN_BLUE_BODY, BTN_BLUE_BORDER);
+        if (webGuide) {
+            /* The page to open in a browser on the same network, while it is on. */
+            static const char* const guideNames[8] = { "WEB GUIDE", "WEB GUIDE", "WEB GUIDE", "WEB-GUIDE",
+                                                       "GUIDE WEB", "GUIDA WEB", "GUIA WEB", "GUIA WEB" };
+            static const char* const offNames[8] = { "OFF", "OFF", "OFF", "AUS", "DESACTIVE", "DISATTIVO", "DESACTIVADA", "DESATIVADO" };
+            const bool on = PortUi_WebGuideOn();
+            char address[32];
+            bool serving = false;
+            if (on) serving = PortUi_WebGuideAddress(address, sizeof(address));
+            else snprintf(address, sizeof(address), "%s", offNames[lang]);
+            const bool pressed = DrawButtonBox(164.0f, (float)THEME_BTN_Y, 140.0f, (float)THEME_BTN_H, BTN_BLUE_BODY, BTN_BLUE_BORDER);
+            const float ty = (float)THEME_BTN_Y + (pressed ? 1.0f : 0.0f);
+            DrawTextCentered(234.0f, ty + 5.0f, 1.0f, guideNames[lang], Draw2D_Color32(255, 255, 255, 255));
+            DrawTextCentered(234.0f, ty + 16.0f, 1.0f, address,
+                             serving ? Draw2D_Color32(120, 255, 160, 255) : UI_PICK(Draw2D_Color32(150, 170, 200, 255), UIC_PALE));
+        }
     }
 
     if (gUiClassic) { /* the yellow lamps of the item rows */
         static const float kLamps[][2] = { { 22.0f, 58.0f }, { 22.0f, 94.0f }, { 22.0f, 132.0f }, { 170.0f, 132.0f },
-                                           { 22.0f, 168.0f } };
-        for (size_t i = 0; i < sizeof(kLamps) / sizeof(kLamps[0]); ++i) {
+                                           { 22.0f, 168.0f }, { 170.0f, 168.0f } };
+        const size_t lamps = sizeof(kLamps) / sizeof(kLamps[0]) - (PortUi_WebGuideUsable() ? 0 : 1);
+        for (size_t i = 0; i < lamps; ++i) {
             const float lx = kLamps[i][0], ly = kLamps[i][1];
             Draw2D_Rect(lx, ly, 0.93f, 7.0f, 7.0f, UI_RAW32(255, 156, 0, 255));
             Draw2D_Rect(lx, ly, 0.94f, 5.0f, 5.0f, UIC_YELLOW);
@@ -5535,8 +5538,11 @@ static void RenderOptionsView(void) {
     {
         const char* sys = PortUi_SystemName(); /* NULL on the 3DS */
         char footer[96];
-        snprintf(footer, sizeof(footer), "METROID ZERO MISSION %s %s", sys ? sys : "3DS", MZM_PORT_VERSION_LABEL);
-        DrawTextCentered(160.0f, 212.0f, 1.0f, footer, Draw2D_Color32(90, 115, 145, 255));
+        /* Who makes the port and where it comes from: its installers get shared without the page. */
+        snprintf(footer, sizeof(footer), "METROID ZERO MISSION %s BY TINAUT1986", sys ? sys : "3DS");
+        DrawTextCentered(160.0f, 195.0f, 1.0f, footer, Draw2D_Color32(150, 175, 205, 255));
+        DrawTextCentered(160.0f, 206.0f, 1.0f, "GITHUB.COM/TINAUT1986/MZM", Draw2D_Color32(90, 115, 145, 255));
+        DrawTextCentered(160.0f, 217.0f, 1.0f, MZM_PORT_VERSION_LABEL, Draw2D_Color32(90, 115, 145, 255));
     }
 
     /* Render active modal on top */
@@ -7279,7 +7285,7 @@ void Port_BottomUI_NavHide(void) {
 }
 #else
 static void RemapPickerOpened(void) {}
-static void RemapPickerClosed(void) {}
+static void RemapPickerClosed(void) { sRemapSelectButtonIdx = -1; }
 static void NavNewPage(void) {}
 static void NavPageClosed(void) {}
 #endif

@@ -17,6 +17,7 @@
 #include "port_state_thumb.h"
 #include "port_state_vars.h"
 #include "port_state_ptrs.h"
+#include "port_bottom_ui.h"    /* Port_BottomUI_Language */
 #include "port_rom.h"          /* gRomRegion */
 #include "structs/audio.h"
 #include "structs/in_game_timer.h"   /* gInGameTimer */     /* struct MusicInfo: the few fields kept across a load */
@@ -29,8 +30,8 @@
 
 /* Decomp globals used only for the "am I in gameplay" gate and the slot
  * label -- extern'd rather than pulling in the big struct headers. */
-extern u8  gMainGameMode;
-extern u8  gSubGameMode1;
+extern s16 gMainGameMode;
+extern s16 gSubGameMode1;
 extern u8  gCurrentArea;
 extern u8  gCurrentRoom;
 extern u16 gFrameCounter16Bit;
@@ -46,6 +47,7 @@ extern void PlayCurrentMusicTrack(void);
  * port/port_constructor_init.c): pure assignments, safe to repeat. */
 extern void PortGen_All_Init(void);
 extern void Port_InitConstructorPointers(void);
+extern void Port_RestoreInGameCutsceneFunction(void);
 
 /* Bounds of the decompilation's scattered .data/.bss, bracketed by
  * ewram_symbols.ld. Linker symbols: take their addresses, never their
@@ -194,8 +196,30 @@ static uint32_t sJobId = 0;
 static int      sJobDelay = 0;
 static int      sJobWaited = 0;
 
-static char sMsg[48] = "";
-static int  sMsgTtl   = 0;
+/* The result of the last job. Kept as an id and turned into text when it is read, in the
+ * language the interface has then: loading a state can change the game's language. */
+typedef enum {
+    SS_MSG_NONE,
+    SS_MSG_SAVED,               /* the ones up to SS_MSG_DELETED carry the state's number */
+    SS_MSG_LOADED,
+    SS_MSG_DELETED,
+    SS_MSG_SAVE_FAILED,         /* from here on, failures */
+    SS_MSG_SAVE_FAILED_SD,
+    SS_MSG_DELETE_FAILED,
+    SS_MSG_NOT_FOUND,
+    SS_MSG_CORRUPT,
+    SS_MSG_OTHER_VERSION,
+    SS_MSG_OTHER_BUILD,
+    SS_MSG_OTHER_ROM,
+    SS_MSG_INCOMPATIBLE,
+    SS_MSG_NO_MEMORY,
+    SS_MSG_GAMEPLAY_ONLY,
+    SS_MSG_COUNT
+} SsMsg;
+
+static SsMsg    sMsg = SS_MSG_NONE;
+static unsigned sMsgNumber = 0;
+static int      sMsgTtl = 0;
 
 /* One entry per state file, newest first. */
 typedef struct {
@@ -223,10 +247,45 @@ const char* Port_SaveState_AreaName(unsigned a) {
     return (a < sizeof(kNames) / sizeof(kNames[0])) ? kNames[a] : "???";
 }
 
-static void SsSetMsg(const char* m) {
-    snprintf(sMsg, sizeof(sMsg), "%s", m);
+/* EN, DE, FR, IT, ES, PT-BR. Japanese gets English (the interface's font has no kana). */
+#define SS_MSG_LANGS 6
+static const char* const kMsgText[SS_MSG_COUNT][SS_MSG_LANGS] = {
+    [SS_MSG_SAVED] = { "STATE %u SAVED", "STAND %u GESPEICHERT", "ÉTAT %u SAUVEGARDÉ",
+        "STATO %u SALVATO", "ESTADO %u GUARDADO", "ESTADO %u SALVO" },
+    [SS_MSG_LOADED] = { "STATE %u LOADED", "STAND %u GELADEN", "ÉTAT %u CHARGÉ",
+        "STATO %u CARICATO", "ESTADO %u CARGADO", "ESTADO %u CARREGADO" },
+    [SS_MSG_DELETED] = { "STATE %u DELETED", "STAND %u GELÖSCHT", "ÉTAT %u SUPPRIMÉ",
+        "STATO %u ELIMINATO", "ESTADO %u BORRADO", "ESTADO %u APAGADO" },
+    [SS_MSG_SAVE_FAILED] = { "SAVE FAILED", "SPEICHERN FEHLGESCHLAGEN", "ÉCHEC DE LA SAUVEGARDE",
+        "SALVATAGGIO NON RIUSCITO", "GUARDADO FALLIDO", "FALHA AO SALVAR" },
+    [SS_MSG_SAVE_FAILED_SD] = { "SAVE FAILED (SD)", "SPEICHERN FEHLGESCHLAGEN (SD)", "ÉCHEC DE LA SAUVEGARDE (SD)",
+        "SALVATAGGIO NON RIUSCITO (SD)", "GUARDADO FALLIDO (SD)", "FALHA AO SALVAR (SD)" },
+    [SS_MSG_DELETE_FAILED] = { "DELETE FAILED", "LÖSCHEN FEHLGESCHLAGEN", "ÉCHEC DE LA SUPPRESSION",
+        "ELIMINAZIONE NON RIUSCITA", "BORRADO FALLIDO", "FALHA AO APAGAR" },
+    [SS_MSG_NOT_FOUND] = { "STATE NOT FOUND", "STAND NICHT GEFUNDEN", "ÉTAT INTROUVABLE",
+        "STATO NON TROVATO", "ESTADO NO ENCONTRADO", "ESTADO NÃO ENCONTRADO" },
+    [SS_MSG_CORRUPT] = { "STATE CORRUPTED", "STAND BESCHÄDIGT", "ÉTAT CORROMPU",
+        "STATO DANNEGGIATO", "ESTADO CORRUPTO", "ESTADO CORROMPIDO" },
+    [SS_MSG_OTHER_VERSION] = { "STATE FROM ANOTHER VERSION", "STAND AUS EINER ANDEREN VERSION", "ÉTAT D'UNE AUTRE VERSION",
+        "STATO DI UN'ALTRA VERSIONE", "ESTADO DE OTRA VERSIÓN", "ESTADO DE OUTRA VERSÃO" },
+    [SS_MSG_OTHER_BUILD] = { "STATE FROM ANOTHER BUILD", "STAND AUS EINEM ANDEREN BUILD", "ÉTAT D'UN AUTRE BUILD",
+        "STATO DI UN'ALTRA BUILD", "ESTADO DE OTRA BUILD", "ESTADO DE OUTRA BUILD" },
+    [SS_MSG_OTHER_ROM] = { "STATE FROM ANOTHER ROM", "STAND AUS EINER ANDEREN ROM", "ÉTAT D'UNE AUTRE ROM",
+        "STATO DI UN'ALTRA ROM", "ESTADO DE OTRA ROM", "ESTADO DE OUTRA ROM" },
+    [SS_MSG_INCOMPATIBLE] = { "INCOMPATIBLE STATE", "STAND NICHT KOMPATIBEL", "ÉTAT INCOMPATIBLE",
+        "STATO INCOMPATIBILE", "ESTADO INCOMPATIBLE", "ESTADO INCOMPATÍVEL" },
+    [SS_MSG_NO_MEMORY] = { "OUT OF MEMORY", "NICHT GENUG SPEICHER", "MÉMOIRE INSUFFISANTE",
+        "MEMORIA INSUFFICIENTE", "SIN MEMORIA", "SEM MEMÓRIA" },
+    [SS_MSG_GAMEPLAY_ONLY] = { "ONLY DURING GAMEPLAY", "NUR WÄHREND DES SPIELS", "SEULEMENT EN COURS DE PARTIE",
+        "SOLO DURANTE LA PARTITA", "SOLO DURANTE LA PARTIDA", "SÓ DURANTE O JOGO" },
+};
+
+static void SsSetMsgNumber(SsMsg m, unsigned number) {
+    sMsg = m;
+    sMsgNumber = number;
     sMsgTtl = 180;
 }
+static void SsSetMsg(SsMsg m) { SsSetMsgNumber(m, 0); }
 
 static void SsPath(char* out, size_t n, uint32_t id) { snprintf(out, n, SS_PATH_FMT, (unsigned)id); }
 static void SsThumbPath(char* out, size_t n, uint32_t id) { snprintf(out, n, SS_THUMB_FMT, (unsigned)id); }
@@ -659,7 +718,7 @@ static void Ss4Load(FILE* f, const SsHeader* h, uint32_t id) {
     SsBuildRegions(mem);
     uint32_t memTotal = 0;
     for (int i = 0; i < SS4_MEM_REGIONS; ++i) {
-        if (h->regionSize[i] != mem[i].size) { fclose(f); SsSetMsg("ESTADO DE OTRA VERSION"); return; }
+        if (h->regionSize[i] != mem[i].size) { fclose(f); SsSetMsg(SS_MSG_OTHER_VERSION); return; }
         memTotal += mem[i].size;
     }
 
@@ -669,13 +728,13 @@ static void Ss4Load(FILE* f, const SsHeader* h, uint32_t id) {
     fseek(f, 0, SEEK_END);
     const long size = ftell(f);
     fseek(f, here, SEEK_SET);
-    if (here < 0 || size < here) { fclose(f); SsSetMsg("ESTADO CORRUPTO"); return; }
+    if (here < 0 || size < here) { fclose(f); SsSetMsg(SS_MSG_CORRUPT); return; }
     const size_t bodySize = (size_t)(size - here);
     unsigned char* buf = (unsigned char*)malloc(bodySize);
-    if (!buf) { fclose(f); SsSetMsg("SIN MEMORIA"); return; }
+    if (!buf) { fclose(f); SsSetMsg(SS_MSG_NO_MEMORY); return; }
     const bool read = fread(buf, 1, bodySize, f) == bodySize;
     fclose(f);
-    if (!read) { free(buf); SsSetMsg("ESTADO CORRUPTO"); return; }
+    if (!read) { free(buf); SsSetMsg(SS_MSG_CORRUPT); return; }
 
     /* Dry run over the variable and relocation blocks: everything has to
      * parse and end in the marker before anything is applied. */
@@ -698,7 +757,7 @@ static void Ss4Load(FILE* f, const SsHeader* h, uint32_t id) {
         else if (kind == PSR_FUNC) SsGetName(&c, false, name, sizeof(name));
         else { SsGetName(&c, false, name, sizeof(name)); SsGetU32(&c); }
     }
-    if (c.bad || SsGetU32(&c) != SS4_END_MARK) { free(buf); SsSetMsg("ESTADO CORRUPTO"); return; }
+    if (c.bad || SsGetU32(&c) != SS4_END_MARK) { free(buf); SsSetMsg(SS_MSG_CORRUPT); return; }
 
     /* Apply. */
     c = (SsCursor){ buf, buf + bodySize, false };
@@ -747,6 +806,7 @@ static void Ss4Load(FILE* f, const SsHeader* h, uint32_t id) {
         else { SsGetName(&c, false, r.target, sizeof(r.target)); r.targetOff = SsGetU32(&c); }
         if (!PortStatePtrs_Apply(&r)) ++dropped;
     }
+    Port_RestoreInGameCutsceneFunction();
     free(buf);
     (void)dropped;
 
@@ -758,9 +818,7 @@ static void Ss4Load(FILE* f, const SsHeader* h, uint32_t id) {
     Port_GpuRenderer_InvalidateAll();
     PlayCurrentMusicTrack();
 
-    char m[48];
-    snprintf(m, sizeof(m), "ESTADO %u CARGADO", SsNumber(id));
-    SsSetMsg(m);
+    SsSetMsgNumber(SS_MSG_LOADED, SsNumber(id));
 }
 
 /* Writes the machine to state file `id`. */
@@ -779,7 +837,7 @@ static void SsDoSave(uint32_t id, bool isNew) {
     SsPath(path, sizeof(path), id);
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     FILE* f = fopen(tmp, "wb");
-    if (!f) { SsSetMsg("GUARDADO FALLIDO (SD)"); return; }
+    if (!f) { SsSetMsg(SS_MSG_SAVE_FAILED_SD); return; }
 
     /* Format 4 needs the variable table; a binary that was not post-processed
      * (tools/gen_state_vars.py) saves the build-bound format 3. */
@@ -828,7 +886,7 @@ static void SsDoSave(uint32_t id, bool isNew) {
     }
     if (!ok) {
         remove(tmp);
-        SsSetMsg("GUARDADO FALLIDO");
+        SsSetMsg(SS_MSG_SAVE_FAILED);
         return;
     }
 
@@ -848,28 +906,26 @@ static void SsDoSave(uint32_t id, bool isNew) {
     SsWriteCensus(id);
 #endif
 
-    char m[48];
-    snprintf(m, sizeof(m), "ESTADO %u GUARDADO", SsNumber(id));
-    SsSetMsg(m);
+    SsSetMsgNumber(SS_MSG_SAVED, SsNumber(id));
 }
 
 static void SsDoLoad(uint32_t id) {
     char path[160];
     SsPath(path, sizeof(path), id);
     FILE* f = fopen(path, "rb");
-    if (!f) { SsSetMsg("ESTADO NO ENCONTRADO"); return; }
+    if (!f) { SsSetMsg(SS_MSG_NOT_FOUND); return; }
 
     SsHeader h;
     const uint32_t version = SsReadHeader(f, &h);
     if (version == SS_VERSION_V4 || version == SS_VERSION_V5 || version == SS_VERSION_V6) {
-        if (!SsHeaderLoadable(&h, version)) { fclose(f); SsSetMsg("ESTADO DE OTRA ROM"); return; }
+        if (!SsHeaderLoadable(&h, version)) { fclose(f); SsSetMsg(SS_MSG_OTHER_ROM); return; }
         Ss4Load(f, &h, id);   /* closes f */
         return;
     }
     if ((version != SS_VERSION && version != SS_VERSION_V2) ||
         h.regionCount != SS_REGIONS) {
         fclose(f);
-        SsSetMsg("ESTADO INCOMPATIBLE");
+        SsSetMsg(SS_MSG_INCOMPATIBLE);
         return;
     }
 
@@ -879,7 +935,7 @@ static void SsDoLoad(uint32_t id) {
      * UpdateTrack data-abort. */
     if (h.buildFingerprint != SsBuildFingerprint()) {
         fclose(f);
-        SsSetMsg("ESTADO DE OTRA BUILD");
+        SsSetMsg(SS_MSG_OTHER_BUILD);
         return;
     }
 
@@ -889,7 +945,7 @@ static void SsDoLoad(uint32_t id) {
     for (int i = 0; i < n; ++i) {
         if (h.regionSize[i] != r[i].size) {
             fclose(f);
-            SsSetMsg("ESTADO DE OTRA VERSION");
+            SsSetMsg(SS_MSG_OTHER_VERSION);
             return;
         }
         total += r[i].size;
@@ -898,10 +954,10 @@ static void SsDoLoad(uint32_t id) {
     /* Read the whole payload before touching live memory: a short read must
      * not leave the machine half-restored. */
     unsigned char* buf = (unsigned char*)malloc(total);
-    if (!buf) { fclose(f); SsSetMsg("SIN MEMORIA"); return; }
+    if (!buf) { fclose(f); SsSetMsg(SS_MSG_NO_MEMORY); return; }
     bool ok = fread(buf, 1, total, f) == total;
     fclose(f);
-    if (!ok) { free(buf); SsSetMsg("ESTADO CORRUPTO"); return; }
+    if (!ok) { free(buf); SsSetMsg(SS_MSG_CORRUPT); return; }
 
     uint32_t off = 0;
     for (int i = 0; i < n; ++i) {
@@ -923,9 +979,7 @@ static void SsDoLoad(uint32_t id) {
      * are rebuilt rather than trusted. */
     PlayCurrentMusicTrack();
 
-    char m[48];
-    snprintf(m, sizeof(m), "ESTADO %u CARGADO", SsNumber(id));
-    SsSetMsg(m);
+    SsSetMsgNumber(SS_MSG_LOADED, SsNumber(id));
 }
 
 static void SsDoDelete(uint32_t id) {
@@ -936,9 +990,7 @@ static void SsDoDelete(uint32_t id) {
     SsThumbPath(path, sizeof(path), id);
     remove(path);
     if (ok) SsRemove(id);
-    char m[48];
-    snprintf(m, sizeof(m), ok ? "ESTADO %u BORRADO" : "BORRADO FALLIDO", number);
-    SsSetMsg(m);
+    SsSetMsgNumber(ok ? SS_MSG_DELETED : SS_MSG_DELETE_FAILED, number);
 }
 
 static void SsDoThumb(uint32_t id) {
@@ -1004,7 +1056,7 @@ void Port_SaveState_ServicePending(void) {
     if (needsGameplay && sReadyFrames < SS_READY_FRAMES) {
         if (++sJobWaited > SS_JOB_GIVE_UP_FRAMES) {
             sJob = PORT_SS_JOB_NONE;
-            SsSetMsg("SOLO DURANTE LA PARTIDA");
+            SsSetMsg(SS_MSG_GAMEPLAY_ONLY);
         }
         return;
     }
@@ -1035,5 +1087,14 @@ bool Port_SaveState_GetInfoAt(int index, PortSaveStateInfo* out) {
     return true;
 }
 
-const char* Port_SaveState_LastMessage(void) { return sMsg; }
+const char* Port_SaveState_LastMessage(void) {
+    static char text[64];
+    if (sMsg == SS_MSG_NONE) return "";
+    const int lang = Port_BottomUI_Language() - 2;   /* 0 and 1 are Japanese, 2 is English */
+    const char* format = kMsgText[sMsg][(lang >= 0 && lang < SS_MSG_LANGS) ? lang : 0];
+    if (sMsg > SS_MSG_DELETED) return format;
+    snprintf(text, sizeof(text), format, sMsgNumber);
+    return text;
+}
+bool Port_SaveState_LastFailed(void) { return sMsg > SS_MSG_DELETED; }
 int Port_SaveState_MessageTtl(void) { return sMsgTtl; }

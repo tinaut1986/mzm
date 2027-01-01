@@ -154,6 +154,7 @@ static const char* const sConfigPath = "mzm3ds.ini";
 
 static bool sAutoHideHud = true;
 static bool sHideSpoilers = true;
+static bool sWebGuide = false; /* port/web/port_web_guide_server.h */
 static bool sHudOutside = false;
 static bool sGbaBezel = false;
 
@@ -238,6 +239,7 @@ void Port_Config_Save(void) {
     fprintf(file, "show_fps=%d\n", sFpsPosition);
     fprintf(file, "auto_hide_hud=%u\n", sAutoHideHud ? 1u : 0u);
     fprintf(file, "hide_spoilers=%u\n", sHideSpoilers ? 1u : 0u);
+    fprintf(file, "web_guide=%u\n", sWebGuide ? 1u : 0u);
     fprintf(file, "hud_outside=%u\n", sHudOutside ? 1u : 0u);
     fprintf(file, "gba_bezel=%u\n", sGbaBezel ? 1u : 0u);
     fprintf(file, "gba_fx_grade=%d\n", sGbaFxGrade);
@@ -385,6 +387,8 @@ void Port_Config_Load(void) {
             sAutoHideHud = (val != 0);
         } else if (strcmp(key, "hide_spoilers") == 0) {
             sHideSpoilers = (val != 0);
+        } else if (strcmp(key, "web_guide") == 0) {
+            sWebGuide = (val != 0);
         } else if (strcmp(key, "hud_outside") == 0) {
             sHudOutside = (val != 0);
         } else if (strcmp(key, "gba_bezel") == 0) {
@@ -460,6 +464,9 @@ void Port_Config_SetAutoHideHud(bool autoHide) { sAutoHideHud = autoHide; Port_C
 
 bool Port_Config_GetHideSpoilers(void) { return sHideSpoilers; }
 void Port_Config_SetHideSpoilers(bool hide) { sHideSpoilers = hide; Port_Config_Save(); }
+
+bool Port_Config_GetWebGuide(void) { return sWebGuide; }
+void Port_Config_SetWebGuide(bool on) { sWebGuide = on; Port_Config_Save(); }
 
 bool Port_Config_GetHudOutside(void) { return sHudOutside; }
 void Port_Config_SetHudOutside(bool outside) { sHudOutside = outside; Port_Config_Save(); }

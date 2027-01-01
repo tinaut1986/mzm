@@ -85,6 +85,7 @@ static const Rule kRules[] = {
     { "gSamusPhysics",                  M(SP_ROM), 0 },
     { "gCurrentSprite",                 M(SP_ROM), 0 },
     { "gSubSpriteData1",                M(SP_ROM), 0 },
+    { "gSubSpriteData2",                M(SP_ROM), 0 },
     { "gCurrentRoomEntry",              M(SP_ROM), 0 },
     { "gBgPointersAndDimensions",       M(SP_EWRAM), 0 },
     { "gTilemapAndClipPointers",        M(SP_EWRAM), 0 },
@@ -110,6 +111,8 @@ static const char* const kNotSaved[] = {
     "gSoundCodeA", "gSoundCodeB", "gSoundCodeC",
     "gSoundCodeAPointer", "gSoundCodeBPointer", "gSoundCodeCPointer",
     "gInterruptCode", "gVBlankCallback",
+    /* functions kFuncs does not know: the address of another build is no use */
+    "gHBlankCallback", "gVCountCallback", "gSerialCommunicationCallback",
     /* the save thread (src/sram/sram.c): handles, a mutex and the snapshot it writes */
     "sSramSnapshot", "sSramDirty", "sSnapshotPending", "sShutdown",
     "sSaveMutex", "sSaveCond", "sSaveThread", "sSaveThreadStarted",

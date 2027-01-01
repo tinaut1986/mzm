@@ -95,7 +95,11 @@ else ifeq ($(OS_TARGET),wiiu)
   SDL_LIBS := -L$(DEVKITPRO)/portlibs/wiiu/lib -L$(DEVKITPRO)/portlibs/ppc/lib -lSDL2 \
 	-lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lbrotlidec -lbrotlicommon -lz -L$(WUT_ROOT)/lib -lwut
   SYM_PREFIX :=
-  OS_LDFLAGS := -specs=$(WUT_ROOT)/share/wut.specs
+  # wut's specs and linker script with the save states' brackets added, made from the installed
+  # wut's (the rules before $(ELF)'s). Relative paths: the native gcc reads no MSYS ones there.
+  WIIU_LD := build/wiiu/mzm-wiiu.ld
+  WIIU_SPECS := build/wiiu/mzm-wiiu.specs
+  OS_LDFLAGS := -specs=$(WIIU_SPECS)
   OS_SRCS := $(CURDIR)/source/wiiu_support.c $(CURDIR)/source/port_updater_console.c
   OS_UI_SRCS := $(ROOT)/platform/3ds/source/port_updater_parse.c
 else ifeq ($(OS_TARGET),vita)
@@ -303,6 +307,7 @@ SRCS_ROOT := \
 # versions are in source/port_services_pc.c.
 SRCS_UI := \
 	$(ROOT)/port/ui/port_bottom_ui.c \
+	$(ROOT)/port/ui/port_ui_battery.c \
 	$(ROOT)/port/ui/port_ui_classic.c \
 	$(ROOT)/port/ui/port_ui_game.c \
 	$(ROOT)/port/ui/port_draw2d_soft.c \
@@ -320,14 +325,18 @@ SRCS_UI += $(addprefix $(ROOT)/port/gpu/, port_gpu_collect.c port_stereo_depth.c
 # the PS Vita applies the mapping; the other builds link them for the UI's settings.
 SRCS_UI += $(addprefix $(ROOT)/port/, port_input.c port_auto_bomb.c port_auto_space_jump.c port_charge_pull.c)
 
-# Save states on the Vita and on Linux: the 3DS's code (docs/3ds-save-states.md); the table of
+# Save states on the Vita, the Wii U and Linux: the 3DS's code (docs/3ds-save-states.md); the table of
 # the decomp's globals is filled in after the link (tools/gen_state_vars.py, the $(ELF) /
 # $(TARGET) rule). Linux brackets the globals with linux/save-state-brackets.ld, added to ld's
-# own script; the screenshot is the software PPU's (port_state_thumb_soft.c).
-ifneq ($(filter vita linux,$(OS_TARGET)),)
+# own script; the Wii U adds them to wut's script (wiiu/state-brackets.sed). The screenshot is
+# the software PPU's (port_state_thumb_soft.c).
+ifneq ($(filter vita wiiu linux,$(OS_TARGET)),)
 SRCS_UI += $(addprefix $(ROOT)/platform/3ds/source/, port_save_state.c port_state_vars.c \
 	port_state_ptrs.c port_state_blob.c)
 CPPFLAGS += -DPORT_PC_STATES
+endif
+ifeq ($(OS_TARGET),wiiu)
+OS_SRCS += $(CURDIR)/source/port_state_thumb_soft.c
 endif
 ifeq ($(OS_TARGET),linux)
 OS_SRCS += $(CURDIR)/source/port_state_thumb_soft.c
@@ -363,6 +372,15 @@ SRCS_UI += $(addprefix $(ROOT)/platform/3ds/source/, port_retroachievements_3ds.
 CPPFLAGS += -I$(RCHEEVOS)/include -I$(RCHEEVOS)/src/rhash -I$(ROOT)/third_party/stb
 endif
 
+# The web guide (docs/web-guide.md) on the PS Vita and the Wii U. The page's files go in the binary.
+ifneq ($(filter vita wiiu,$(OS_TARGET)),)
+SRCS_UI += $(ROOT)/port/web/port_web_guide_game.c $(ROOT)/port/web/port_web_guide_server.c
+OS_SRCS += $(CURDIR)/source/web_guide_pc.c
+CPPFLAGS += -I$(ROOT)/port/web
+WEB_GUIDE_FILES := $(addprefix $(ROOT)/platform/3ds/romfs/web/,index.html game.js rooms.js rooms.json places.json)
+WEB_GUIDE_PAGES := $(BUILD)/web_guide_pages.c
+endif
+
 SRCS_PC := \
 	$(CURDIR)/source/main_pc.c \
 	$(CURDIR)/source/platform_pc.c \
@@ -377,7 +395,7 @@ SRCS_PC := \
 OBJS_ROOT := $(patsubst $(ROOT)/%.c, $(BUILD)/root/%.o, $(SRCS_ROOT))
 OBJS_UI   := $(patsubst $(ROOT)/%.c, $(BUILD)/ui/%.o, $(SRCS_UI))
 OBJS_PC   := $(patsubst $(CURDIR)/%.c, $(BUILD)/pc/%.o, $(SRCS_PC))
-OBJS := $(OBJS_ROOT) $(OBJS_UI) $(OBJS_PC)
+OBJS := $(OBJS_ROOT) $(OBJS_UI) $(OBJS_PC) $(WEB_GUIDE_PAGES:.c=.o)
 
 UNIT_TEST_TARGET := port_gba_mem_test
 
@@ -390,10 +408,21 @@ all: $(TARGET) $(WUHB)
 # its name, for the Aroma menu). Cemu runs either.
 # The object list passes Windows' command-line limit: a response file, with
 # paths relative to this directory (the native gcc reads no MSYS paths there).
-$(ELF): $(OBJS)
+$(WIIU_LD): $(WUT_ROOT)/share/wut.ld $(CURDIR)/wiiu/state-brackets.sed
+	@mkdir -p $(dir $@)
+	@sed -f $(CURDIR)/wiiu/state-brackets.sed $< > $@
+
+$(WIIU_SPECS): $(WUT_ROOT)/share/wut.specs
+	@mkdir -p $(dir $@)
+	@sed 's|-T %:getenv(DEVKITPRO /wut/share/wut.ld)|-T $(WIIU_LD)|' $< > $@
+
+$(ELF): $(OBJS) $(WIIU_LD) $(WIIU_SPECS)
+	@grep -q '$(WIIU_LD)' $(WIIU_SPECS) || { echo "wut.specs has changed: its -T was not replaced"; exit 1; }
 	@echo "Linking $(OS_TARGET): $@"
-	$(file >$(BUILD)/objects.rsp,$(patsubst $(CURDIR)/%,%,$^))
+	$(file >$(BUILD)/objects.rsp,$(patsubst $(CURDIR)/%,%,$(OBJS)))
 	@$(CC) $(CFLAGS) -o $@ @$(patsubst $(CURDIR)/%,%,$(BUILD))/objects.rsp $(LDFLAGS)
+	@python3 $(ROOT)/tools/gen_state_vars.py $@ --nm $(DEVKITPPC)/bin/powerpc-eabi-nm \
+		--readelf $(DEVKITPPC)/bin/powerpc-eabi-readelf
 
 $(TARGET): $(ELF)
 	@abs=$$($(DEVKITPPC)/bin/powerpc-eabi-readelf -sW $< | awk '$$4=="OBJECT" && $$7=="ABS" {print $$8}'); \
@@ -402,7 +431,7 @@ $(TARGET): $(ELF)
 	@echo "Build successful: $(CURDIR)/$@"
 
 $(WUHB): $(TARGET)
-	@$(DEVKITPRO)/tools/bin/wuhbtool $< $@ --name "Metroid: Zero Mission" --short-name "MZM" --author "mzm port"
+	@$(DEVKITPRO)/tools/bin/wuhbtool $< $@ --name "Metroid: Zero Mission" --short-name "MZM" --author "Tinaut1986 (based on metroidret's decomp)"
 	@echo "Build successful: $(CURDIR)/$@"
 else ifeq ($(OS_TARGET),vita)
 all: $(TARGET)
@@ -516,6 +545,14 @@ ifneq ($(filter wiiu vita,$(OS_TARGET)),)
 $(BUILD)/root/port/generated/%.o: CFLAGS += -O1
 endif
 
+ifneq ($(WEB_GUIDE_PAGES),)
+$(WEB_GUIDE_PAGES): $(WEB_GUIDE_FILES) $(ROOT)/tools/web-guide/embed_pages.py
+	@mkdir -p $(dir $@)
+	@python3 $(ROOT)/tools/web-guide/embed_pages.py $@ $(WEB_GUIDE_FILES)
+$(WEB_GUIDE_PAGES:.c=.o): $(WEB_GUIDE_PAGES)
+	@$(CC) $(CFLAGS) -c -o $@ $<
+endif
+
 # The UI prints PC_VERSION: a stamp named after it rebuilds the UI when HEAD
 # moves, so a binary never shows an older commit's hash.
 VERSION_STAMP := $(BUILD)/version-$(subst +,_,$(PORT_VERSION))$(CHANNEL).stamp
@@ -523,7 +560,9 @@ $(VERSION_STAMP):
 	@mkdir -p $(dir $@)
 	@rm -f $(BUILD)/version-*.stamp
 	@touch $@
-$(BUILD)/ui/port/ui/port_bottom_ui.o: $(VERSION_STAMP)
+$(BUILD)/ui/port/ui/port_bottom_ui.o $(BUILD)/ui/port/web/port_web_guide_game.o: $(VERSION_STAMP)
+# This build tracks no headers, and the two halves of the web guide share a structure.
+$(BUILD)/ui/port/web/port_web_guide_game.o $(BUILD)/ui/port/web/port_web_guide_server.o: $(wildcard $(ROOT)/port/web/*.h)
 # The updater compares MZM_PORT_VERSION with the releases' and main_pc.c logs it: they follow it too.
 $(BUILD)/pc/source/port_updater_console.o $(BUILD)/pc/source/main_pc.o: $(VERSION_STAMP)
 ifeq ($(OS_TARGET),vita)

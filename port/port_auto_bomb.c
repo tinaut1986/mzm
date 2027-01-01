@@ -10,8 +10,8 @@
 #include "structs/samus.h"
 #include "types.h"
 
-extern u8 gMainGameMode;
-extern u8 gSubGameMode1;
+extern s16 gMainGameMode;
+extern s16 gSubGameMode1;
 extern u8 gCurrentArea;
 extern u8 gCurrentRoom;
 extern bool Port_RA_IsHardcore(void);

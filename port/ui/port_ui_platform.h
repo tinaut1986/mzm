@@ -12,9 +12,15 @@
 /* Milliseconds from an arbitrary start; only differences are used. */
 uint64_t PortUi_NowMs(void);
 
-/* Battery level 0..5 and whether it is charging. False when the system has
- * no battery to report (the UI then draws an empty gauge). */
-bool PortUi_PollBattery(uint8_t* level, bool* charging);
+/* The battery. `charging` is false when it is full; `plugged` says whether the
+ * charger is connected. False when the system has no battery to report (the UI
+ * then draws an empty gauge). */
+typedef struct {
+    uint8_t level; /* 0..5 */
+    int percent;   /* 0..100, or -1 when only the level is known */
+    bool charging, plugged;
+} PortUiBatteryReading;
+bool PortUi_PollBattery(PortUiBatteryReading* out);
 
 /* Wi-Fi signal 0..3. */
 int PortUi_WifiStrength(void);
@@ -57,5 +63,12 @@ int PortUi_RemapSlotGlyph(int slot);
  * it and keeps it. */
 int PortUi_ConfirmGlyph(void);
 void PortUi_ToggleConfirm(void);
+
+/* OPTIONS > WEB GUIDE (docs/web-guide.md): whether this console has it, whether it is on, and what
+ * its button says while it is: the address to open (true), or why there is none yet (false). */
+bool PortUi_WebGuideUsable(void);
+bool PortUi_WebGuideOn(void);
+void PortUi_ToggleWebGuide(void);
+bool PortUi_WebGuideAddress(char* out, unsigned cap);
 
 #endif /* PORT_UI_PLATFORM_H */

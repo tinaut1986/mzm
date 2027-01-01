@@ -39,6 +39,7 @@
 #else
 #include <3ds.h>
 #include <citro2d.h>
+#include <zlib.h>
 #endif
 #include <stdarg.h>
 #include <stdio.h>
@@ -148,7 +149,10 @@ extern uint8_t gEwram[0x40000];
 /* Server-call queue sizes; see the async section below. */
 #define RA_MAX_PENDING   8
 #define RA_REQUEST_MAX   1024
-#define RA_RESPONSE_MAX  65536
+/* A response buffer starts at RA_RESPONSE_MIN and grows as needed: an
+ * achievement set can be over 64 KB. */
+#define RA_RESPONSE_MIN  (64u << 10)
+#define RA_RESPONSE_MAX  (4u << 20)
 
 /* RA's flat view of GBA memory: IWRAM first, then EWRAM from 0x8000. */
 #define RA_EWRAM_BASE 0x8000
@@ -351,37 +355,60 @@ static void GetNumericVersion(char* out, size_t outSize) {
     }
 }
 
+/* A response body, always with room for its terminating zero. */
+typedef struct {
+    char* data;
+    size_t cap; /* allocated bytes */
+} RaBuffer;
+
+/* Makes room for `size` bytes (terminating zero included), keeping what is there. */
+static bool RaBuffer_Reserve(RaBuffer* b, size_t size) {
+    size_t cap = b->cap ? b->cap : RA_RESPONSE_MIN;
+    char* data;
+
+    if (size <= b->cap) return true;
+    if (size > RA_RESPONSE_MAX) return false;
+    while (cap < size) cap *= 2;
+    data = (char*)realloc(b->data, cap);
+    if (!data) return false;
+    b->data = data;
+    b->cap = cap;
+    return true;
+}
+
 /* One HTTP request. Returns the number of body bytes, or a negative value.
  * post_data being NULL means GET. */
 #ifdef RA_CURL_PORT
 typedef struct {
-    char* buf;
-    size_t cap; /* without the terminating zero */
+    RaBuffer* out;
     size_t len;
 } RaCurlSink;
 
 static size_t RaCurlWrite(char* data, size_t size, size_t count, void* user) {
     RaCurlSink* sink = (RaCurlSink*)user;
     size_t n = size * count;
-    size_t room = sink->cap - sink->len;
-    if (n > room) {
-        n = room; /* the rest is dropped, as the 3DS's loop stops at a full buffer */
+    if (!RaBuffer_Reserve(sink->out, sink->len + n + 1)) {
+        return 0; /* libcurl fails the transfer: a cut body is not an answer */
     }
-    memcpy(sink->buf + sink->len, data, n);
+    memcpy(sink->out->data + sink->len, data, n);
     sink->len += n;
-    return size * count;
+    return n;
 }
 
 static int HttpPerformOnce(const char* url, const char* post_data, const char* content_type,
-                           char* outBuf, size_t outSize, int* outStatusCode) {
+                           RaBuffer* out, int* outStatusCode) {
     CURL* curl;
     CURLcode cc;
     long status = 0;
     char versionBuf[16];
     char userAgent[64];
     struct curl_slist* headers = NULL;
-    RaCurlSink sink = { outBuf, outSize - 1, 0 };
+    RaCurlSink sink = { out, 0 };
 
+    if (!RaBuffer_Reserve(out, RA_RESPONSE_MIN)) {
+        snprintf(sLastStatusMsg, sizeof(sLastStatusMsg), "OUT OF MEMORY");
+        return -8;
+    }
     EnsureHttpInit();
     if (!sHttpInitialized) {
         snprintf(sLastStatusMsg, sizeof(sLastStatusMsg), "NETWORK INIT FAILED");
@@ -422,7 +449,7 @@ static int HttpPerformOnce(const char* url, const char* post_data, const char* c
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
     curl_easy_cleanup(curl);
     curl_slist_free_all(headers);
-    outBuf[sink.len] = '\0';
+    out->data[sink.len] = '\0';
 
     if (cc != CURLE_OK) {
         snprintf(sLastStatusMsg, sizeof(sLastStatusMsg), "CURL %d", (int)cc);
@@ -439,15 +466,58 @@ static int HttpPerformOnce(const char* url, const char* post_data, const char* c
     return (int)sink.len;
 }
 #else
+/* httpc hands a compressed body over as it came. Swaps the body for its text;
+ * returns its length, or -1 with the reason in sLastStatusMsg (a cut body ends
+ * here too). */
+static int RaBuffer_Gunzip(RaBuffer* b, size_t len) {
+    RaBuffer text = {NULL, 0};
+    z_stream z = {0};
+    size_t total;
+    int r;
+
+    if (!RaBuffer_Reserve(&text, RA_RESPONSE_MIN) ||
+        inflateInit2(&z, 16 + MAX_WBITS) != Z_OK) { /* 16: a gzip header, not zlib's */
+        free(text.data);
+        snprintf(sLastStatusMsg, sizeof(sLastStatusMsg), "GZIP: OUT OF MEMORY");
+        return -1;
+    }
+    z.next_in = (Bytef*)b->data;
+    z.avail_in = (uInt)len;
+    do {
+        z.next_out = (Bytef*)text.data + z.total_out;
+        z.avail_out = (uInt)(text.cap - 1 - z.total_out);
+        r = inflate(&z, Z_NO_FLUSH);
+        /* Goes on only when it ran out of room: not at the end, nor on an
+         * error, nor when the input is over before its end. */
+    } while (r == Z_OK && z.avail_out == 0 && RaBuffer_Reserve(&text, text.cap + 1));
+    total = z.total_out;
+    inflateEnd(&z);
+    if (r != Z_STREAM_END) {
+        snprintf(sLastStatusMsg, sizeof(sLastStatusMsg), "GZIP %d, %lu OF %lu", r,
+                 (unsigned long)total, (unsigned long)len);
+        free(text.data);
+        return -1;
+    }
+    text.data[total] = '\0';
+    free(b->data);
+    *b = text;
+    return (int)total;
+}
+
 static int HttpPerformOnce(const char* url, const char* post_data, const char* content_type,
-                           char* outBuf, size_t outSize, int* outStatusCode) {
+                           RaBuffer* out, int* outStatusCode) {
     httpcContext context;
     Result ret;
     u32 statuscode = 0;
     u32 totalDownloaded = 0;
+    bool tooBig = false;
     char versionBuf[16];
     char userAgent[64];
 
+    if (!RaBuffer_Reserve(out, RA_RESPONSE_MIN)) {
+        snprintf(sLastStatusMsg, sizeof(sLastStatusMsg), "OUT OF MEMORY");
+        return -8;
+    }
     EnsureHttpInit();
     if (!sHttpInitialized) {
         snprintf(sLastStatusMsg, sizeof(sLastStatusMsg), "HTTPC INIT FAILED");
@@ -470,6 +540,9 @@ static int HttpPerformOnce(const char* url, const char* post_data, const char* c
     httpcAddRequestHeaderField(&context, "Connection", "close");
 
     if (post_data) {
+        /* The set (42 KB) goes in well under 32 KB: a player's downloads were
+         * always cut there. Only for the server's JSON: the badges are PNG. */
+        httpcAddRequestHeaderField(&context, "Accept-Encoding", "gzip");
         httpcAddRequestHeaderField(&context, "Content-Type",
                                    content_type ? content_type : "application/x-www-form-urlencoded");
         httpcAddPostDataRaw(&context, (u32*)(void*)post_data, (u32)strlen(post_data));
@@ -506,16 +579,25 @@ static int HttpPerformOnce(const char* url, const char* post_data, const char* c
      * context with content still pending. */
     do {
         u32 readsize = 0;
-        u32 space = (u32)(outSize - 1) - totalDownloaded;
-        if (space == 0) {
-            break;
+        if (tooBig || !RaBuffer_Reserve(out, (size_t)totalDownloaded + 2)) {
+            /* Still pending, but no more room: drain it and fail. */
+            static u8 sink[4096];
+            tooBig = true;
+            ret = httpcDownloadData(&context, sink, sizeof(sink), &readsize);
+            continue;
         }
-        ret = httpcDownloadData(&context, (u8*)outBuf + totalDownloaded, space, &readsize);
+        ret = httpcDownloadData(&context, (u8*)out->data + totalDownloaded,
+                                (u32)(out->cap - 1) - totalDownloaded, &readsize);
         totalDownloaded += readsize;
     } while (ret == (Result)HTTPC_RESULTCODE_DOWNLOADPENDING);
 
-    outBuf[totalDownloaded] = '\0';
+    out->data[totalDownloaded] = '\0';
     httpcCloseContext(&context);
+
+    if (tooBig) {
+        snprintf(sLastStatusMsg, sizeof(sLastStatusMsg), "RESPONSE TOO BIG");
+        return -6;
+    }
 
     /* An empty body is a failed read, not an answer.
      *
@@ -533,6 +615,21 @@ static int HttpPerformOnce(const char* url, const char* post_data, const char* c
         snprintf(sLastStatusMsg, sizeof(sLastStatusMsg), "EMPTY (CODE %lu, 0x%08lX)",
                  (unsigned long)statuscode, (unsigned long)ret);
         return -5;
+    }
+
+    /* The connection dropped half way: a cut body is a failed transfer too
+     * (rcheevos would call it "Invalid JSON", with no retry over HTTP). */
+    if (R_FAILED(ret)) {
+        snprintf(sLastStatusMsg, sizeof(sLastStatusMsg), "CUT AT %lu, 0x%08lX",
+                 (unsigned long)totalDownloaded, (unsigned long)ret);
+        return -7;
+    }
+
+    if (totalDownloaded > 2 && !memcmp(out->data, "\x1f\x8b", 2)) {
+        int n = RaBuffer_Gunzip(out, totalDownloaded);
+        if (n < 0) return -9;
+        LogLine("GZIP: %lu BYTES -> %d", (unsigned long)totalDownloaded, n);
+        return n;
     }
 
     return (int)totalDownloaded;
@@ -557,7 +654,7 @@ static int HttpPerformOnce(const char* url, const char* post_data, const char* c
 static bool sTlsUnusable = false;
 
 static int HttpPerform(const char* url, const char* post_data, const char* content_type,
-                       char* outBuf, size_t outSize, int* outStatusCode) {
+                       RaBuffer* out, int* outStatusCode) {
     static const char kHttps[] = "https://";
     static const char kHttp[] = "http://";
     char plainUrl[RA_REQUEST_MAX];
@@ -577,17 +674,19 @@ static int HttpPerform(const char* url, const char* post_data, const char* conte
         memcpy(plainUrl + sizeof(kHttp) - 1, rest, restLen);
         plainUrl[sizeof(kHttp) - 1 + restLen] = '\0';
         if (sTlsUnusable) {
-            return HttpPerformOnce(plainUrl, post_data, content_type, outBuf, outSize, outStatusCode);
+            result = HttpPerformOnce(plainUrl, post_data, content_type, out, outStatusCode);
+            if (result < 0) LogLine("HTTP FAILED (%d, %s)", result, sLastStatusMsg);
+            return result;
         }
     }
 
-    result = HttpPerformOnce(url, post_data, content_type, outBuf, outSize, outStatusCode);
+    result = HttpPerformOnce(url, post_data, content_type, out, outStatusCode);
     if (result >= 0 || !isHttps) {
         return result;
     }
 
     LogLine("HTTPS FAILED (%d, %s); retrying over HTTP", result, sLastStatusMsg);
-    result = HttpPerformOnce(plainUrl, post_data, content_type, outBuf, outSize, outStatusCode);
+    result = HttpPerformOnce(plainUrl, post_data, content_type, out, outStatusCode);
     if (result >= 0) {
         LogLine("HTTP WORKS; using it for the rest of this session");
         sTlsUnusable = true;
@@ -626,9 +725,15 @@ static int sCompletedCount = 0;
 
 /* One shared response buffer: the worker handles a single request at a time,
  * and a completed call's body is copied out before the next one starts. */
-static char sResponseBuf[RA_RESPONSE_MAX];
+static RaBuffer sResponse;
 
+#ifdef RA_CURL_PORT
+/* Port_RA_Update takes it every frame, also in a replay, where Port_RA_Init never runs; on the Vita a
+ * mutex of zeros is not one. */
+static RaLock sQueueLock = PTHREAD_MUTEX_INITIALIZER;
+#else
 static RaLock sQueueLock;
+#endif
 #ifdef RA_CURL_PORT
 static pthread_t sWorkerThread;
 #else
@@ -771,14 +876,14 @@ static uint8_t* BadgePng(const RaBadge* b, int* outLen) {
     }
 
     snprintf(url, sizeof(url), "https://media.retroachievements.org/Badge/%s.png", b->name);
-    n = HttpPerform(url, NULL, NULL, sResponseBuf, sizeof(sResponseBuf), &status);
-    if (n < 8 || status != 200 || memcmp(sResponseBuf, "\x89PNG", 4) != 0) {
+    n = HttpPerform(url, NULL, NULL, &sResponse, &status);
+    if (n < 8 || status != 200 || memcmp(sResponse.data, "\x89PNG", 4) != 0) {
         LogLine("badge %s: http %d, %d bytes", b->name, status, n);
         return NULL;
     }
     buf = (uint8_t*)malloc((size_t)n);
     if (!buf) return NULL;
-    memcpy(buf, sResponseBuf, (size_t)n);
+    memcpy(buf, sResponse.data, (size_t)n);
 
     mkdir(BADGE_DIR, 0777);
     f = fopen(path, "wb");
@@ -791,7 +896,7 @@ static uint8_t* BadgePng(const RaBadge* b, int* outLen) {
     return buf;
 }
 
-/* Worker thread, only while no server call is waiting (sResponseBuf is free
+/* Worker thread, only while no server call is waiting (sResponse is free
  * then). Loads the most recently wanted queued badge; false if none. */
 static bool LoadNextBadge(void) {
     RaBadge* b = NULL;
@@ -866,7 +971,7 @@ static void ServerCallWorker(void* arg) {
         int status = 0;
         int length = HttpPerform(call.url, call.has_post ? call.post_data : NULL,
                                  call.has_post ? call.content_type : NULL,
-                                 sResponseBuf, sizeof(sResponseBuf), &status);
+                                 &sResponse, &status);
 
         if (length < 0) {
             /* Let rcheevos decide whether to retry: it treats a client error
@@ -876,7 +981,7 @@ static void ServerCallWorker(void* arg) {
             call.body_length = 0;
             call.http_status_code = RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR;
         } else {
-            call.body = sResponseBuf;
+            call.body = sResponse.data;
             call.body_length = length;
             call.http_status_code = status;
         }
@@ -889,7 +994,7 @@ static void ServerCallWorker(void* arg) {
         /* On an error the body says why, and an error body carries no
          * token -- unlike a successful login's, which is never logged. */
         if (length > 0 && (call.http_status_code < 200 || call.http_status_code >= 300)) {
-            LogLine("  body: %.200s", sResponseBuf);
+            LogLine("  body: %.200s", sResponse.data);
         }
 
         RaLock_Lock(&sQueueLock);
@@ -980,21 +1085,23 @@ static void ServerCall(const rc_api_request_t* request, rc_client_server_callbac
 static void DrainServerResponses(void) {
     for (;;) {
         RaServerCall call;
-        static char body[RA_RESPONSE_MAX];
+        char* body = NULL;
         bool have = false;
 
         RaLock_Lock(&sQueueLock);
         if (sCompletedCount > 0) {
             call = sCompleted[0];
             if (call.body) {
-                int length = call.body_length;
-                if (length > (int)sizeof(body) - 1) {
-                    length = (int)sizeof(body) - 1;
+                /* Copied out: once the queue is empty the worker reuses its buffer. */
+                body = (char*)malloc((size_t)call.body_length + 1);
+                if (body) {
+                    memcpy(body, call.body, (size_t)call.body_length);
+                    body[call.body_length] = '\0';
+                } else {
+                    call.body_length = 0;
+                    call.http_status_code = RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR;
                 }
-                memcpy(body, call.body, (size_t)length);
-                body[length] = '\0';
                 call.body = body;
-                call.body_length = length;
             }
             memmove(&sCompleted[0], &sCompleted[1],
                     (size_t)(sCompletedCount - 1) * sizeof(sCompleted[0]));
@@ -1013,6 +1120,7 @@ static void DrainServerResponses(void) {
         response.body_length = (size_t)call.body_length;
         response.http_status_code = call.http_status_code;
         call.callback(&response, call.callback_data);
+        free(body);
     }
 }
 

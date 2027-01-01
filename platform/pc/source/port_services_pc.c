@@ -59,22 +59,23 @@ uint64_t PortUi_NowMs(void) {
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
-bool PortUi_PollBattery(uint8_t* level, bool* charging) {
-    (void)level;
-    (void)charging;
+bool PortUi_PollBattery(PortUiBatteryReading* out) {
+    (void)out;
     return false;
 }
 #else
 uint64_t PortUi_NowMs(void) { return FrameClock() ? FrameMs() : SDL_GetTicks64(); }
 
-bool PortUi_PollBattery(uint8_t* level, bool* charging) {
+bool PortUi_PollBattery(PortUiBatteryReading* out) {
     int percent = -1;
     SDL_PowerState state;
     if (FrameClock()) return false;
     state = SDL_GetPowerInfo(NULL, &percent);
     if (state == SDL_POWERSTATE_UNKNOWN || state == SDL_POWERSTATE_NO_BATTERY || percent < 0) return false;
-    *level = (uint8_t)((percent + 10) / 20 > 5 ? 5 : (percent + 10) / 20);
-    *charging = (state == SDL_POWERSTATE_CHARGING);
+    out->percent = percent > 100 ? 100 : percent;
+    out->level = (uint8_t)((out->percent + 10) / 20);
+    out->charging = (state == SDL_POWERSTATE_CHARGING);
+    out->plugged = (state != SDL_POWERSTATE_ON_BATTERY);
     return true;
 }
 #endif
@@ -219,6 +220,28 @@ const char* PortUi_SystemName(void) { return "WII U"; }
 const char* PortUi_SystemName(void) { return "PC"; }
 #endif
 #endif
+#if defined(__vita__) || defined(__WIIU__)
+/* The web guide (docs/web-guide.md): the 3DS's server, over web_guide_pc.c. */
+#include "port_web_guide_server.h"
+static bool sWebGuide;
+void Port_Config_Save(void); /* below */
+bool PortUi_WebGuideUsable(void) { return true; }
+bool PortUi_WebGuideOn(void) { return sWebGuide; }
+void PortUi_ToggleWebGuide(void) {
+    sWebGuide = !sWebGuide;
+    Port_Config_Save();
+}
+bool PortUi_WebGuideAddress(char* out, unsigned cap) { return WebGuide_Address(out, cap); }
+#else
+/* The PC has no web guide: no button. */
+bool PortUi_WebGuideUsable(void) { return false; }
+bool PortUi_WebGuideOn(void) { return false; }
+void PortUi_ToggleWebGuide(void) {}
+bool PortUi_WebGuideAddress(char* out, unsigned cap) {
+    if (cap > 0) out[0] = '\0';
+    return false;
+}
+#endif
 bool PlatformGpu3DS_IsRecording(void) { return false; }
 bool PlatformGpu3DS_IsPerfRecording(void) { return false; }
 uint32_t PlatformGpu3DS_LastRecTickUs(void) { return 0; }
@@ -301,6 +324,9 @@ static const struct { const char* key; bool* value; } kBoolKeys[] = {
     { "auto_hide_hud", &sAutoHideHud }, { "hide_spoilers", &sHideSpoilers },  { "wide_ai", &sWideAi },
     { "wide_ai_asked", &sWideAiAsked }, { "auto_bomb_jump", &sAutoBomb },     { "auto_space_jump", &sAutoSpaceJump },
     { "charge_pull", &sChargePull },
+#if defined(__vita__) || defined(__WIIU__)
+    { "web_guide", &sWebGuide },
+#endif
 #if defined(__vita__) || defined(PORT_PC_NET)
     { "ra_enabled", &sRaEnabled },      { "ra_sound", &sRaSound },
 #endif
@@ -577,7 +603,7 @@ void Port_Config_ResetButtonMappingDefault(void) {
 
 /* The assists' switches: port/port_auto_bomb.c, port_auto_space_jump.c, port_charge_pull.c. */
 
-/* ---- Save states: the PS Vita and Linux have them (platform/3ds/source/port_save_state.c) ---- */
+/* ---- Save states: the PS Vita, the Wii U and Linux have them (platform/3ds/source/port_save_state.c) ---- */
 
 #ifndef PORT_PC_STATES
 bool Port_SaveState_Available(void) { return false; }
@@ -594,6 +620,7 @@ int Port_SaveState_Count(void) { return 0; }
 bool Port_SaveState_GetInfoAt(int index, PortSaveStateInfo* out) { (void)index; (void)out; return false; }
 const char* Port_SaveState_AreaName(unsigned area) { (void)area; return ""; }
 const char* Port_SaveState_LastMessage(void) { return ""; }
+bool Port_SaveState_LastFailed(void) { return false; }
 int Port_SaveState_MessageTtl(void) { return 0; }
 const uint16_t* Port_SaveState_TakeThumb(uint32_t* outId) { (void)outId; return NULL; }
 bool PortStateThumb_HasImage(void) { return false; }

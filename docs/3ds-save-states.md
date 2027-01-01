@@ -59,7 +59,8 @@ state keeps a stale address and crashes after a rebuild:
   point into. It is not scanned automatically: a 32-bit word made of two 16-bit
   positions can equal an address in the emulated EWRAM.
 - A pointer to a **function** works only for the functions in `kFuncs`. Add the
-  function there if a global can come to hold it.
+  function there if a global can come to hold it. `gInGameCutscene` is the exception: its function is looked up
+  again from the cutscene's number (`Port_RestoreInGameCutsceneFunction`), so that older states load too.
 - A pointer to something that is not emulated memory, ROM, one of these
   functions or a decomp global (heap objects, libctru handles, mutexes) cannot be
   saved. Keep it out of the decomp's globals, or add the global to `kNotSaved`.
