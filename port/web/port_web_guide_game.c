@@ -16,6 +16,12 @@
 #include "data/menus/pause_screen_data.h"
 #include "data/menus/pause_screen_map_data.h"
 #include "data/rooms_data.h"
+#include "data/sprites/charge_beam.h"
+#include "data/sprites/chozo_statue.h"
+#include "data/sprites/gunship.h"
+#include "data/sprites/morph_ball.h"
+#include "data/sprites/power_grip.h"
+#include "data/sprites/unknown_item_chozo_statue.h"
 
 #include "constants/animated_graphics.h"
 #include "constants/block.h"
@@ -287,12 +293,43 @@ static bool AddCommon(WebGuideAnswer* a) {
     return true;
 }
 
+/* The game's own pictures of the things on the map, in the order game.js unpacks them: the pause
+ * screen's icons, the tanks, and the sprites of the ship and of every ability. */
+static void AddSprite(WebGuideAnswer* a, const void* graphics, const void* palette, uint32_t paletteRows) {
+    const u8* packed = Raw(graphics);
+    Add(a, packed, Lz77Size(packed));
+    Add(a, Raw(palette), paletteRows * 32);
+}
+
+static bool AddIcons(WebGuideAnswer* a) {
+    AddSprite(a, sTankIconsGfx, sTankIconsPal, 7);
+    Add(a, Raw(sAnimatedTankGfx), sizeof(sAnimatedTankGfx));
+    Add(a, Raw(sCommonTilesPal), 32);
+    AddSprite(a, sGunshipGfx, sGunshipPal, 2);
+    AddSprite(a, sMorphBallGfx, sMorphBallPal, 1);
+    AddSprite(a, sPowerGripGfx, sPowerGripPal, 1);
+    AddSprite(a, sChargeBeamGfx, sChargeBeamPal, 1);
+    AddSprite(a, sChozoStatueLongBeamGfx, sChozoStatueLongBeamPal, 1);
+    AddSprite(a, sChozoStatueIceBeamGfx, sChozoStatueIceBeamPal, 1);
+    AddSprite(a, sChozoStatueWaveBeamGfx, sChozoStatueWaveBeamPal, 1);
+    AddSprite(a, sChozoStatueBombsGfx, sChozoStatueBombsPal, 1);
+    AddSprite(a, sChozoStatueSpeedboosterGfx, sChozoStatueSpeedboosterPal, 1);
+    AddSprite(a, sChozoStatueHighJumpGfx, sChozoStatueHighJumpPal, 1);
+    AddSprite(a, sChozoStatueScrewAttackGfx, sChozoStatueScrewAttackPal, 1);
+    AddSprite(a, sChozoStatueVariaGfx, sChozoStatueVariaPal, 1);
+    AddSprite(a, sChozoStatuePlasmaBeamGfx, sChozoStatuePlasmaBeamPal, 1);
+    AddSprite(a, sChozoStatueSpaceJumpGfx, sChozoStatueSpaceJumpPal, 1);
+    AddSprite(a, sChozoStatueGravitySuitGfx, sChozoStatueGravitySuitPal, 1);
+    return true;
+}
+
 bool WebGuideGame_RoomGraphics(const char* path, WebGuideAnswer* answer) {
     unsigned a, b;
     char end;
     answer->count = 1; /* the first is the list of sizes */
     bool found = false;
     if (!strcmp(path, "/common")) found = AddCommon(answer);
+    else if (!strcmp(path, "/icons")) found = AddIcons(answer);
     else if (sscanf(path, "/tiles/%u%c", &a, &end) == 1) found = AddTileset(answer, a);
     else if (sscanf(path, "/room/%u/%u%c", &a, &b, &end) == 2) found = AddRoom(answer, a, b);
     answer->sizes[0] = LittleEndian(answer->count - 1);

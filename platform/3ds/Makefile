@@ -601,6 +601,10 @@ $(BUILD)/ui/%.o: $(ROOT)/%.c
 	@echo "CC $<"
 	@$(CC) -MMD -MP -MF $(@:.o=.d) $(CFLAGS) $(INCLUDES) -c $< -o $@
 
+# Said here too: on Windows the .d files name their targets D:/..., which make does not match with its own /d/...,
+# and the two halves of the web guide share a structure (a build with --no-clean would mix both sizes).
+$(BUILD)/ui/port/web/port_web_guide_game.o $(BUILD)/ui/port/web/port_web_guide_server.o: $(wildcard $(ROOT)/port/web/*.h)
+
 # Compilación de archivos C bajo platform/3ds
 $(BUILD)/3ds/%.o: $(CURDIR)/%.c
 	@mkdir -p $(dir $@)

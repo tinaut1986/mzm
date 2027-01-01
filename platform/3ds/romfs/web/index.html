@@ -46,7 +46,7 @@ header { padding:12px 16px; border-bottom:1px solid var(--line); }
 #counters { display:flex; flex-wrap:wrap; gap:4px 16px; font-variant-numeric:tabular-nums; }
 #counters span { display:flex; align-items:center; gap:6px; }
 #body { overflow:auto; flex:1; padding:12px 16px 24px; }
-.icon { width:27px; height:27px; flex:none; image-rendering:pixelated; }
+.icon { width:27px; height:27px; flex:none; }
 .small { width:18px; height:18px; }
 h2 { font-size:16px; margin:18px 0 6px; }
 h2:first-child { margin-top:0; }
@@ -69,7 +69,6 @@ h2:first-child { margin-top:0; }
 #sides small { margin-left:6px; font-weight:400; font-variant-numeric:tabular-nums; }
 #gear h2 small { margin-left:6px; color:var(--dim); font-weight:400; font-variant-numeric:tabular-nums; }
 #gear .row { padding-left:8px; }
-#gear .missing .icon { filter:grayscale(1); opacity:.5; }
 div.row:hover { background:none; }
 .note { color:var(--dim); }
 @media (max-width:820px) {
@@ -163,22 +162,39 @@ const tall = () => real() ? scale * Game.rooms.height / Game.rooms.width : scale
 const spoil = () => allowed && (chosen.spoil ?? !hide);
 
 /* ---- pictures ---- */
-const PIXEL = 12;
-const pictures = {};
-for (const [name, rows] of Object.entries(Game.icons)) {
-  const c = document.createElement("canvas");      // big, so that its pixels stay even at any size on the map
-  c.width = c.height = 9 * PIXEL;
-  const g = c.getContext("2d");
-  rows.forEach((row, y) => [...row].forEach((k, x) => { if (k !== ".") { g.fillStyle = Game.colours[k]; g.fillRect(x * PIXEL, y * PIXEL, PIXEL, PIXEL); } }));
+/* Each a canvas: a square one with the picture in the middle, big, so that its pixels stay even at any size
+ * on the map; `sprites`, as they are. */
+const pictures = {}, sprites = {};
+function addPicture(name, { width, height, pixels }) {
+  const own = document.createElement("canvas");
+  own.width = width;
+  own.height = height;
+  own.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), width, height), 0, 0);
+  sprites[name] = own;
+  let [x0, y0, x1, y1] = [width, height, 0, 0];
+  pixels.forEach((p, at) => {
+    if (!p) return;
+    const x = at % width, y = at / width | 0;
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + 1); y1 = Math.max(y1, y + 1);
+  });
+  const w = x1 - x0, h = y1 - y0, side = Math.max(w, h), c = document.createElement("canvas");
+  if (side <= 0) return;
+  const pixel = Math.ceil(128 / side), g = c.getContext("2d");
+  c.width = c.height = side * pixel;
+  g.imageSmoothingEnabled = false;
+  g.drawImage(own, x0, y0, w, h, (side - w >> 1) * pixel, (side - h >> 1) * pixel, w * pixel, h * pixel);
   pictures[name] = c;
+}
+for (const [name, rows] of Object.entries(Game.icons)) {
+  const pixels = new Uint32Array(rows.length * rows[0].length);
+  [...rows.join("")].forEach((k, i) => { if (k !== ".") pixels[i] = Game.colours[k].match(/[^#]{2}/g).reduce((sum, v, n) => sum + parseInt(v, 16) * 256 ** n, 0xff000000); });
+  addPicture(name, { width: rows[0].length, height: rows.length, pixels });
 }
 function icon(name, small) {
   const c = document.createElement("canvas");
-  c.width = c.height = 9;
+  c.width = c.height = 128;
   c.className = small ? "icon small" : "icon";
-  const g = c.getContext("2d");
-  g.imageSmoothingEnabled = false;
-  g.drawImage(pictures[name], 0, 0, 9, 9);
+  if (pictures[name]) c.getContext("2d").drawImage(pictures[name], 0, 0, 128, 128);
   return c;
 }
 const areaPicture = document.createElement("canvas");
@@ -207,6 +223,12 @@ function layout() {
   const side = iconSide();
   for (const e of things) {
     if (e.area !== area || (!visible(e) && e !== selected)) continue; // one picked from the list shows, whatever is hidden
+    const frame = real() && scale >= 72 && sprites[e.sprite] && Game.rooms.frame(e);
+    if (frame) {                                   // as it is in the game: in its place and of its size
+      const [x, y] = toScreen(frame[0], frame[1]), w = frame[2] * scale, h = frame[3] * tall();
+      placed.push({ e, x: x + w / 2, y: y + h / 2, side: h, w, h });
+      continue;
+    }
     const spot = real() && scale >= 72 && Game.rooms.spot(e);
     if (spot) {                                    // over its block, which stays in sight when it is big enough
       const [x, y] = toScreen(...spot), block = Game.rooms.block * scale;
@@ -257,13 +279,20 @@ function draw() {
   shown = layout();
   g.imageSmoothingEnabled = true;
   g.imageSmoothingQuality = "high";
-  for (const { e, x, y, side } of shown) {
+  for (const { e, x, y, side, w = side, h = side } of shown) {
     const has = e.find && got(e);
     g.globalAlpha = has ? .55 : 1;
-    g.fillStyle = "#070a14";
-    const edge = side * .07;
-    g.fillRect(x - side / 2 - edge, y - side / 2 - edge, side + edge * 2, side + edge * 2);
-    g.drawImage(pictures[e.icon], x - side / 2, y - side / 2, side, side);
+    if (w !== h) {
+      g.imageSmoothingEnabled = w * ratio < sprites[e.sprite].width;
+      g.drawImage(sprites[e.sprite], x - w / 2, y - h / 2, w, h);
+      g.imageSmoothingEnabled = true;
+    } else if (pictures[e.icon]) {                 // with a dark halo, to be seen on any background
+      g.shadowColor = "#000";
+      g.shadowBlur = side * .12 * ratio;
+      g.drawImage(pictures[e.icon], x - side / 2, y - side / 2, side, side);
+      g.shadowBlur = 0;
+      g.shadowColor = "transparent";
+    }
     g.globalAlpha = 1;
     if (has) {
       g.strokeStyle = "#070a14"; g.lineWidth = side * .2; tick(x, y, side);
@@ -271,17 +300,21 @@ function draw() {
     }
     if (e === selected) {
       g.strokeStyle = "#ff9a3c"; g.lineWidth = 3;
-      g.strokeRect(x - side / 2 - 5, y - side / 2 - 5, side + 10, side + 10);
+      g.strokeRect(x - w / 2 - 5, y - h / 2 - 5, w + 10, h + 10);
     }
   }
   if (dot && samus && samus.area === area) {
     /* In a real room, on Samus's body and not on the feet. */
     const [x, y] = toScreen(dot.x, dot.y - (real() ? 16 / Game.rooms.height : 0)), r = Math.max(5, iconSide() / 3);
-    g.beginPath(); g.arc(x, y, r * 1.4, 0, 7); g.fillStyle = "#ff9a3c55"; g.fill();
-    g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = "#ff9a3c"; g.fill();
-    g.strokeStyle = "#fff"; g.lineWidth = 2; g.stroke();
-    g.beginPath(); g.ellipse(x, y - r * .05, r * .62, r * .34, 0, 0, 7); g.fillStyle = "#0a5c3c"; g.fill();
-    g.beginPath(); g.ellipse(x, y - r * .1, r * .5, r * .22, 0, 0, 7); g.fillStyle = "#5fe39a"; g.fill();
+    g.beginPath(); g.arc(x, y, r * 1.6, 0, 7); g.fillStyle = "#ff9a3c66"; g.fill();
+    g.strokeStyle = "#ff9a3c"; g.lineWidth = 2; g.stroke();
+    if (pictures.samus) {
+      g.shadowColor = "#000";
+      g.shadowBlur = r * .3 * ratio;
+      g.drawImage(pictures.samus, x - r * 1.2, y - r * 1.2, r * 2.4, r * 2.4);
+      g.shadowBlur = 0;
+      g.shadowColor = "transparent";
+    }
   }
 }
 function tick(x, y, side) {
@@ -610,7 +643,7 @@ function gearRow(name, own, on) {
   row.className = own ? "row" : "row missing";
   line.textContent = [e && areas[e.area], own && !on && say("off")].filter(Boolean).join(" · ");
   text.append(say(name), line);
-  row.append(icon("ability"), text);
+  row.append(icon(name), text);
   if (own) { const t = document.createElement("span"); t.className = "tick"; t.textContent = "✓"; t.ariaLabel = say("owned"); row.append(t); }
   if (e) {
     row.dataset.key = "q" + name;
@@ -661,7 +694,8 @@ canvas.onpointerup = canvas.onpointercancel = ev => {
   if (!fingers.size) canvas.classList.remove("drag");
 };
 canvas.addEventListener("wheel", ev => { ev.preventDefault(); zoom(Math.exp(-ev.deltaY / 400), ev.offsetX, ev.offsetY); }, { passive: false });
-const hit = (px, py) => shown?.findLast(m => Math.max(Math.abs(px - m.x), Math.abs(py - m.y)) <= Math.max(22, m.side) / 2 + 3)?.e ?? null;
+const hit = (px, py) => shown?.findLast(({ x, y, side, w = side, h = side }) =>
+  Math.abs(px - x) <= Math.max(22, w) / 2 + 3 && Math.abs(py - y) <= Math.max(22, h) / 2 + 3)?.e ?? null;
 $("viewMap").onclick = () => setView("map");
 $("viewRooms").onclick = () => setView("rooms");
 $("sideArea").onclick = () => setSide("area");
@@ -679,7 +713,15 @@ async function load(version) {
   if (roomVersion !== version) { roomVersion = version; roomsReady = false; }
   if (asked === version) return;
   asked = version;
-  try { await Game.loadMap("map?v=" + encodeURIComponent(version)); fit(); if (follow && dot) centre = { ...dot }; repaint(); } catch { asked = null; setTimeout(load, 3000, version); }
+  try {
+    await Game.loadMap("map?v=" + encodeURIComponent(version));
+    fit();
+    if (follow && dot) centre = { ...dot };
+    repaint();
+    for (const [name, picture] of Object.entries(await Game.loadPictures(version))) addPicture(name, picture);
+    redraw();
+    panel();
+  } catch { asked = null; setTimeout(load, 3000, version); }
 }
 async function loadPlaces() {
   if (listAsked || !allowed) return;

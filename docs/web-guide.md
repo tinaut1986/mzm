@@ -5,7 +5,9 @@ address such as `192.168.1.50:8080`; a browser on the same network that opens it
 areas' maps drawn with the game's own tiles, Samus on them, the tanks and abilities, bosses, stations and elevators,
 the percentage and the equipment. The panel has two tabs: the places of the
 area on the map, and the equipment of the whole game (what is left and what the player has, each with its area; clicking
-one takes the map to it). What is taken carries a green check. The page is in the game's language (English for
+one takes the map to it). What is taken carries a green check.
+The icons are the game's own (`/icons`: pause screen, tanks and sprites, still packed); only the elevators and the bosses
+without one in the game have one drawn for the page. In the real rooms Samus's ship is drawn in its place and size. The page is in the game's language (English for
 the Japanese ones).
 
 Two buttons over the map choose what is drawn: the game's own pause map, or the **real rooms** with the ROM's graphics,

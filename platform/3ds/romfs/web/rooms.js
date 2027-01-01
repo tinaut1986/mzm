@@ -178,5 +178,5 @@ const Rooms = (() => {
     return all.areas[area].filter(r => !gone.has(r.room));
   }
 
-  return { SQUARE_W, SQUARE_H, pieces, tileset, picture, list, present };
+  return { SQUARE_W, SQUARE_H, lz77, halfwords, colour, pieces, tileset, picture, list, present };
 })();
