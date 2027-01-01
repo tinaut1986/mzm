@@ -344,6 +344,8 @@ void Platform3DS_PollKeysIntoGba(void) {
         if (sMarker < 0) sMarker = access("dev-ftp.txt", F_OK) == 0;
 #endif
         FtpServer_Tick();
+        extern void WebGuide_Tick(void);
+        WebGuide_Tick();
         /* SITE INSTALL put a new build in place: FtpServer_TakeRelaunch is true 10 s later (the
          * server counts it, and the bottom screen shows the countdown), and the game relaunches
          * through libctru's chainloader, closing as on HOME -> close. Jumping at once had the

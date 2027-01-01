@@ -358,7 +358,15 @@ void Port_InitConstructorPointers(void)
     p_sDefaultTransparency_Empty = &sDefaultTransparency_Empty_Compiled;
 }
 
+/* A state holds the in game cutscene's function as the address it had in the build that saved it.
+ * In another build that is the middle of some other function (Samus's first close-up came back as a
+ * jump into InGameHandler, which called itself until the stack ran over the heap). The cutscene's
+ * number says which function it is, also in the states saved before this. */
+void Port_RestoreInGameCutsceneFunction(void)
+{
+    const u32 number = gInGameCutscene.cutsceneNumber & IGC_NO_STARTED_FLAG;
 
-
-
-
+    gInGameCutscene.pFunction = NULL;
+    if (number != 0 && number < IGC_COUNT && (gInGameCutscene.cutsceneNumber & IGC_STARTED_FLAG))
+        gInGameCutscene.pFunction = sInGameCutsceneData[number].pFunction;
+}

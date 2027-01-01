@@ -220,6 +220,14 @@ const char* PortUi_SystemName(void) { return "WII U"; }
 const char* PortUi_SystemName(void) { return "PC"; }
 #endif
 #endif
+/* The web guide's server is the 3DS's (web_guide_3ds.c): no button here. */
+bool PortUi_WebGuideUsable(void) { return false; }
+bool PortUi_WebGuideOn(void) { return false; }
+void PortUi_ToggleWebGuide(void) {}
+bool PortUi_WebGuideAddress(char* out, unsigned cap) {
+    if (cap > 0) out[0] = '\0';
+    return false;
+}
 bool PlatformGpu3DS_IsRecording(void) { return false; }
 bool PlatformGpu3DS_IsPerfRecording(void) { return false; }
 uint32_t PlatformGpu3DS_LastRecTickUs(void) { return 0; }

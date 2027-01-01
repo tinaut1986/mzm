@@ -111,6 +111,8 @@ static const char* const kNotSaved[] = {
     "gSoundCodeA", "gSoundCodeB", "gSoundCodeC",
     "gSoundCodeAPointer", "gSoundCodeBPointer", "gSoundCodeCPointer",
     "gInterruptCode", "gVBlankCallback",
+    /* functions kFuncs does not know: the address of another build is no use */
+    "gHBlankCallback", "gVCountCallback", "gSerialCommunicationCallback",
     /* the save thread (src/sram/sram.c): handles, a mutex and the snapshot it writes */
     "sSramSnapshot", "sSramDirty", "sSnapshotPending", "sShutdown",
     "sSaveMutex", "sSaveCond", "sSaveThread", "sSaveThreadStarted",
