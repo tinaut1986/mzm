@@ -441,9 +441,7 @@ static bool Continue(LinkOp op) {
         case LINK_OP_STATE_DELETE: {
             if (Port_SaveState_IsBusy() && ++sActiveWaited < 600) return false;
             const char* message = Port_SaveState_LastMessage();
-            const bool failed = strstr(message, "FALLIDO") || strstr(message, "OTRA") || strstr(message, "INCOMPAT") ||
-                                strstr(message, "CORRUPTO") || strstr(message, "NO ENCONTRADO") || strstr(message, "SIN MEM") ||
-                                strstr(message, "SOLO DURANTE") || sActiveWaited >= 600;
+            const bool failed = Port_SaveState_LastFailed() || sActiveWaited >= 600;
             snprintf(sStateMessage, sizeof(sStateMessage), "%s", sActiveWaited >= 600 ? "the job did not finish" : message);
             snprintf(sResult, sizeof(sResult), "%s %s", failed ? "550" : "200", sStateMessage);
             return true;
