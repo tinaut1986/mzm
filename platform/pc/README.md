@@ -91,6 +91,21 @@ the controls, on screen; its saves go to `replay-run/` and it writes
 `mzm-trace.txt`, which compares with a PC trace of the same replay run with
 `--bottom` (`compare_traces.py --cross-endian`).
 
+RetroAchievements on the Wii U is the code the other platforms use
+(`platform/3ds/source/port_retroachievements_3ds.c`), over the same curl as the updater, with the
+console's own keyboard for the login. Achievements are written against the GBA's little-endian
+bytes, so `port_ra_memory.c` turns each byte's place around inside its variable with
+`port/generated/byteswap/ra_layout.c` (`tools/gen_ra_byteswap.py`; run it again after changing the
+type of a variable it covers). To check it, `--dump` the same replay on `linux` and `linux-ppc`
+and compare the `ra_N.bin` files: only host pointers, code, save checksums and what the game
+copies past the end of its tables may differ. `tools/ra-mock-server.py` is a server with made-up
+achievements; the debug build uses the address in `debug/ra-host.txt`. Cemu closes if that address
+refuses the connection, and its recompiler can lose bytes of a `realloc` the first times it runs
+(a garbled header in a request); neither is the game's.
+
+GX2 reads a 16-bit texture's halfwords little-endian, with red in the low bits (no endian swap):
+`port_gpu_wiiu.c` converts every texel it writes.
+
 The Wii U debug build (`make OS_TARGET=wiiu DEBUG_TOOLS=1`, never published)
 records every run played by hand into `debug/session-NNN/` on the SD card:
 `start.sav` (the `mzm.sav` it started from), `input.txt` (the buttons, a
@@ -309,7 +324,7 @@ trace's picture checksum at 0 (`--gpu --trace`); the game's state is the same ei
 | `--record FILE` | write the input of this run as a replay |
 | `--trace FILE` | one state line per frame (`-` = stdout) |
 | `--shot N PATH` | write frame N as a PPM image (repeatable) |
-| `--dump N DIR` | write frame N's raw GBA memory (`ewram_N.bin`, `io_N.bin`, ...), the sprites, sprite set and events into DIR |
+| `--dump N DIR` | write frame N's raw GBA memory (`ewram_N.bin`, `io_N.bin`, ...), the sprites, sprite set and events, and that memory as RetroAchievements reads it (`ra_N.bin`, the GBA's byte order on any host), into DIR |
 | `--layout NAME` | first screen layout: `stacked`, `side`, `two-windows`, `game-only` |
 | `--bottom` | run the bottom-screen UI even without a window |
 | `--bottom-shot N PATH` | write frame N's bottom screen (320x240) as a PPM image (repeatable) |

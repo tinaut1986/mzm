@@ -313,6 +313,9 @@ SRCS_UI := \
 	$(ROOT)/port/ui/port_draw2d_soft.c \
 	$(OS_UI_SRCS)
 
+# GBA memory as RetroAchievements reads it: in every build, for --dump (ra_N.bin).
+SRCS_UI += $(addprefix $(ROOT)/platform/3ds/source/, port_ra_memory.c port_ra_iwram_map.c)
+
 # The GPU renderer's common half (port/gpu, docs/gpu-renderer-common.md). No
 # backend draws it yet: source/port_gpu_null.c answers for one so it links, and
 # the frames still come from the software PPU.
@@ -360,16 +363,18 @@ SRCS_UI += $(ROOT)/platform/3ds/source/port_updater_parse.c
 LDFLAGS += -ldl
 endif
 
-# RetroAchievements on the Vita and on Linux: the 3DS's module (its network, keyboard and toast
-# have a Vita and a PC side in the same file) over the vendored rcheevos
+# RetroAchievements on the Vita, the Wii U and Linux (PORT_PC_RA): the 3DS's module (its network, keyboard and toast
+# have a Vita, a Wii U and a PC side in the same file) over the vendored rcheevos
 # (third_party/rcheevos/VERSION.txt).
-ifneq ($(filter vita linux,$(OS_TARGET)),)
+ifneq ($(filter vita wiiu linux,$(OS_TARGET)),)
 RCHEEVOS := $(ROOT)/third_party/rcheevos
-SRCS_UI += $(addprefix $(ROOT)/platform/3ds/source/, port_retroachievements_3ds.c port_ra_iwram_map.c \
+SRCS_UI += $(addprefix $(ROOT)/platform/3ds/source/, port_retroachievements_3ds.c \
 	port_ra_badges_data.c port_ra_unlock_sound_data.c) \
 	$(wildcard $(RCHEEVOS)/src/*.c) $(wildcard $(RCHEEVOS)/src/rapi/*.c) \
 	$(wildcard $(RCHEEVOS)/src/rcheevos/*.c) $(RCHEEVOS)/src/rhash/md5.c
-CPPFLAGS += -I$(RCHEEVOS)/include -I$(RCHEEVOS)/src/rhash -I$(ROOT)/third_party/stb
+# SDL_CFLAGS: where the Wii U's curl.h is.
+$(BUILD)/ui/platform/3ds/source/port_retroachievements_3ds.o: CPPFLAGS += $(SDL_CFLAGS)
+CPPFLAGS += -DPORT_PC_RA -I$(RCHEEVOS)/include -I$(RCHEEVOS)/src/rhash -I$(ROOT)/third_party/stb
 endif
 
 # The web guide (docs/web-guide.md) on the PS Vita and the Wii U. The page's files go in the binary.

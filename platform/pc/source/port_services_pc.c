@@ -299,7 +299,7 @@ extern bool FrontendSdl_GpuOn(void);
 bool PortServicesPc_SavedFullscreen(void) { return sPcFullscreen; }
 bool PortServicesPc_SavedGpu(void) { return sPcGpu; }
 #endif
-#if defined(__vita__) || defined(PORT_PC_NET)
+#ifdef PORT_PC_RA
 static bool sRaEnabled, sRaSound = true; /* copies of RetroAchievements' switches, for the file */
 #endif
 
@@ -327,7 +327,7 @@ static const struct { const char* key; bool* value; } kBoolKeys[] = {
 #if defined(__vita__) || defined(__WIIU__)
     { "web_guide", &sWebGuide },
 #endif
-#if defined(__vita__) || defined(PORT_PC_NET)
+#ifdef PORT_PC_RA
     { "ra_enabled", &sRaEnabled },      { "ra_sound", &sRaSound },
 #endif
 #ifdef PORT_PC_GL
@@ -350,7 +350,7 @@ static void ConfigSnapshot(int* out) {
     sPcFullscreen = FrontendSdl_Fullscreen();
     sPcGpu = FrontendSdl_GpuOn();
 #endif
-#if defined(__vita__) || defined(PORT_PC_NET)
+#ifdef PORT_PC_RA
     sRaEnabled = Port_RA_IsEnabled();
     sRaSound = Port_RA_GetNotificationSound();
 #endif
@@ -384,7 +384,7 @@ void Port_Config_Save(void) {
     for (size_t i = 0; i < sizeof(kIntKeys) / sizeof(kIntKeys[0]); ++i) fprintf(f, "%s=%d\n", kIntKeys[i].key, *kIntKeys[i].value);
     for (size_t i = 0; i < sizeof(kBoolKeys) / sizeof(kBoolKeys[0]); ++i)
         fprintf(f, "%s=%d\n", kBoolKeys[i].key, *kBoolKeys[i].value ? 1 : 0);
-#if defined(__vita__) || defined(PORT_PC_NET)
+#ifdef PORT_PC_RA
     /* The account: the name and the session token RetroAchievements gave at the login (never
      * the password). */
     fprintf(f, "ra_username=%s\nra_token=%s\n", Port_RA_GetUsername(), Port_RA_GetToken());
@@ -404,7 +404,7 @@ void PortServicesPc_LoadConfig(void) {
         char* eq = strchr(line, '=');
         if (line[0] == '#' || !eq) continue;
         *eq = '\0';
-#if defined(__vita__) || defined(PORT_PC_NET)
+#ifdef PORT_PC_RA
         if (!strcmp(line, "ra_username") || !strcmp(line, "ra_token")) {
             char* value = eq + 1;
             value[strcspn(value, "\r\n")] = '\0';
@@ -440,7 +440,7 @@ void PortServicesPc_LoadConfig(void) {
     Port_AutoBomb_SetEnabled(sAutoBomb);
     Port_AutoSpaceJump_SetEnabled(sAutoSpaceJump);
     Port_ChargePull_SetEnabled(sChargePull);
-#if defined(__vita__) || defined(PORT_PC_NET)
+#ifdef PORT_PC_RA
     /* Port_RA_Init (frontend_vita.c, main_pc.c on the PC; after this) logs in with the saved token when it is on. */
     Port_RA_SetNotificationSound(sRaSound);
     Port_RA_SetEnabled(sRaEnabled);
@@ -630,9 +630,9 @@ void PortStateThumb_Draw(float x, float y, float w, float h, float depth) {
 }
 #endif
 
-/* ---- RetroAchievements: disabled (the Vita and Linux run the 3DS's, port_retroachievements_3ds.c) */
+/* ---- RetroAchievements: disabled (the Vita, the Wii U and Linux run the 3DS's, port_retroachievements_3ds.c) */
 
-#if !defined(__vita__) && !defined(PORT_PC_NET)
+#ifndef PORT_PC_RA
 
 static RetroAchievementSort sRaSort = RA_SORT_DEFAULT;
 static bool sRaDescending, sRaSound = true, sRaOnTop = true;
@@ -645,11 +645,7 @@ void Port_RA_SetHardcore(bool hardcore) { (void)hardcore; }
 RetroAchievementsStatus Port_RA_GetStatus(void) { return RA_STATUS_DISABLED; }
 const char* Port_RA_GetStatusString(int lang) {
     (void)lang;
-#ifdef __vita__
-    return "NOT AVAILABLE ON VITA";
-#else
     return "NOT AVAILABLE ON PC";
-#endif
 }
 const char* Port_RA_GetUsername(void) { return ""; }
 const char* Port_RA_GetLastDebugLog(void) { return ""; }
@@ -675,7 +671,7 @@ bool Port_RA_GetNotificationSound(void) { return sRaSound; }
 void Port_RA_SetNotificationSound(bool sound) { sRaSound = sound; }
 bool Port_RA_GetNotifyOnTopScreen(void) { return sRaOnTop; }
 void Port_RA_SetNotifyOnTopScreen(bool onTop) { sRaOnTop = onTop; }
-#endif /* !__vita__ && !PORT_PC_NET */
+#endif /* !PORT_PC_RA */
 
 /* ---- Updater: idle (the Wii U, the Vita and Linux have their own, port_updater_console.c) - */
 

@@ -14,22 +14,26 @@
  */
 
 #include "port_retroachievements_3ds.h"
-#include "port_ra_iwram_map.h"
+#include "port_ra_memory.h"
 #include "port_bottom_ui.h"    /* Port_BottomUI_Language */
 #include "port_updater_3ds.h" /* MZM_PORT_VERSION_LABEL */
 #include "port_debug_tools.h" /* PORT_DEBUG_TOOLS_ACTIVE */
 
 #include "rc_client.h"
 
-/* RA_CURL_PORT: the PS Vita and the PC with a network (platform/pc, PORT_PC_NET) run the same
+/* RA_CURL_PORT: the PS Vita, the Wii U and the PC with a network (platform/pc, PORT_PC_NET) run the same
  * libcurl and pthreads code; the 3DS has its own (httpc, libctru threads). */
-#if defined(__vita__) || defined(PORT_PC_NET)
+#if defined(__vita__) || defined(__WIIU__) || defined(PORT_PC_NET)
 #define RA_CURL_PORT 1
 #endif
 #ifdef __vita__
 #include <curl/curl.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
+#include <pthread.h>
+#elif defined(__WIIU__)
+#include <curl/curl.h>
+#include <SDL.h>
 #include <pthread.h>
 #elif defined(PORT_PC_NET)
 #include "pc_net.h" /* libcurl, opened at run time */
@@ -55,6 +59,9 @@
 #define STBI_NO_STDIO
 #define STBI_NO_LINEAR
 #define STBI_NO_HDR
+#ifdef __WIIU__
+#define STBI_NO_THREAD_LOCALS /* an RPX has no TLS relocations; only the worker decodes */
+#endif
 #include "stb_image.h"
 #include "port_paths.h"
 
@@ -91,6 +98,34 @@ extern void PortVitaNet_Release(void);
 static void RaRect(float x, float y, float depth, float w, float h, uint32_t color) {
     (void)depth;
     PortRaVita_FillRect(x, y, w, h, color);
+}
+#elif defined(__WIIU__)
+/* The Wii U: the toast over the game on the TV (screens_pc.c), the login with the console's keyboard
+ * (frontend_sdl.c), the network shared with the updater and the web guide (port_updater_console.c). */
+#define RA_COLOR(r, g, b, a) \
+    ((uint32_t)(uint8_t)(r) | ((uint32_t)(uint8_t)(g) << 8) | ((uint32_t)(uint8_t)(b) << 16) | \
+     ((uint32_t)(uint8_t)(a) << 24))
+#define RA_PLATFORM_NAME "Wii U"
+#define RA_USER_AGENT_FMT "MZMWiiU/%s (Wii U)"
+typedef pthread_mutex_t RaLock;
+static void RaLock_Init(RaLock* lock) { pthread_mutex_init(lock, NULL); }
+static void RaLock_Lock(RaLock* lock) { pthread_mutex_lock(lock); }
+static void RaLock_Unlock(RaLock* lock) { pthread_mutex_unlock(lock); }
+static void RaSleepMs(unsigned ms) { SDL_Delay(ms); }
+static uint64_t RaNowMs(void) { return SDL_GetTicks64(); }
+extern void Screens_FillOverlayRect(float x, float y, float w, float h, uint32_t color); /* screens_pc.c */
+extern bool Frontend_WiiU_TextInput(const char* title, const char* initial, bool password, char* out, size_t cap);
+extern void PortWiiuNet_Acquire(void);
+extern void PortWiiuNet_Release(void);
+static bool RaNet_Acquire(void) {
+    PortWiiuNet_Acquire();
+    return true;
+}
+#define RaNet_Release PortWiiuNet_Release
+#define RaTextInput Frontend_WiiU_TextInput
+static void RaRect(float x, float y, float depth, float w, float h, uint32_t color) {
+    (void)depth;
+    Screens_FillOverlayRect(x, y, w, h, color);
 }
 #elif defined(PORT_PC_NET)
 /* The PC (Linux): the system's clock, the toast over the game drawn by screens_pc.c, the login typed in
@@ -141,8 +176,8 @@ static void RaRect(float x, float y, float depth, float w, float h, uint32_t col
  * set, but nothing here depends on that staying true. See port/port_rom.h. */
 extern unsigned char* gRomData;
 extern unsigned int gRomSize;
+extern unsigned char* gRomDataRaw; /* the file's own bytes: gRomData is in host order on a big-endian host */
 
-extern uint8_t gEwram[0x40000];
 
 #define RA_LOG_PATH   PORT_DEBUG_DIR "/retroachievements.log"
 
@@ -153,10 +188,6 @@ extern uint8_t gEwram[0x40000];
  * achievement set can be over 64 KB. */
 #define RA_RESPONSE_MIN  (64u << 10)
 #define RA_RESPONSE_MAX  (4u << 20)
-
-/* RA's flat view of GBA memory: IWRAM first, then EWRAM from 0x8000. */
-#define RA_EWRAM_BASE 0x8000
-#define RA_EWRAM_SIZE 0x40000
 
 static rc_client_t* sClient = NULL;
 
@@ -239,57 +270,10 @@ static void LogLine(const char* fmt, ...) {
 /* GBA memory                                                                */
 /* ========================================================================= */
 
-/* EWRAM needs no translation: ewram_symbols.ld already places the decomp's
- * EWRAM globals at their real offsets inside gEwram.  IWRAM does, and the
- * generated table is what makes an IWRAM address mean anything at all --
- * see port_ra_iwram_map.h. */
-static const PortRaIwramEntry* FindIwramEntry(uint32_t address) {
-    unsigned int low = 0;
-    unsigned int high = gPortRaIwramMapCount;
-
-    while (low < high) {
-        unsigned int mid = low + (high - low) / 2;
-        const PortRaIwramEntry* entry = &gPortRaIwramMap[mid];
-        if (address < entry->address) {
-            high = mid;
-        } else if (address >= (uint32_t)entry->address + entry->size) {
-            low = mid + 1;
-        } else {
-            return entry;
-        }
-    }
-    return NULL;
-}
-
-/* Reads are byte at a time on purpose: an rcheevos read can straddle two
- * variables, and a variable the decomp does not model leaves a hole in the
- * middle of one.  Stopping at the first byte that is not backed by anything
- * is what rcheevos expects -- a short read tells it the address is invalid,
- * which is the honest answer. */
+/* port_ra_memory.c */
 static uint32_t ReadMemory(uint32_t address, uint8_t* buffer, uint32_t num_bytes, rc_client_t* client) {
-    uint32_t done = 0;
     (void)client;
-
-    while (done < num_bytes) {
-        uint32_t at = address + done;
-
-        if (at >= RA_EWRAM_BASE) {
-            uint32_t offset = at - RA_EWRAM_BASE;
-            if (offset >= RA_EWRAM_SIZE) {
-                break;
-            }
-            buffer[done++] = gEwram[offset];
-            continue;
-        }
-
-        const PortRaIwramEntry* entry = FindIwramEntry(at);
-        if (!entry) {
-            break;
-        }
-        buffer[done++] = ((const uint8_t*)entry->storage)[at - entry->address];
-    }
-
-    return done;
+    return PortRa_ReadMemory(address, buffer, num_bytes);
 }
 
 /* ========================================================================= */
@@ -1458,7 +1442,7 @@ static const char* RomHash(void) {
     }
 
     md5_init(&state);
-    md5_append(&state, (const md5_byte_t*)gRomData, (int)gRomSize);
+    md5_append(&state, (const md5_byte_t*)(gRomDataRaw ? gRomDataRaw : gRomData), (int)gRomSize);
     md5_finish(&state, digest);
 
     for (i = 0; i < 16; ++i) {
@@ -1619,6 +1603,22 @@ void Port_RA_Init(void) {
         return;
     }
 
+#ifdef PORT_WIIU_DEBUG
+    {
+        /* The Wii U's debug build against a test server (tools/ra-mock-server.py): its address, such as
+         * http://192.168.1.2:8534, in debug/ra-host.txt. */
+        char host[128];
+        FILE* f = fopen(PORT_DEBUG_DIR "/ra-host.txt", "r");
+        if (f) {
+            if (fgets(host, sizeof(host), f)) {
+                host[strcspn(host, "\r\n")] = '\0';
+                rc_client_set_host(sClient, host);
+                LogLine("TEST SERVER: %s", host);
+            }
+            fclose(f);
+        }
+    }
+#endif
     rc_client_set_event_handler(sClient, EventHandler);
     rc_client_set_hardcore_enabled(sClient, sRAHardcore ? 1 : 0);
     rc_client_enable_logging(sClient, RC_CLIENT_LOG_LEVEL_WARN, ClientLog);
@@ -1803,8 +1803,8 @@ void Port_RA_SetToken(const char* token) {
 }
 
 #ifdef RA_CURL_PORT
-/* The system's keyboard (the Vita's IME dialog, frontend_vita.c; the PC's text box,
- * frontend_sdl.c), once for the name and once for the password. */
+/* The system's keyboard (the Vita's IME dialog, frontend_vita.c; the Wii U's and the PC's text
+ * box, frontend_sdl.c), once for the name and once for the password. */
 void Port_RA_PromptLogin(void) {
     char inputUser[64] = { 0 };
     char inputPass[64] = { 0 };
@@ -2258,8 +2258,8 @@ void Port_RA_RenderToastOverlayVita(void) {
     if (!active) return;
     RA_DrawToast(960.0f, 0.0f, 3.0f);
 }
-#elif defined(PORT_PC_NET)
-/* The PC's single window: drawn over the game by screens_pc.c (Screens_FillOverlayRect), at the
+#elif defined(PORT_PC_NET) || defined(__WIIU__)
+/* The PC's single window and the Wii U's TV: drawn over the game by screens_pc.c (Screens_FillOverlayRect), at the
  * share of the width the Vita's has, never inside the options overlay. */
 void Port_RA_RenderToastOverlay(void) {}
 
