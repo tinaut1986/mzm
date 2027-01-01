@@ -63,11 +63,14 @@ h2:first-child { margin-top:0; }
 .row small { display:block; color:var(--dim); font-size:14px; }
 .row.got .name { color:var(--dim); text-decoration:line-through; }
 .tick { margin-left:auto; color:var(--good); font-weight:700; }
-#gear { display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; margin:0; padding:0; list-style:none; }
-#gear li { color:var(--dim); }
-#gear li.own { color:var(--ink); }
-#gear li.own::before { content:"✓ "; color:var(--good); }
-#gear li.off::before { color:var(--dim); }
+#sides { display:flex; gap:8px; margin:8px 0 14px; }
+#sides button { flex:1; min-height:44px; padding:4px 10px; border-radius:8px; border:1px solid var(--line); color:var(--dim); text-align:center; }
+#sides button[aria-pressed=true] { background:var(--raise); border-color:var(--accent); color:var(--ink); font-weight:600; }
+#sides small { margin-left:6px; font-weight:400; font-variant-numeric:tabular-nums; }
+#gear h2 small { margin-left:6px; color:var(--dim); font-weight:400; font-variant-numeric:tabular-nums; }
+#gear .row { padding-left:8px; }
+#gear .missing .icon { filter:grayscale(1); opacity:.5; }
+div.row:hover { background:none; }
 .note { color:var(--dim); }
 @media (max-width:820px) {
   body { grid-template-columns:minmax(0,1fr); grid-template-rows:56% minmax(0,1fr); }
@@ -102,10 +105,10 @@ h2:first-child { margin-top:0; }
     <label class="option"><input type="checkbox" id="spoil"><span id="spoilText"></span></label>
     <label class="option"><input type="checkbox" id="hideTaken"><span id="hideText"></span></label>
     <p class="note" id="hardcore" hidden></p>
+    <div id="sides"><button id="sideArea"></button><button id="sideGear"></button></div>
     <h2 id="listTitle"></h2>
     <div id="list"></div>
-    <h2 id="gearTitle"></h2>
-    <ul id="gear"></ul>
+    <div id="gear"></div>
   </div>
 </aside>
 <script src="rooms.js"></script>
@@ -122,6 +125,10 @@ const PAGE = {
   hide: ["Hide what I already have", "Ocultar lo que ya tengo", "Verbergen, was ich habe", "Masquer ce que j'ai déjà", "Nascondi ciò che ho già", "Ocultar o que já tenho"],
   hardcore: ["RetroAchievements hardcore mode is on: only what you have visited is shown.", "El modo hardcore de RetroAchievements está activado: solo se muestra lo que has visitado.", "Der Hardcore-Modus von RetroAchievements ist an: Es wird nur gezeigt, was du besucht hast.", "Le mode hardcore de RetroAchievements est actif : seul ce que vous avez visité est montré.", "La modalità hardcore di RetroAchievements è attiva: si vede solo ciò che hai visitato.", "O modo hardcore do RetroAchievements está ativo: só aparece o que você visitou."],
   gear: ["Equipment", "Equipo", "Ausrüstung", "Équipement", "Equipaggiamento", "Equipamento"],
+  sideArea: ["Places", "Lugares", "Orte", "Lieux", "Luoghi", "Lugares"],
+  owned: ["Obtained", "Conseguido", "Erhalten", "Obtenu", "Ottenuto", "Obtido"],
+  missing: ["Still missing", "Por conseguir", "Fehlt noch", "À trouver", "Da trovare", "Falta obter"],
+  spoilHint: ["Tick \u201cShow what I have not found\u201d to see which and where.", "Marca «Mostrar lo que me falta» para ver cuáles y dónde.", "Hake „Zeigen, was mir fehlt“ an, um zu sehen, was und wo.", "Cochez « Montrer ce qui me manque » pour voir lesquels et où.", "Spunta «Mostra ciò che mi manca» per vedere quali e dove.", "Marque “Mostrar o que me falta” para ver quais e onde."],
   off: ["off", "desactivado", "aus", "désactivé", "disattivato", "desativado"],
   none: ["Nothing found here yet.", "Aún no has encontrado nada aquí.", "Hier noch nichts gefunden.", "Rien trouvé ici pour l'instant.", "Ancora niente trovato qui.", "Nada encontrado aqui ainda."],
   follow: ["Follow Samus", "Seguir a Samus", "Samus folgen", "Suivre Samus", "Segui Samus", "Seguir a Samus"],
@@ -199,7 +206,7 @@ function layout() {
   const squares = new Map(), placed = [];
   const side = iconSide();
   for (const e of things) {
-    if (e.area !== area || !visible(e)) continue;
+    if (e.area !== area || (!visible(e) && e !== selected)) continue; // one picked from the list shows, whatever is hidden
     const spot = real() && scale >= 72 && Game.rooms.spot(e);
     if (spot) {                                    // over its block, which stays in sight when it is big enough
       const [x, y] = toScreen(...spot), block = Game.rooms.block * scale;
@@ -471,6 +478,13 @@ function look(e) {
   redraw();
 }
 
+/* To a thing in any area, picked from a list. */
+function goTo(e) {
+  setFollow(false);
+  setArea(e.area);
+  look(e);
+}
+
 function count(list) {
   const have = list.filter(got).length;
   return spoil() ? have + "/" + list.length : String(have);
@@ -551,23 +565,64 @@ function panel() {
       if (e.note) { const note = document.createElement("small"); note.textContent = say(e.note); text.append(note); }
       row.append(text);
       if (e.find && got(e)) { const t = document.createElement("span"); t.className = "tick"; t.textContent = "✓"; t.ariaLabel = say(e.group === "boss" ? "beaten" : "taken"); row.append(t); }
-      row.onclick = () => { setFollow(false); look(e); };
+      row.onclick = () => goTo(e);
       list.append(row);
     }
   }
   if (allowed && !list.children.length) { const p = document.createElement("p"); p.className = "note"; p.textContent = say("none"); list.append(p); }
-  if (focused) list.querySelector('[data-key="' + focused + '"]')?.focus({ preventScroll: true });
+  gearPanel();
+  if (focused) $("body").querySelector('[data-key="' + focused + '"]')?.focus({ preventScroll: true });
+}
 
-  $("gearTitle").textContent = say("gear");
-  $("gearTitle").hidden = $("gear").hidden = !state;
-  $("gear").textContent = "";
-  if (state) for (const [name, own, on] of Game.equipment(state)) {
-    if (!own && !spoil()) continue;
-    const li = document.createElement("li");
-    li.className = own ? on ? "own" : "own off" : "";
-    li.textContent = say(name) + (own && !on ? " (" + say("off") + ")" : "");
-    $("gear").append(li);
+/* The equipment: what the player has and what is left, wherever it is. */
+function gearPanel() {
+  const side = chosen.side === "gear" ? "gear" : "area", box = $("gear");
+  const all = state ? Game.equipment(state) : [], have = all.filter(([, own]) => own), missing = all.filter(([, own]) => !own);
+  const total = state ? have.length + "/" + all.length : "";
+  for (const [id, key, on, number] of [["sideArea", "sideArea", side === "area", ""], ["sideGear", "gear", side === "gear", total]]) {
+    $(id).textContent = say(key);
+    $(id).setAttribute("aria-pressed", on);
+    if (number) { const s = document.createElement("small"); s.textContent = number; $(id).append(s); }
   }
+  box.hidden = side !== "gear";
+  if (side === "gear") $("listTitle").hidden = $("list").hidden = true;
+  else $("list").hidden = false;
+  box.textContent = "";
+  if (box.hidden) return;
+  const note = key => { const p = document.createElement("p"); p.className = "note"; p.textContent = say(key); box.append(p); };
+  if (!state) { note("idle"); return; }
+  const section = (key, list, each) => {
+    const h = document.createElement("h2"), number = document.createElement("small");
+    number.textContent = list.length;
+    h.append(say(key), number);
+    box.append(h);
+    for (const item of each) box.append(gearRow(...item));
+  };
+  if (missing.length) {
+    section("missing", missing, spoil() ? missing : []);
+    if (!spoil() && allowed) note("spoilHint");
+  }
+  if (have.length && !chosen.hideTaken) section("owned", have, have);
+}
+function gearRow(name, own, on) {
+  const e = things.find(o => o.group === "ability" && o.name === name); // none in hardcore mode: nowhere to go
+  const row = document.createElement(e ? "button" : "div"), text = document.createElement("span"), line = document.createElement("small");
+  row.className = own ? "row" : "row missing";
+  line.textContent = [e && areas[e.area], own && !on && say("off")].filter(Boolean).join(" · ");
+  text.append(say(name), line);
+  row.append(icon("ability"), text);
+  if (own) { const t = document.createElement("span"); t.className = "tick"; t.textContent = "✓"; t.ariaLabel = say("owned"); row.append(t); }
+  if (e) {
+    row.dataset.key = "q" + name;
+    row.setAttribute("aria-current", e === selected);
+    row.onclick = () => goTo(e);
+  }
+  return row;
+}
+function setSide(side) {
+  chosen.side = side;
+  keep();
+  panel();
 }
 
 /* ---- the hand ---- */
@@ -609,10 +664,12 @@ canvas.addEventListener("wheel", ev => { ev.preventDefault(); zoom(Math.exp(-ev.
 const hit = (px, py) => shown?.findLast(m => Math.max(Math.abs(px - m.x), Math.abs(py - m.y)) <= Math.max(22, m.side) / 2 + 3)?.e ?? null;
 $("viewMap").onclick = () => setView("map");
 $("viewRooms").onclick = () => setView("rooms");
+$("sideArea").onclick = () => setSide("area");
+$("sideGear").onclick = () => setSide("gear");
 $("in").onclick = () => zoom(1.4);
 $("out").onclick = () => zoom(1 / 1.4);
 $("follow").onclick = () => setFollow(!follow);
-$("spoil").onchange = ev => { chosen.spoil = ev.target.checked; keep(); repaint(); panel(); };
+$("spoil").onchange = ev => { chosen.spoil = ev.target.checked; keep(); if (selected && !visible(selected)) select(null); repaint(); panel(); };
 $("hideTaken").onchange = ev => { chosen.hideTaken = ev.target.checked; keep(); redraw(); panel(); };
 new ResizeObserver(redraw).observe(canvas);
 
