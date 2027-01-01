@@ -2689,7 +2689,11 @@ void Port_BottomUI_TouchReleased(void) {
                 float contentY = viewY0 - sRemapScrollY;
                 float relY = (float)sTouchStartY - contentY;
                 int tapIdx = (int)(relY / 26.0f);
-                if (tapIdx >= 0 && tapIdx <= 10 && !PortUi_RemapSlotUsable(tapIdx)) {
+                /* Asked before the comparisons: with the call among them GCC keeps their result in
+                 * the condition register across it (mfcr / mtcrf), which Cemu's recompiler gets
+                 * wrong: every row cycled the C-stick. */
+                const bool usable = PortUi_RemapSlotUsable(tapIdx);
+                if (tapIdx >= 0 && tapIdx <= 10 && !usable) {
                     /* No such button on this console: N/A. */
                 } else if (tapIdx >= 0 && tapIdx < 10) {
                     /* Open action picker popup */
@@ -7259,7 +7263,7 @@ void Port_BottomUI_NavHide(void) {
 }
 #else
 static void RemapPickerOpened(void) {}
-static void RemapPickerClosed(void) {}
+static void RemapPickerClosed(void) { sRemapSelectButtonIdx = -1; }
 static void NavNewPage(void) {}
 static void NavPageClosed(void) {}
 #endif

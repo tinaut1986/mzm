@@ -50,8 +50,6 @@ extern bool PortServicesPc_SavedFullscreen(void);
 extern bool PortServicesPc_SavedGpu(void);
 extern volatile int gPlatformPcInterrupted; /* platform_pc.c */
 extern void Port_Config_Save(void);
-extern int Port_Config_GetCstickMode(void);
-#include "port_input.h"
 static bool sGpuStarted, sGpuFailed;
 static bool sGpuWanted; /* the player's choice (F5, L1 + R1 + SELECT, mzm-pc.ini) */
 
@@ -93,6 +91,21 @@ static void DisplayChanged(void) {
     SayDisplay();
     Port_Config_Save();
 }
+
+#endif
+#ifdef __WIIU__
+#include "port_gpu_renderer.h"
+#include "port_gpu_wiiu.h"
+extern void PortServicesPc_LoadConfig(void); /* port_services_pc.c */
+extern void Port_Config_Save(void);
+extern void PortServicesPc_SaveConfigIfChanged(void);
+#endif
+
+/* OPTIONS > CONTROLS (the button mapping, the C-stick, the assists): the builds with settings. */
+#if defined(PORT_PC_GL) || defined(__WIIU__)
+#define FRONTEND_MAPPING
+#include "port_input.h"
+extern int Port_Config_GetCstickMode(void);
 
 /* ---- Buttons: one set of bits for the keyboard and the controller --------------------------
  * The first ten are the remappable slots, in port_input.h's order. */
@@ -137,19 +150,12 @@ static unsigned PadForScancode(SDL_Scancode sc) {
         default:                     return 0;
     }
 }
-
-static unsigned sKeyboardPad;
-#endif
-#ifdef __WIIU__
-#include "port_gpu_renderer.h"
-#include "port_gpu_wiiu.h"
-extern void PortServicesPc_LoadConfig(void); /* port_services_pc.c */
-extern void Port_Config_Save(void);
-extern void PortServicesPc_SaveConfigIfChanged(void);
 #endif
 
 static bool sOpen;
-#ifndef PORT_PC_GL
+#ifdef FRONTEND_MAPPING
+static unsigned sKeyboardPad;
+#else
 static uint16_t sKeyboardKeys;
 #endif
 static SDL_GameController* sController;
@@ -217,7 +223,78 @@ void Frontend_Close(void) {
     }
 }
 
-#ifndef PORT_PC_GL
+#ifdef FRONTEND_MAPPING
+/* The controller's buttons and the left stick (as directions), as PAD_* bits. */
+static unsigned ControllerPad(void) {
+    static const struct { SDL_GameControllerButton button; unsigned pad; } kMap[] = {
+        { SDL_CONTROLLER_BUTTON_A, PAD_A },           { SDL_CONTROLLER_BUTTON_B, PAD_B },
+        { SDL_CONTROLLER_BUTTON_X, PAD_X },           { SDL_CONTROLLER_BUTTON_Y, PAD_Y },
+        { SDL_CONTROLLER_BUTTON_LEFTSHOULDER, PAD_L }, { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, PAD_R },
+        { SDL_CONTROLLER_BUTTON_START, PAD_START },   { SDL_CONTROLLER_BUTTON_BACK, PAD_SELECT },
+        { SDL_CONTROLLER_BUTTON_DPAD_UP, PAD_UP },    { SDL_CONTROLLER_BUTTON_DPAD_DOWN, PAD_DOWN },
+        { SDL_CONTROLLER_BUTTON_DPAD_LEFT, PAD_LEFT }, { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, PAD_RIGHT },
+        { SDL_CONTROLLER_BUTTON_LEFTSTICK, PAD_L3 },  { SDL_CONTROLLER_BUTTON_RIGHTSTICK, PAD_R3 },
+    };
+    const int kDeadZone = 16000;
+    unsigned pad = 0;
+    if (!sController) return 0;
+    for (size_t i = 0; i < sizeof(kMap) / sizeof(kMap[0]); ++i)
+        if (SDL_GameControllerGetButton(sController, kMap[i].button)) pad |= kMap[i].pad;
+    if (SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > kDeadZone) pad |= PAD_ZL;
+    if (SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > kDeadZone) pad |= PAD_ZR;
+    const int x = SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_LEFTX);
+    const int y = SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_LEFTY);
+    if (x < -kDeadZone) pad |= PAD_LEFT;
+    if (x > kDeadZone) pad |= PAD_RIGHT;
+    if (y < -kDeadZone) pad |= PAD_UP;
+    if (y > kDeadZone) pad |= PAD_DOWN;
+    return pad;
+}
+
+/* The game's keys: the directions, the right stick as the C-stick, and the slots through the
+ * player's mapping (port/port_input.c); for a run with no settings file the fixed buttons
+ * (keyboard Z X A S Enter Backspace, the controller's A B L1 R1 START SELECT). */
+static uint16_t GameKeys(unsigned pad) {
+    static uint32_t sPrevSlots;
+    uint16_t keys = 0;
+    if (pad & PAD_RIGHT) keys |= KEY_RIGHT;
+    if (pad & PAD_LEFT) keys |= KEY_LEFT;
+    if (pad & PAD_UP) keys |= KEY_UP;
+    if (pad & PAD_DOWN) keys |= KEY_DOWN;
+#ifndef __WIIU__ /* always has its settings file */
+    if (!gPcOptions.settingsPath) {
+        if (pad & PAD_A) keys |= KEY_A;
+        if (pad & PAD_B) keys |= KEY_B;
+        if (pad & PAD_L) keys |= KEY_L;
+        if (pad & PAD_R) keys |= KEY_R;
+        if (pad & PAD_START) keys |= KEY_START;
+        if (pad & PAD_SELECT) keys |= KEY_SELECT;
+        return keys;
+    }
+#endif
+    if (sController) {
+        /* The right stick, as the 3DS's C-stick (OPTIONS > CONTROLS): 1 aims (up / down), 2 moves
+         * (left / right), 3 does both. */
+        const int kDeadZone = 16000;
+        const int mode = Port_Config_GetCstickMode();
+        const int rx = SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_RIGHTX);
+        const int ry = SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_RIGHTY);
+        if (mode & 2) {
+            if (rx < -kDeadZone) keys |= KEY_LEFT;
+            if (rx > kDeadZone) keys |= KEY_RIGHT;
+        }
+        if (mode & 1) {
+            if (ry < -kDeadZone) keys |= KEY_UP;
+            if (ry > kDeadZone) keys |= KEY_DOWN;
+        }
+    }
+    const uint32_t slots = pad & PAD_SLOTS;
+    keys = PortInput_ApplyMapping(keys, slots, slots & ~sPrevSlots);
+    sPrevSlots = slots;
+    return keys;
+}
+
+#else
 static uint16_t KeyForScancode(SDL_Scancode sc) {
     switch (sc) {
         case SDL_SCANCODE_Z:         return KEY_A;
@@ -265,7 +342,9 @@ static uint16_t ControllerKeys(void) {
     }
     return keys;
 }
+#endif
 
+#ifndef PORT_PC_GL
 uint16_t Frontend_Poll(bool* quit) {
     SDL_Event ev;
     if (!sOpen) return 0;
@@ -284,8 +363,13 @@ uint16_t Frontend_Poll(bool* quit) {
                     Screens_CycleLayout();
                     sLayoutChanged = true;
                 }
+#ifdef FRONTEND_MAPPING
+                if (down) sKeyboardPad |= PadForScancode(ev.key.keysym.scancode);
+                else sKeyboardPad &= ~PadForScancode(ev.key.keysym.scancode);
+#else
                 if (down) sKeyboardKeys |= KeyForScancode(ev.key.keysym.scancode);
                 else sKeyboardKeys &= (uint16_t)~KeyForScancode(ev.key.keysym.scancode);
+#endif
                 break;
             }
             case SDL_CONTROLLERDEVICEADDED:
@@ -302,37 +386,14 @@ uint16_t Frontend_Poll(bool* quit) {
                 break;
         }
     }
+#ifdef FRONTEND_MAPPING
+    return GameKeys(sKeyboardPad | ControllerPad());
+#else
     return sKeyboardKeys | ControllerKeys();
+#endif
 }
 
 #else
-/* The controller's buttons and the left stick (as directions), as PAD_* bits. */
-static unsigned ControllerPad(void) {
-    static const struct { SDL_GameControllerButton button; unsigned pad; } kMap[] = {
-        { SDL_CONTROLLER_BUTTON_A, PAD_A },           { SDL_CONTROLLER_BUTTON_B, PAD_B },
-        { SDL_CONTROLLER_BUTTON_X, PAD_X },           { SDL_CONTROLLER_BUTTON_Y, PAD_Y },
-        { SDL_CONTROLLER_BUTTON_LEFTSHOULDER, PAD_L }, { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, PAD_R },
-        { SDL_CONTROLLER_BUTTON_START, PAD_START },   { SDL_CONTROLLER_BUTTON_BACK, PAD_SELECT },
-        { SDL_CONTROLLER_BUTTON_DPAD_UP, PAD_UP },    { SDL_CONTROLLER_BUTTON_DPAD_DOWN, PAD_DOWN },
-        { SDL_CONTROLLER_BUTTON_DPAD_LEFT, PAD_LEFT }, { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, PAD_RIGHT },
-        { SDL_CONTROLLER_BUTTON_LEFTSTICK, PAD_L3 },  { SDL_CONTROLLER_BUTTON_RIGHTSTICK, PAD_R3 },
-    };
-    const int kDeadZone = 16000;
-    unsigned pad = 0;
-    if (!sController) return 0;
-    for (size_t i = 0; i < sizeof(kMap) / sizeof(kMap[0]); ++i)
-        if (SDL_GameControllerGetButton(sController, kMap[i].button)) pad |= kMap[i].pad;
-    if (SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > kDeadZone) pad |= PAD_ZL;
-    if (SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > kDeadZone) pad |= PAD_ZR;
-    const int x = SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_LEFTX);
-    const int y = SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_LEFTY);
-    if (x < -kDeadZone) pad |= PAD_LEFT;
-    if (x > kDeadZone) pad |= PAD_RIGHT;
-    if (y < -kDeadZone) pad |= PAD_UP;
-    if (y > kDeadZone) pad |= PAD_DOWN;
-    return pad;
-}
-
 /* ---- The options overlay (see the top of the file) ---------------------------------------- */
 static bool sOverlayOpen;
 static unsigned sPadPrev;    /* the buttons of the last poll */
@@ -423,47 +484,6 @@ static void NavButtons(unsigned pad, unsigned fresh) {
         sVirtDown = false;
         sVirtReleased = true;
     }
-}
-
-/* The game's keys: the directions, the right stick as the C-stick, and the slots through the
- * player's mapping (port/port_input.c); for a run with no settings file the fixed buttons
- * (keyboard Z X A S Enter Backspace, the controller's A B L1 R1 START SELECT). */
-static uint16_t GameKeys(unsigned pad) {
-    static uint32_t sPrevSlots;
-    uint16_t keys = 0;
-    if (pad & PAD_RIGHT) keys |= KEY_RIGHT;
-    if (pad & PAD_LEFT) keys |= KEY_LEFT;
-    if (pad & PAD_UP) keys |= KEY_UP;
-    if (pad & PAD_DOWN) keys |= KEY_DOWN;
-    if (!gPcOptions.settingsPath) {
-        if (pad & PAD_A) keys |= KEY_A;
-        if (pad & PAD_B) keys |= KEY_B;
-        if (pad & PAD_L) keys |= KEY_L;
-        if (pad & PAD_R) keys |= KEY_R;
-        if (pad & PAD_START) keys |= KEY_START;
-        if (pad & PAD_SELECT) keys |= KEY_SELECT;
-        return keys;
-    }
-    if (sController) {
-        /* The right stick, as the 3DS's C-stick (OPTIONS > CONTROLS): 1 aims (up / down), 2 moves
-         * (left / right), 3 does both. */
-        const int kDeadZone = 16000;
-        const int mode = Port_Config_GetCstickMode();
-        const int rx = SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_RIGHTX);
-        const int ry = SDL_GameControllerGetAxis(sController, SDL_CONTROLLER_AXIS_RIGHTY);
-        if (mode & 2) {
-            if (rx < -kDeadZone) keys |= KEY_LEFT;
-            if (rx > kDeadZone) keys |= KEY_RIGHT;
-        }
-        if (mode & 1) {
-            if (ry < -kDeadZone) keys |= KEY_UP;
-            if (ry > kDeadZone) keys |= KEY_DOWN;
-        }
-    }
-    const uint32_t slots = pad & PAD_SLOTS;
-    keys = PortInput_ApplyMapping(keys, slots, slots & ~sPrevSlots);
-    sPrevSlots = slots;
-    return keys;
 }
 
 #ifdef PORT_PC_NET
