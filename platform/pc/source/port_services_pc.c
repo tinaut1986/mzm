@@ -220,7 +220,20 @@ const char* PortUi_SystemName(void) { return "WII U"; }
 const char* PortUi_SystemName(void) { return "PC"; }
 #endif
 #endif
-/* The web guide's server is the 3DS's (web_guide_3ds.c): no button here. */
+#if defined(__vita__) || defined(__WIIU__)
+/* The web guide (docs/web-guide.md): the 3DS's server, over web_guide_pc.c. */
+#include "port_web_guide_server.h"
+static bool sWebGuide;
+void Port_Config_Save(void); /* below */
+bool PortUi_WebGuideUsable(void) { return true; }
+bool PortUi_WebGuideOn(void) { return sWebGuide; }
+void PortUi_ToggleWebGuide(void) {
+    sWebGuide = !sWebGuide;
+    Port_Config_Save();
+}
+bool PortUi_WebGuideAddress(char* out, unsigned cap) { return WebGuide_Address(out, cap); }
+#else
+/* The PC has no web guide: no button. */
 bool PortUi_WebGuideUsable(void) { return false; }
 bool PortUi_WebGuideOn(void) { return false; }
 void PortUi_ToggleWebGuide(void) {}
@@ -228,6 +241,7 @@ bool PortUi_WebGuideAddress(char* out, unsigned cap) {
     if (cap > 0) out[0] = '\0';
     return false;
 }
+#endif
 bool PlatformGpu3DS_IsRecording(void) { return false; }
 bool PlatformGpu3DS_IsPerfRecording(void) { return false; }
 uint32_t PlatformGpu3DS_LastRecTickUs(void) { return 0; }
@@ -310,6 +324,9 @@ static const struct { const char* key; bool* value; } kBoolKeys[] = {
     { "auto_hide_hud", &sAutoHideHud }, { "hide_spoilers", &sHideSpoilers },  { "wide_ai", &sWideAi },
     { "wide_ai_asked", &sWideAiAsked }, { "auto_bomb_jump", &sAutoBomb },     { "auto_space_jump", &sAutoSpaceJump },
     { "charge_pull", &sChargePull },
+#if defined(__vita__) || defined(__WIIU__)
+    { "web_guide", &sWebGuide },
+#endif
 #if defined(__vita__) || defined(PORT_PC_NET)
     { "ra_enabled", &sRaEnabled },      { "ra_sound", &sRaSound },
 #endif

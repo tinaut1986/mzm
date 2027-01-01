@@ -1,7 +1,7 @@
 #ifndef PORT_WEB_GUIDE_H
 #define PORT_WEB_GUIDE_H
 
-/* The web guide (docs/web-guide.md) in two halves. The server (platform/3ds/source/web_guide_3ds.c)
+/* The web guide (docs/web-guide.md) in two halves. The server (port_web_guide_server.c)
  * knows HTTP and nothing of the game; the game's half (port_web_guide_game.c) knows what to tell and
  * nothing of the network. These are the calls between them, all made on the server's thread. */
 
@@ -44,7 +44,7 @@ typedef struct {
 typedef struct {
     WebGuidePiece pieces[WEB_GUIDE_PIECES];
     unsigned count;
-    uint32_t sizes[WEB_GUIDE_PIECES]; /* the first piece of a room's answers: how many follow and their sizes */
+    uint32_t sizes[WEB_GUIDE_PIECES]; /* the first piece of a room's answers: how many follow and their sizes, little-endian */
 } WebGuideAnswer;
 void WebGuideGame_Prepare(uint8_t* work);
 void WebGuideGame_MapGraphics(const uint8_t* work, WebGuideAnswer* answer);

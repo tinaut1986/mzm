@@ -202,24 +202,41 @@ static size_t CurlWrite(char* ptr, size_t size, size_t nmemb, void* userdata) {
 }
 
 #ifdef __WIIU__
-static bool NetUp(void) {
-    if (!sNetUp) {
+/* Shared with the web guide (web_guide_pc.c): the last user brings it down. Both call it from
+ * their own threads, as connecting can take a while. */
+static SDL_SpinLock sNetLock; /* needs no set-up, so either thread may come first */
+static int sNetUsers;
+
+void PortWiiuNet_Acquire(void) {
+    SDL_AtomicLock(&sNetLock);
+    if (sNetUsers++ == 0) {
         /* The console's own network connection (the system settings'): without it the
          * sockets have nowhere to go. */
         ACInitialize();
         ACConnect();
         curl_global_init(CURL_GLOBAL_DEFAULT);
-        sNetUp = true;
     }
+    SDL_AtomicUnlock(&sNetLock);
+}
+
+void PortWiiuNet_Release(void) {
+    SDL_AtomicLock(&sNetLock);
+    if (sNetUsers > 0 && --sNetUsers == 0) {
+        curl_global_cleanup();
+        ACFinalize();
+    }
+    SDL_AtomicUnlock(&sNetLock);
+}
+
+static bool NetUp(void) {
+    if (!sNetUp) PortWiiuNet_Acquire();
+    sNetUp = true;
     return true;
 }
 
 static void NetDown(void) {
-    if (sNetUp) {
-        curl_global_cleanup();
-        ACFinalize();
-        sNetUp = false;
-    }
+    if (sNetUp) PortWiiuNet_Release();
+    sNetUp = false;
 }
 #elif defined(PORT_PC_NET)
 static bool NetUp(void) {

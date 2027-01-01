@@ -372,6 +372,15 @@ SRCS_UI += $(addprefix $(ROOT)/platform/3ds/source/, port_retroachievements_3ds.
 CPPFLAGS += -I$(RCHEEVOS)/include -I$(RCHEEVOS)/src/rhash -I$(ROOT)/third_party/stb
 endif
 
+# The web guide (docs/web-guide.md) on the PS Vita and the Wii U. The page's files go in the binary.
+ifneq ($(filter vita wiiu,$(OS_TARGET)),)
+SRCS_UI += $(ROOT)/port/web/port_web_guide_game.c $(ROOT)/port/web/port_web_guide_server.c
+OS_SRCS += $(CURDIR)/source/web_guide_pc.c
+CPPFLAGS += -I$(ROOT)/port/web
+WEB_GUIDE_FILES := $(addprefix $(ROOT)/platform/3ds/romfs/web/,index.html game.js rooms.js rooms.json places.json)
+WEB_GUIDE_PAGES := $(BUILD)/web_guide_pages.c
+endif
+
 SRCS_PC := \
 	$(CURDIR)/source/main_pc.c \
 	$(CURDIR)/source/platform_pc.c \
@@ -386,7 +395,7 @@ SRCS_PC := \
 OBJS_ROOT := $(patsubst $(ROOT)/%.c, $(BUILD)/root/%.o, $(SRCS_ROOT))
 OBJS_UI   := $(patsubst $(ROOT)/%.c, $(BUILD)/ui/%.o, $(SRCS_UI))
 OBJS_PC   := $(patsubst $(CURDIR)/%.c, $(BUILD)/pc/%.o, $(SRCS_PC))
-OBJS := $(OBJS_ROOT) $(OBJS_UI) $(OBJS_PC)
+OBJS := $(OBJS_ROOT) $(OBJS_UI) $(OBJS_PC) $(WEB_GUIDE_PAGES:.c=.o)
 
 UNIT_TEST_TARGET := port_gba_mem_test
 
@@ -536,6 +545,14 @@ ifneq ($(filter wiiu vita,$(OS_TARGET)),)
 $(BUILD)/root/port/generated/%.o: CFLAGS += -O1
 endif
 
+ifneq ($(WEB_GUIDE_PAGES),)
+$(WEB_GUIDE_PAGES): $(WEB_GUIDE_FILES) $(ROOT)/tools/web-guide/embed_pages.py
+	@mkdir -p $(dir $@)
+	@python3 $(ROOT)/tools/web-guide/embed_pages.py $@ $(WEB_GUIDE_FILES)
+$(WEB_GUIDE_PAGES:.c=.o): $(WEB_GUIDE_PAGES)
+	@$(CC) $(CFLAGS) -c -o $@ $<
+endif
+
 # The UI prints PC_VERSION: a stamp named after it rebuilds the UI when HEAD
 # moves, so a binary never shows an older commit's hash.
 VERSION_STAMP := $(BUILD)/version-$(subst +,_,$(PORT_VERSION))$(CHANNEL).stamp
@@ -543,7 +560,7 @@ $(VERSION_STAMP):
 	@mkdir -p $(dir $@)
 	@rm -f $(BUILD)/version-*.stamp
 	@touch $@
-$(BUILD)/ui/port/ui/port_bottom_ui.o: $(VERSION_STAMP)
+$(BUILD)/ui/port/ui/port_bottom_ui.o $(BUILD)/ui/port/web/port_web_guide_game.o: $(VERSION_STAMP)
 # The updater compares MZM_PORT_VERSION with the releases' and main_pc.c logs it: they follow it too.
 $(BUILD)/pc/source/port_updater_console.o $(BUILD)/pc/source/main_pc.o: $(VERSION_STAMP)
 ifeq ($(OS_TARGET),vita)
