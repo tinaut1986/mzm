@@ -14,7 +14,7 @@
 /* The debug "force effect" toggles (PortPpuMzm_DebugGetForceEffect) are port/port_debug_cheats.c's:
  * none is set unless a debug build's DEBUG tab sets one. */
 
-/* No save states on this platform (the Vita and Linux have them: port_save_state.c). */
+/* No save states on this platform (the Vita, the Wii U and Linux have them: port_save_state.c). */
 #ifndef PORT_PC_STATES
 void Port_SaveState_ServicePending(void) {}
 #endif

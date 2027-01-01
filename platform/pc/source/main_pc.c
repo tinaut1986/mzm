@@ -701,6 +701,12 @@ int main(int argc, char** argv) {
 #endif
     }
 #endif
+#ifdef __WIIU__
+    {
+        extern int Port_Paths_Ensure(void);
+        Port_Paths_Ensure(); /* states/ */
+    }
+#endif
 #if defined(__WIIU__) || defined(__vita__)
     /* The self-updater's check at boot (port_updater_console.c), as the 3DS does once its
      * config is loaded. Not during a replay: a test run stays offline. */

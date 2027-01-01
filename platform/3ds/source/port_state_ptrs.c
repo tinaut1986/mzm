@@ -85,6 +85,7 @@ static const Rule kRules[] = {
     { "gSamusPhysics",                  M(SP_ROM), 0 },
     { "gCurrentSprite",                 M(SP_ROM), 0 },
     { "gSubSpriteData1",                M(SP_ROM), 0 },
+    { "gSubSpriteData2",                M(SP_ROM), 0 },
     { "gCurrentRoomEntry",              M(SP_ROM), 0 },
     { "gBgPointersAndDimensions",       M(SP_EWRAM), 0 },
     { "gTilemapAndClipPointers",        M(SP_EWRAM), 0 },

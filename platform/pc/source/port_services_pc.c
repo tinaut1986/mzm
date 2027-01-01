@@ -586,7 +586,7 @@ void Port_Config_ResetButtonMappingDefault(void) {
 
 /* The assists' switches: port/port_auto_bomb.c, port_auto_space_jump.c, port_charge_pull.c. */
 
-/* ---- Save states: the PS Vita and Linux have them (platform/3ds/source/port_save_state.c) ---- */
+/* ---- Save states: the PS Vita, the Wii U and Linux have them (platform/3ds/source/port_save_state.c) ---- */
 
 #ifndef PORT_PC_STATES
 bool Port_SaveState_Available(void) { return false; }
@@ -603,6 +603,7 @@ int Port_SaveState_Count(void) { return 0; }
 bool Port_SaveState_GetInfoAt(int index, PortSaveStateInfo* out) { (void)index; (void)out; return false; }
 const char* Port_SaveState_AreaName(unsigned area) { (void)area; return ""; }
 const char* Port_SaveState_LastMessage(void) { return ""; }
+bool Port_SaveState_LastFailed(void) { return false; }
 int Port_SaveState_MessageTtl(void) { return 0; }
 const uint16_t* Port_SaveState_TakeThumb(uint32_t* outId) { (void)outId; return NULL; }
 bool PortStateThumb_HasImage(void) { return false; }

@@ -5,8 +5,8 @@
 #include "structs/samus.h"
 #include "types.h"
 
-extern u8 gMainGameMode;
-extern u8 gSubGameMode1;
+extern s16 gMainGameMode;
+extern s16 gSubGameMode1;
 extern bool Port_RA_IsHardcore(void);
 
 /* -SUB_PIXEL_TO_VELOCITY(EIGHTH_BLOCK_SIZE): the speed of fall from which the game accepts the jump. */

@@ -91,9 +91,11 @@ bool Port_SaveState_GetInfoAt(int index, PortSaveStateInfo* out);
 /* Area name as shown in the list ("BRINSTAR", ...). */
 const char* Port_SaveState_AreaName(unsigned area);
 
-/* Result of the most recent job, for a one-line status toast. Empty string
- * until the first action. */
+/* Result of the most recent job, for a one-line status toast, in the
+ * interface's language. Empty string until the first action. */
 const char* Port_SaveState_LastMessage(void);
+/* Whether that result is a failure (the text depends on the language). */
+bool Port_SaveState_LastFailed(void);
 /* Frames remaining that the toast should be shown (counts itself down). */
 int Port_SaveState_MessageTtl(void);
 

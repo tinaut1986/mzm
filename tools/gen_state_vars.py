@@ -13,7 +13,8 @@ so the table is built from the linked ELF and patched into it:
     __ss_bss_end, see platform/3ds/3dsx.ld) and overwrites that array in the ELF
     file.  Nothing moves: the array keeps its size and address.
 
-The table is read back by port_state_vars.c.  Its layout (little endian):
+The table is read back by port_state_vars.c.  Its layout (in the byte
+order of the ELF: big endian on the Wii U, little endian elsewhere):
 
     u32 magic 'SVT1', u32 count, u32 nameBytes, u32 reserved
     count x { u32 nameOffset, u32 offsetAndRegion, u32 size }
@@ -51,13 +52,17 @@ def main():
     ap.add_argument("--readelf", default=base + "readelf")
     args = ap.parse_args()
 
+    with open(args.elf, "rb") as f:
+        ident = f.read(6)
+    order = ">" if ident[5] == 2 else "<"  # EI_DATA: 2 = big endian
+
     syms = []
     marks = {}
     for line in run([args.nm, "-n", "-S", "--defined-only", args.elf]).splitlines():
         p = line.split()
         if len(p) == 3 and p[2].startswith("__ss_"):
             marks[p[2]] = int(p[0], 16)
-        elif len(p) == 4 and p[2] in "dDbB":
+        elif len(p) == 4 and p[2] in "dDbBgGsS":
             syms.append((int(p[0], 16), int(p[1], 16), p[3]))
     for need in ("__ss_data_start", "__ss_data_end", "__ss_bss_start", "__ss_bss_end"):
         if need not in marks:
@@ -84,9 +89,9 @@ def main():
     names = b""
     table = b""
     for key, region, off, size in entries:
-        table += struct.pack("<III", len(names), (region << 31) | off, size)
+        table += struct.pack(order + "III", len(names), (region << 31) | off, size)
         names += key.encode() + b"\0"
-    blob = struct.pack("<IIII", MAGIC, len(entries), len(names), 0) + table + names
+    blob = struct.pack(order + "IIII", MAGIC, len(entries), len(names), 0) + table + names
 
     # Where the reserved array sits in the file: its symbol gives the address and
     # size, the section table the file offset of the section that holds it.

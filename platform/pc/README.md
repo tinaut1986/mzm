@@ -75,6 +75,12 @@ Options) in `mzm-wiiu.ini`. The build's version comes from
 git as on the 3DS (`make print-version OS_TARGET=wiiu`); the CI passes
 `CHANNEL=beta` for betas.
 
+Save states are the 3DS's (`docs/3ds-save-states.md`), from the GamePad's SAVE STATES tab, kept in
+`wiiu/apps/mzm/states/`. Their files are big endian: they do not load on the other consoles, nor
+those consoles' on the Wii U. The link adds the globals' brackets to wut's linker script
+(`wiiu/state-brackets.sed`, result in `build/wiiu/`) and then runs `tools/gen_state_vars.py`, so
+the build needs `python3` on the PATH.
+
 On the SD card, `wiiu/apps/mzm/` holds the ROM (`mzm_eu.gba`, `mzm_us.gba`,
 `mzm_jp.gba` or `mzm.gba`: any region, see "Regions" below), and the game
 writes `mzm.sav` and `mzm-log.txt` (stdout and stderr, each line timed)
