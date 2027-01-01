@@ -143,9 +143,10 @@ const Game = (() => {
     for (const [name, event, area, x, y] of places.bosses) add({ group: "boss", icon: name === "kraid" || name === "ridley" ? name : "boss", name, area, x, y, event, find: true });
     for (const [name, area, x, y, bx, by] of places.stations)
       add({ group: "station", icon: name, name, area, x, y, ...(name === "ship" && { bx, by, sprite: "gunship" }) });
+    /* In the real rooms, in the shaft: below the upper end, above the lower one. */
     for (const [a, ax, ay, b, bx, by] of places.lifts) {
-      add({ group: "lift", icon: "lift", name: "lift", area: a, x: ax, y: ay, to: { area: b, x: bx, y: by } });
-      add({ group: "lift", icon: "lift", name: "lift", area: b, x: bx, y: by, to: { area: a, x: ax, y: ay } });
+      add({ group: "lift", icon: "lift", name: "lift", area: a, x: ax, y: ay, rowInRooms: ay + 1, to: { area: b, x: bx, y: by } });
+      add({ group: "lift", icon: "lift", name: "lift", area: b, x: bx, y: by, rowInRooms: by - 1, to: { area: a, x: ax, y: ay } });
     }
     return all;
   }
