@@ -13,7 +13,7 @@
  * package's app0:helper/ if it has one, else this one's; platform/pc/vita/helper/main.c), opens
  * it and closes. The helper installs the new version over the old one with the system
  * installer (a failure leaves the old one) and opens the game, which uninstalls the helper at
- * its next start. The same scheme as VSA's updater. If the helper cannot be
+ * the start after that one (RemoveHelper). The same scheme as VSA's updater. If the helper cannot be
  * installed (the system installer needs an unsafe homebrew: vita-make-fself -s), the VPK stays
  * in the update folder and the message says to install it with VitaShell.
  *
@@ -94,6 +94,7 @@
 #define UPDATER_MARK PORT_UPDATE_DIR "/install.txt" /* tells the helper to install it */
 #define HELPER_ID "MZMU00001"                       /* platform/pc/vita/helper/main.c */
 #define HELPER_STAGE PORT_APP_DIR "/helper"
+#define HELPER_USED PORT_UPDATE_DIR "/helper-used.txt" /* the helper did its work: removed at the next start */
 #define UPDATER_SETTINGS_PATH PORT_APP_DIR "/updater.ini"
 #endif
 #define UPDATER_JSON_MAX (192 * 1024)
@@ -640,6 +641,7 @@ static bool StageVpk(const char* vpkPath) {
     {
         const char* src = Exists(UPDATER_PKG_DIR "/helper/eboot.bin") ? UPDATER_PKG_DIR "/helper" : "app0:helper";
         FILE* mark = fopen(UPDATER_MARK, "w");
+        sceIoRemove(HELPER_USED); /* this helper is a new one */
         if (mark) {
             fputs("pkg\n", mark);
             fclose(mark);
@@ -658,9 +660,9 @@ static bool StageVpk(const char* vpkPath) {
     return true;
 }
 
-/* The helper is only needed for the install: removed at the next start. It opened us and may
- * still be closing: close it first (as VSA does), or removing an open app sends the system to
- * the home screen. */
+/* The helper is only needed for the install. Uninstalling it in the run it has just opened sends the system to the home
+ * screen a few seconds into the game, even with the helper closed first (seen on 3.60, 2027-01-02), so that run only
+ * notes it (HELPER_USED) and the next one removes it. */
 static int RemoveHelper(void* arg) {
     int closed, ret;
     (void)arg;
@@ -681,8 +683,15 @@ static void VitaUpdaterBoot(void) {
     sceIoRemove(UPDATER_MARK);
     pkg_remove_tree(UPDATER_PKG_DIR);
     if (Exists("ux0:app/" HELPER_ID)) {
-        SDL_Thread* t = SDL_CreateThread(RemoveHelper, "helper-remove", NULL);
-        if (t) SDL_DetachThread(t);
+        if (Exists(HELPER_USED)) {
+            SDL_Thread* t;
+            sceIoRemove(HELPER_USED);
+            t = SDL_CreateThread(RemoveHelper, "helper-remove", NULL);
+            if (t) SDL_DetachThread(t);
+        } else {
+            FILE* mark = fopen(HELPER_USED, "w");
+            if (mark) fclose(mark);
+        }
     } else if (Exists(HELPER_STAGE)) {
         pkg_remove_tree(HELPER_STAGE);
     }

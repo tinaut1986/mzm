@@ -190,8 +190,8 @@ picture identical.
      `ux0:data/mzm/update/pkg`, the game installs its helper (Metroid Zero Mission Updater,
      MZMU00001, `platform/pc/vita/helper/main.c`, in the VPK as `app0:helper/`; the system
      installer code is VSA's, `platform/pc/vita/pkg/`), opens it and closes; the helper installs
-     the package over the game with the promoter and opens it; the game removes the helper at its
-     next start. Not an uninstall plus a fresh install as Sonic Mania's helper does: when the game
+     the package over the game with the promoter and opens it; the game removes the helper at the
+     start after that one (2027-01-02: in the run the helper opened, it sent the system to the home screen). Not an uninstall plus a fresh install as Sonic Mania's helper does: when the game
      opened the helper, `scePromoterUtilityDeletePkg` on the game kills the helper too (seen on the
      owner's 3.60; launched by hand, the same helper did it fine), so the LiveArea is NOT refreshed
      by an update (VitaShell's "Refresh LiveArea" does it). If the helper cannot be installed, the
