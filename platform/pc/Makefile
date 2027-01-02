@@ -630,3 +630,10 @@ clean:
 
 print-version:
 	@echo $(PORT_VERSION)
+
+# The updater's unpacking on the host (tests/inflate_test.c; needs zlib's headers).
+.PHONY: test-inflate
+test-inflate:
+	@mkdir -p $(BUILD)
+	@cc -O2 -Wall -Wextra -Werror -I$(CURDIR)/source $(CURDIR)/tests/inflate_test.c -lz -o $(BUILD)/inflate_test
+	@$(BUILD)/inflate_test

@@ -46,9 +46,9 @@
 #include <psp2/net/netctl.h>
 #include <psp2/sysmodule.h>
 #include <stdarg.h>
-#include <zlib.h>
 
 #include "pkg.h"
+#include "port_inflate.h"
 #endif
 
 #include <stdint.h>
@@ -553,10 +553,8 @@ static void MakeParents(const char* path) {
 /* Inflates one entry into `dest`. */
 static bool VpkExtract(FILE* f, const VpkEntry* e, const char* dest, uint8_t* inBuf, uint8_t* outBuf) {
     uint8_t h[30];
-    z_stream zs;
     FILE* o;
-    uint32_t left = e->packedSize, written = 0;
-    bool ok = true;
+    bool ok;
 
     if (fseek(f, (long)e->offset, SEEK_SET) != 0 || fread(h, 1, sizeof(h), f) != sizeof(h) || Le32(h) != 0x04034b50u)
         return false;
@@ -564,37 +562,10 @@ static bool VpkExtract(FILE* f, const VpkEntry* e, const char* dest, uint8_t* in
     MakeParents(dest);
     o = fopen(dest, "wb");
     if (!o) return false;
-    memset(&zs, 0, sizeof(zs));
-    if (e->method == 8 && inflateInit2(&zs, -MAX_WBITS) != Z_OK) {
-        fclose(o);
-        return false;
-    }
-    while (ok && left > 0) {
-        size_t chunk = left < UPDATER_CHUNK ? left : UPDATER_CHUNK;
-        if (fread(inBuf, 1, chunk, f) != chunk) { ok = false; break; }
-        left -= (uint32_t)chunk;
-        if (e->method == 0) {
-            ok = fwrite(inBuf, 1, chunk, o) == chunk;
-            written += (uint32_t)chunk;
-            continue;
-        }
-        zs.next_in = inBuf;
-        zs.avail_in = (uInt)chunk;
-        do {
-            int zr;
-            size_t got;
-            zs.next_out = outBuf;
-            zs.avail_out = UPDATER_CHUNK;
-            zr = inflate(&zs, Z_NO_FLUSH);
-            if (zr != Z_OK && zr != Z_STREAM_END) { ok = false; break; }
-            got = UPDATER_CHUNK - zs.avail_out;
-            if (fwrite(outBuf, 1, got, o) != got) { ok = false; break; }
-            written += (uint32_t)got;
-        } while (zs.avail_out == 0);
-    }
-    if (e->method == 8) inflateEnd(&zs);
+    ok = Port_UnzipEntry(f, e->packedSize, e->size, e->method == 8, o, inBuf, outBuf, UPDATER_CHUNK);
     if (fclose(o) != 0) ok = false;
-    return ok && written == e->size;
+    if (!ok) fprintf(stderr, "[UPDATER] cannot unpack %s\n", e->name);
+    return ok;
 }
 
 static bool Exists(const char* path) {
